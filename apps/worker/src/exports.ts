@@ -253,17 +253,67 @@ export async function handleExportJob(rawData: unknown): Promise<void> {
   }
 
   try {
-    const committed = await withUser(workerPool, userId, async (db) =>
-      db.query(
+    const committed = await withUser(workerPool, userId, async (db) => {
+      const currentExport = await db.query(
+        "SELECT id FROM orbit.exports WHERE id = $1::uuid AND deleted_at IS NULL FOR UPDATE",
+        [exportId],
+      );
+      if (currentExport.rowCount !== 1) return false;
+
+      const currentMemories = await db.query<ExportMemory>(
+        `SELECT id, content, category, origin, confidence,
+                created_at::text AS created_at,
+                last_verified_at::text AS last_verified_at
+         FROM orbit.memories
+         WHERE status = 'confirmed'
+           AND ($1::boolean = true OR id = ANY($2::uuid[]))
+         ORDER BY category ASC, created_at ASC, id ASC
+         FOR SHARE`,
+        [snapshot.record.selection && (snapshot.record.selection as { mode?: string }).mode === "all_confirmed",
+         ((snapshot.record.selection as { memoryIds?: string[] }).memoryIds ?? [])],
+      );
+
+      const currentIds = currentMemories.rows.map((memory) => memory.id);
+      const sourceRows = currentIds.length === 0
+        ? { rows: [] as ExportSource[] }
+        : await db.query<ExportSource>(
+            `SELECT ms.memory_id, s.id AS source_id, s.title AS source_title,
+                    sp.id AS source_passage_id, sp.locator
+             FROM orbit.memory_sources ms
+             JOIN orbit.source_passages sp
+               ON sp.id = ms.source_passage_id AND sp.user_id = ms.user_id
+             JOIN orbit.sources s
+               ON s.id = sp.source_id AND s.user_id = sp.user_id
+             WHERE ms.user_id = orbit.current_user_id()
+               AND ms.memory_id = ANY($1::uuid[])
+             ORDER BY s.title ASC, sp.id ASC
+             FOR SHARE OF ms, sp, s`,
+            [currentIds],
+          );
+
+      const snapshotChanged =
+        JSON.stringify(currentMemories.rows) !== JSON.stringify(snapshot.memories) ||
+        JSON.stringify(sourceRows.rows) !== JSON.stringify(snapshot.sources);
+      if (snapshotChanged) {
+        await db.query(
+          "UPDATE orbit.exports SET status = 'failed', error_code = 'EXPORT_DATA_CHANGED_DURING_GENERATION', updated_at = now() " +
+          "WHERE id = $1::uuid AND deleted_at IS NULL",
+          [exportId],
+        );
+        return false;
+      }
+
+      const update = await db.query(
         `UPDATE orbit.exports
          SET status = 'completed', storage_key = $2, error_code = NULL, updated_at = now()
          WHERE id = $1::uuid AND deleted_at IS NULL
          RETURNING id`,
         [exportId, storageKey],
-      ),
-    { ensureOwner: false });
+      );
+      return update.rowCount === 1;
+    }, { ensureOwner: false });
 
-    if (committed.rowCount !== 1) {
+    if (!committed) {
       await storage.delete(storageKey);
     }
   } catch {
