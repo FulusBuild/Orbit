@@ -4,7 +4,11 @@
   "workspaces": ["apps/*", "packages/*"],
   "scripts": {
     "db": "sh scripts/db.sh",
+    "auth:migrate": "sh scripts/auth-schema.sh",
     "dev:web": "npm run dev --workspace @orbit/web",
-    "build:web": "npm run build --workspace @orbit/web"
+    "dev:api": "npm run build --workspace @orbit/db && npm run dev --workspace @orbit/api",
+    "build:web": "npm run build --workspace @orbit/web",
+    "build:api": "npm run build --workspace @orbit/db && npm run build --workspace @orbit/api",
+    "test:db": "npm run test --workspace @orbit/db"
   }
 }
