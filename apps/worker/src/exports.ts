@@ -47,6 +47,7 @@ type ExportRecord = {
   storage_key: string | null;
   deleted_at: string | null;
   created_at: string;
+  updated_at: string;
 };
 
 const storage = createLocalFileStorage(env.ORBIT_STORAGE_DIR);
@@ -147,10 +148,11 @@ export async function handleExportJob(rawData: unknown): Promise<void> {
   const snapshot = await withUser(workerPool, userId, async (db) => {
     const rows = await db.query<ExportRecord>(
       `SELECT id, user_id, format, status, selection, storage_key,
-              deleted_at::text AS deleted_at, created_at::text AS created_at
+              deleted_at::text AS deleted_at, created_at::text AS created_at,
+              updated_at::text AS updated_at
        FROM orbit.exports
        WHERE id = $1::uuid AND deleted_at IS NULL
-       LIMIT 1`,
+       FOR UPDATE`,
       [exportId],
     );
     if (rows.rowCount !== 1) return { kind: "missing" as const };
@@ -158,6 +160,9 @@ export async function handleExportJob(rawData: unknown): Promise<void> {
     const record = rows.rows[0];
     if (record.status === "completed" && record.storage_key) {
       return { kind: "completed" as const };
+    }
+    if (record.status === "processing" && Date.now() - new Date(record.updated_at).getTime() < 15 * 60_000) {
+      return { kind: "busy" as const };
     }
 
     const selection = selectionSchema.safeParse(record.selection);
