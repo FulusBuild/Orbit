@@ -46,6 +46,17 @@ const schema = z.object({
       message: "AI_API_BASE_URL, AI_API_KEY and AI_MODEL must be configured together.",
     });
   }
+  if (configured === aiFields.length && (
+    !value.AI_INPUT_COST_MICROUSD_PER_MILLION_TOKENS ||
+    !value.AI_OUTPUT_COST_MICROUSD_PER_MILLION_TOKENS ||
+    !value.AI_GLOBAL_MAX_DAILY_COST_MICROUSD
+  )) {
+    context.addIssue({
+      code: "custom",
+      path: ["AI_GLOBAL_MAX_DAILY_COST_MICROUSD"],
+      message: "Input/output token pricing and a global daily spend ceiling are required before hosted AI can be enabled.",
+    });
+  }
   if (configured === aiFields.length && (!value.AI_PROVIDER_NAME || !value.AI_PROVIDER_PRIVACY_URL || !value.AI_PROVIDER_DATA_TERMS_URL)) {
     context.addIssue({
       code: "custom",
