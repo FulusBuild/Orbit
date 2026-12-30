@@ -97,8 +97,8 @@ async function readTrustedAttempt(input: z.infer<typeof jobSchema>): Promise<Pro
 }
 
 async function prepareAttempt(input: ProcessInput): Promise<
-  | { kind: "ready"; passages: PassageRecord[]; estimatedInputTokens: number; usageId: string }
-  | { kind: "already_done" | "busy" | "consent_missing" | "daily_limit" }
+  | { kind: "ready"; passages: PassageRecord[]; estimatedInputTokens: number; usageId: string; reservationDay: string }
+  | { kind: "already_done" | "busy" | "consent_missing" | "daily_limit" | "global_limited" }
 > {
   return withUser(workerPool, input.userId, async (db) => {
     const attempt = await db.query<{ status: string }>(
@@ -188,6 +188,54 @@ async function prepareAttempt(input: ProcessInput): Promise<
       return { kind: "daily_limit" as const };
     }
 
+    await db.query(
+      "UPDATE orbit.ai_global_usage SET usage_day = current_date, request_count = 0, " +
+      "input_tokens = 0, output_tokens = 0, updated_at = now() " +
+      "WHERE singleton = true AND usage_day < current_date",
+    );
+    const globalUsage = await db.query<{
+      usage_day: string;
+      request_count: number;
+      input_tokens: number;
+      circuit_open: boolean;
+    }>(
+      "SELECT usage_day::text AS usage_day, request_count::integer AS request_count, " +
+      "input_tokens::integer AS input_tokens, circuit_open " +
+      "FROM orbit.ai_global_usage WHERE singleton = true FOR UPDATE",
+    );
+    if (globalUsage.rowCount !== 1) throw new Error("AI_GLOBAL_LIMIT_ROW_MISSING");
+
+    const globalLimitReached =
+      globalUsage.rows[0].request_count >= env.AI_GLOBAL_MAX_DAILY_REQUESTS ||
+      globalUsage.rows[0].input_tokens + estimatedInputTokens > env.AI_GLOBAL_MAX_DAILY_INPUT_TOKENS;
+    if (globalUsage.rows[0].circuit_open || globalLimitReached) {
+      const errorCode = globalUsage.rows[0].circuit_open
+        ? "AI_GLOBAL_CIRCUIT_OPEN"
+        : "AI_GLOBAL_DAILY_LIMIT";
+      await db.query(
+        "INSERT INTO orbit.ai_usage " +
+        "(user_id, processing_attempt_id, provider_key, model_key, outcome, input_tokens, output_tokens) " +
+        "VALUES (orbit.current_user_id(), $2::uuid, 'openai_compatible', $1, 'limited', 0, 0)",
+        [env.AI_MODEL ?? "unconfigured", input.attemptId],
+      );
+      await db.query(
+        "UPDATE orbit.processing_attempts SET status = 'failed', error_code = $2, updated_at = now() WHERE id = $1::uuid",
+        [input.attemptId, errorCode],
+      );
+      await db.query(
+        "UPDATE orbit.imports SET status = 'failed', error_code = $2, updated_at = now() WHERE id = $1::uuid",
+        [input.importId, errorCode],
+      );
+      return { kind: "global_limited" as const };
+    }
+
+    await db.query(
+      "UPDATE orbit.ai_global_usage " +
+      "SET request_count = request_count + 1, input_tokens = input_tokens + $1, updated_at = now() " +
+      "WHERE singleton = true",
+      [estimatedInputTokens],
+    );
+
     const reservation = await db.query<{ id: string }>(
       "INSERT INTO orbit.ai_usage
          (user_id, processing_attempt_id, provider_key, model_key, input_tokens, output_tokens, outcome)
@@ -210,7 +258,7 @@ async function prepareAttempt(input: ProcessInput): Promise<
       [input.importId],
     );
 
-    return { kind: "ready" as const, passages: passages.rows, estimatedInputTokens, usageId: reservation.rows[0].id };
+    return { kind: "ready" as const, passages: passages.rows, estimatedInputTokens, usageId: reservation.rows[0].id, reservationDay: globalUsage.rows[0].usage_day };
   }, { ensureOwner: false });
 }
 
