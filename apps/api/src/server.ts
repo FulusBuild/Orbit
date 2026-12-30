@@ -1,5 +1,6 @@
 import Fastify from "fastify";
 import cors from "@fastify/cors";
+import multipart from "@fastify/multipart";
 import { fromNodeHeaders } from "better-auth/node";
 import { withUser } from "@orbit/db";
 import { auth, authPool } from "./auth.js";
@@ -26,6 +27,15 @@ await app.register(cors, {
   methods: ["GET", "POST", "PATCH", "DELETE", "OPTIONS"],
   allowedHeaders: ["Content-Type", "Idempotency-Key"],
   maxAge: 600,
+});
+
+await app.register(multipart, {
+  limits: {
+    fileSize: env.IMPORT_MAX_FILE_BYTES,
+    files: 1,
+    fields: 0,
+    parts: 1,
+  },
 });
 
 app.get("/healthz", async () => ({ status: "ok" }));
