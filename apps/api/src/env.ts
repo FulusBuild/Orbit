@@ -20,7 +20,7 @@ const schema = z.object({
   SMTP_SECURE: z.enum(["true", "false"]).default("false").transform((value) => value === "true"),
   SMTP_USER: z.string().min(1),
   SMTP_PASSWORD: z.string().min(1),
-  SMTP_FROM: z.string().email(),
+  SMTP_FROM: z.string().min(3),
 });
 
 const parsed = schema.safeParse(process.env);
