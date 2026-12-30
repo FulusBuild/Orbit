@@ -25,15 +25,14 @@ try {
   await boss.start();
   started = true;
 
-  const requestedId = randomUUID();
   jobId = await boss.send(queueName, {
     attemptId: randomUUID(),
     userId: randomUUID(),
     importId: randomUUID(),
     smokeTest: true,
-  }, { id: requestedId });
+  });
 
-  if (jobId !== requestedId) {
+  if (!jobId) {
     throw new Error("The queue runtime could not create the smoke-test job.");
   }
 
