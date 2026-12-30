@@ -35,30 +35,32 @@ function messageRecords(root: unknown): JsonRecord[] {
     }
   };
 
-  if (Array.isArray(root)) {
-    addMessages(root);
-  } else if (isRecord(root)) {
-    addMessages(root.messages);
-    if (isRecord(root.mapping)) {
-      for (const node of Object.values(root.mapping)) {
+  const addConversation = (value: unknown) => {
+    if (!isRecord(value)) return;
+    const looksLikeMessage = (
+      (typeof value.role === "string" || typeof value.sender === "string" || isRecord(value.author)) &&
+      ("content" in value || "text" in value)
+    );
+    if (looksLikeMessage) results.push(value);
+    addMessages(value.messages);
+    addMessages(value.chat_messages);
+    if (isRecord(value.mapping)) {
+      for (const node of Object.values(value.mapping)) {
         if (isRecord(node) && isRecord(node.message)) results.push(node.message);
       }
     }
-    if (Array.isArray(root.conversations)) {
-      for (const conversation of root.conversations) {
-        if (!isRecord(conversation)) continue;
-        addMessages(conversation.messages);
-        if (isRecord(conversation.mapping)) {
-          for (const node of Object.values(conversation.mapping)) {
-            if (isRecord(node) && isRecord(node.message)) results.push(node.message);
-          }
-        }
-      }
+    if (Array.isArray(value.conversations)) {
+      for (const conversation of value.conversations) addConversation(conversation);
     }
+  };
+
+  if (Array.isArray(root)) {
+    for (const item of root) addConversation(item);
+  } else {
+    addConversation(root);
   }
   return results;
 }
-
 function extractConversationJson(value: unknown): string {
   const output: string[] = [];
   for (const message of messageRecords(value)) {
@@ -67,7 +69,9 @@ function extractConversationJson(value: unknown): string {
       ? message.role
       : typeof author.role === "string"
         ? author.role
-        : "";
+        : typeof message.sender === "string"
+          ? message.sender
+          : "";
     const role = roleValue.toLowerCase();
     if (role !== "user" && role !== "assistant" && role !== "human") continue;
 
