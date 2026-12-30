@@ -6,71 +6,153 @@ DECLARE bad_roles integer;
 BEGIN
   SELECT count(*) INTO bad_roles
   FROM pg_roles
-  WHERE rolname IN ('orbit_api','orbit_worker','orbit_auth')
+  WHERE rolname IN ('orbit_api','orbit_worker','orbit_auth','orbit_queue','orbit_migrator')
     AND (rolsuper OR rolbypassrls OR rolcreaterole OR rolcreatedb);
-  ASSERT bad_roles = 0, 'runtime roles must not be superuser, bypass RLS, or create roles/databases';
+  ASSERT bad_roles = 0, 'runtime and schema-migration roles must not be superuser, bypass RLS, or create roles/databases';
 END $$;
 
+-- API request for owner A: create the account's application row, a memory,
+-- AI consent, an import and a metadata-only extraction attempt.
 SET ROLE orbit_api;
 SELECT set_config('orbit.user_id','00000000-0000-4000-8000-00000000000a',true);
 INSERT INTO orbit.users(id) VALUES (orbit.current_user_id()) ON CONFLICT DO NOTHING;
 INSERT INTO orbit.memories(user_id,content,origin,status,dedupe_key)
   VALUES (orbit.current_user_id(),'private preference','stated','candidate',decode('01','hex'));
 
--- A different user cannot read, update, delete, or create rows for the first user.
+INSERT INTO orbit.ai_processing_consents(user_id,consent_version)
+  VALUES (orbit.current_user_id(),'test-consent-v1');
+
+INSERT INTO orbit.imports(id,user_id,idempotency_key,status,request_hash)
+  VALUES ('10000000-0000-4000-8000-000000000001',orbit.current_user_id(),'test-import-a','processing',decode('aa','hex'));
+
+INSERT INTO orbit.processing_attempts(
+  id,user_id,import_id,stage,extractor_version,payload,status
+) VALUES (
+  '20000000-0000-4000-8000-000000000001',
+  orbit.current_user_id(),
+  '10000000-0000-4000-8000-000000000001',
+  'extract:0',
+  'test-extractor-v1',
+  '{"sourceId":"30000000-0000-4000-8000-000000000001","passageIds":["40000000-0000-4000-8000-000000000001"]}'::jsonb,
+  'queued'
+);
+
+-- A different API user sees none of A's private data or task records.
 SELECT set_config('orbit.user_id','00000000-0000-4000-8000-00000000000b',true);
 DO $$
 DECLARE n integer;
 BEGIN
-  ASSERT (SELECT count(*) FROM orbit.memories) = 0, 'cross-user read';
-  UPDATE orbit.memories SET content = 'tampered'; GET DIAGNOSTICS n = ROW_COUNT;
-  ASSERT n = 0, 'cross-user update';
-  DELETE FROM orbit.memories; GET DIAGNOSTICS n = ROW_COUNT;
-  ASSERT n = 0, 'cross-user delete';
+  SELECT count(*) INTO n FROM orbit.memories;
+  ASSERT n = 0, 'cross-user memory read';
+  SELECT count(*) INTO n FROM orbit.ai_processing_consents;
+  ASSERT n = 0, 'cross-user AI consent read';
+  SELECT count(*) INTO n FROM orbit.processing_attempts;
+  ASSERT n = 0, 'cross-user processing-attempt read';
+  SELECT count(*) INTO n FROM orbit.ai_usage;
+  ASSERT n = 0, 'cross-user AI usage read';
+
+  UPDATE orbit.memories SET content = 'tampered';
+  GET DIAGNOSTICS n = ROW_COUNT;
+  ASSERT n = 0, 'cross-user memory update';
+  DELETE FROM orbit.memories;
+  GET DIAGNOSTICS n = ROW_COUNT;
+  ASSERT n = 0, 'cross-user memory delete';
+
   BEGIN
     INSERT INTO orbit.memories(user_id,content,origin,status,dedupe_key)
       VALUES ('00000000-0000-4000-8000-00000000000a','forged','stated','candidate',decode('02','hex'));
-    RAISE EXCEPTION 'cross-user insert unexpectedly succeeded';
+    RAISE EXCEPTION 'cross-user memory insert unexpectedly succeeded';
+  EXCEPTION WHEN insufficient_privilege THEN NULL;
+  END;
+
+  BEGIN
+    INSERT INTO orbit.ai_processing_consents(user_id,consent_version)
+      VALUES ('00000000-0000-4000-8000-00000000000a','forged-consent');
+    RAISE EXCEPTION 'cross-user consent insert unexpectedly succeeded';
   EXCEPTION WHEN insufficient_privilege THEN NULL;
   END;
 END $$;
 
--- Empty/missing context sees no tenant rows and cannot create a user row.
+-- Missing owner context gives the API no tenant rows and no write authority.
 SELECT set_config('orbit.user_id','',true);
 DO $$
+DECLARE n integer;
 BEGIN
-  ASSERT (SELECT count(*) FROM orbit.memories) = 0, 'read without context';
+  SELECT count(*) INTO n FROM orbit.memories;
+  ASSERT n = 0, 'memory read without context';
+  SELECT count(*) INTO n FROM orbit.ai_processing_consents;
+  ASSERT n = 0, 'consent read without context';
+  SELECT count(*) INTO n FROM orbit.processing_attempts;
+  ASSERT n = 0, 'processing attempt read without context';
   BEGIN
     INSERT INTO orbit.users(id) VALUES ('00000000-0000-4000-8000-00000000000c');
-    RAISE EXCEPTION 'write without context unexpectedly succeeded';
+    RAISE EXCEPTION 'user write without context unexpectedly succeeded';
   EXCEPTION WHEN insufficient_privilege THEN NULL;
   END;
 END $$;
 
--- Owner can review a candidate. Rejection must suppress exact re-extraction.
+-- A rejection persists as a decision and suppresses exact re-extraction.
 SELECT set_config('orbit.user_id','00000000-0000-4000-8000-00000000000a',true);
 UPDATE orbit.memories SET status = 'rejected'
 WHERE content = 'private preference';
 INSERT INTO orbit.memories(user_id,content,origin,status,dedupe_key)
   VALUES (orbit.current_user_id(),'private preference','stated','candidate',decode('01','hex'));
 DO $$
+DECLARE n integer;
 BEGIN
-  ASSERT (SELECT count(*) FROM orbit.memories WHERE status = 'candidate') = 0,
-    'rejected memory reappeared';
-  ASSERT (SELECT count(*) FROM orbit.memories WHERE status = 'rejected') = 1,
-    'rejected decision not retained';
+  SELECT count(*) INTO n FROM orbit.memories WHERE status = 'candidate';
+  ASSERT n = 0, 'rejected memory reappeared';
+  SELECT count(*) INTO n FROM orbit.memories WHERE status = 'rejected';
+  ASSERT n = 1, 'rejected decision not retained';
 END $$;
 
--- Worker access is still scoped to the owner ID supplied in its trusted job.
+-- Worker queue access is a deliberate exception: it can scan task metadata
+-- globally to recover jobs, but this role never receives source passage text
+-- in the task payload and still needs owner context for user-owned rows.
 RESET ROLE;
 SET ROLE orbit_worker;
-SELECT set_config('orbit.user_id','00000000-0000-4000-8000-00000000000a',true);
-DO $$ BEGIN
-  ASSERT (SELECT count(*) FROM orbit.memories) = 1, 'worker cannot read current owner data';
+SELECT set_config('orbit.user_id','',true);
+DO $$
+DECLARE n integer;
+BEGIN
+  SELECT count(*) INTO n FROM orbit.processing_attempts;
+  ASSERT n = 1, 'worker cannot recover queued metadata without owner context';
+  SELECT count(*) INTO n FROM orbit.memories;
+  ASSERT n = 0, 'worker saw user memories without owner context';
+  SELECT count(*) INTO n FROM orbit.ai_processing_consents;
+  ASSERT n = 0, 'worker saw consent without owner context';
 END $$;
+
+SELECT set_config('orbit.user_id','00000000-0000-4000-8000-00000000000a',true);
+DO $$
+DECLARE n integer;
+BEGIN
+  SELECT count(*) INTO n FROM orbit.memories;
+  ASSERT n = 1, 'worker cannot read owner memory';
+  SELECT count(*) INTO n FROM orbit.ai_processing_consents;
+  ASSERT n = 1, 'worker cannot read owner AI consent';
+
+  INSERT INTO orbit.ai_usage(user_id,provider_key,model_key,input_tokens,output_tokens,outcome)
+    VALUES (orbit.current_user_id(),'test-provider','test-model',10,4,'succeeded');
+
+  SELECT count(*) INTO n FROM orbit.ai_usage;
+  ASSERT n = 1, 'worker cannot record owner AI usage';
+END $$;
+
 SELECT set_config('orbit.user_id','00000000-0000-4000-8000-00000000000b',true);
-DO $$ BEGIN
-  ASSERT (SELECT count(*) FROM orbit.memories) = 0, 'worker cross-user read'; END $$;
+DO $$
+DECLARE n integer;
+BEGIN
+  SELECT count(*) INTO n FROM orbit.memories;
+  ASSERT n = 0, 'worker cross-user memory read';
+  SELECT count(*) INTO n FROM orbit.ai_processing_consents;
+  ASSERT n = 0, 'worker cross-user consent read';
+  SELECT count(*) INTO n FROM orbit.ai_usage;
+  ASSERT n = 0, 'worker cross-user usage read';
+  -- Queue recovery remains visible by design, but only its non-content metadata.
+  SELECT count(*) INTO n FROM orbit.processing_attempts;
+  ASSERT n = 1, 'worker lost global task-recovery visibility';
+END $$;
 
 RESET ROLE;
 SET ROLE orbit_api;
