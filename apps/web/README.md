@@ -1,12 +1,13 @@
 # ORBIT Web
 
-Next.js web application. The current home, navigation, memories, import and settings screens are an interface prototype only. Sample memories are hard-coded examples and are not persisted or connected to user accounts.
+Next.js web application with a first-run welcome screen, Better Auth sign-in/sign-up/password recovery, memory browsing/search, manual memory creation and basic memory review/edit/delete actions.
 
-Run from the repository root after installing workspace dependencies:
+Copy .env.example to .env.local and configure NEXT_PUBLIC_API_URL. The default local API URL is http://localhost:4000.
+
+Run from the repository root after installing dependencies:
 
 ```sh
-npm install
 npm run dev:web
 ```
 
-Do not treat the current screens as functional import, authentication, AI extraction, search or account-management features. Those require the API, database and worker implementation described in `docs/TASKS.md`.
+Document upload, automatic AI extraction, source inspection, export and full privacy/account controls are not yet implemented. Do not treat the current UI as a production-ready application.
