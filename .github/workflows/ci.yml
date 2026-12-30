@@ -70,6 +70,21 @@ jobs:
           SMTP_FROM: "ORBIT <no-reply@example.com>"
         run: npm run auth:migrate
 
+      - name: Verify Better Auth schema using runtime credentials
+        env:
+          APP_DATABASE_URL: postgresql://orbit_api:api-test@localhost:5432/orbit
+          AUTH_DATABASE_URL: postgresql://orbit_auth:auth-test@localhost:5432/orbit
+          AUTH_SECRET: ci-test-secret-must-be-unique-and-at-least-thirty-two-characters
+          AUTH_BASE_URL: http://localhost:4000
+          WEB_ORIGIN: http://localhost:3000
+          SMTP_HOST: smtp.example.com
+          SMTP_PORT: "587"
+          SMTP_SECURE: "false"
+          SMTP_USER: ci-test
+          SMTP_PASSWORD: ci-test
+          SMTP_FROM: "ORBIT <no-reply@example.com>"
+        run: npx --yes auth@1.7.32 check schema --config apps/api/src/auth.ts
+
       - name: Migrate pg-boss schema with restricted migrator
         env:
           QUEUE_MIGRATION_URL: postgresql://orbit_migrator:migrator-test@localhost:5432/orbit
