@@ -19,6 +19,10 @@ const createSchema = z.object({
   content: z.string().trim().min(1).max(10_000),
   category: z.enum(categories).default("Personal"),
 });
+const bulkSchema = z.object({
+  ids: z.array(z.string().uuid()).min(1).max(100),
+  action: z.enum(["confirm", "reject"]),
+}).strict();
 const updateSchema = z.object({
   content: z.string().trim().min(1).max(10_000).optional(),
   category: z.enum(categories).optional(),
@@ -38,6 +42,7 @@ type MemoryRow = {
   confidence: number | null;
   created_at: string;
   updated_at: string;
+  sources?: Array<{ sourceId: string; title: string; passageId: string; locator: unknown }>;
 };
 
 async function requireSession(request: FastifyRequest, reply: FastifyReply): Promise<Session | null> {
@@ -68,13 +73,27 @@ export async function registerMemoryRoutes(app: FastifyInstance): Promise<void> 
     const q = parsed.data.q?.trim() || null;
     const result = await withUser(appPool, session.user.id, async (db) =>
       db.query<MemoryRow>(
-        `SELECT id, content, category, origin, status, confidence,
-                created_at::text AS created_at, updated_at::text AS updated_at
-         FROM orbit.memories
-         WHERE status <> 'deleted'
-           AND ($1::text IS NULL OR to_tsvector('simple', content) @@ plainto_tsquery('simple', $1))
-           AND ($2::text IS NULL OR status = $2)
-         ORDER BY created_at DESC, id DESC
+        `SELECT m.id, m.content, m.category, m.origin, m.status, m.confidence,
+                m.created_at::text AS created_at, m.updated_at::text AS updated_at,
+                COALESCE((
+                  SELECT json_agg(json_build_object(
+                    'sourceId', s.id,
+                    'title', s.title,
+                    'passageId', sp.id,
+                    'locator', sp.locator
+                  ) ORDER BY s.title)
+                  FROM orbit.memory_sources ms
+                  JOIN orbit.source_passages sp
+                    ON sp.id = ms.source_passage_id AND sp.user_id = ms.user_id
+                  JOIN orbit.sources s
+                    ON s.id = sp.source_id AND s.user_id = sp.user_id
+                  WHERE ms.user_id = m.user_id AND ms.memory_id = m.id
+                ), '[]'::json) AS sources
+         FROM orbit.memories m
+         WHERE m.status <> 'deleted'
+           AND ($1::text IS NULL OR to_tsvector('simple', m.content) @@ plainto_tsquery('simple', $1))
+           AND ($2::text IS NULL OR m.status = $2)
+         ORDER BY m.created_at DESC, m.id DESC
          LIMIT $3`,
         [q, parsed.data.status ?? null, parsed.data.limit],
       ),
@@ -188,4 +207,24 @@ export async function registerMemoryRoutes(app: FastifyInstance): Promise<void> 
     if (deleted.rowCount !== 1) return reply.code(404).send({ error: "Memory not found." });
     return reply.code(204).send();
   });
+  app.post<{ Body: unknown }>("/v1/memories/bulk", async (request, reply) => {
+    if (!requireTrustedOrigin(request, reply)) return;
+    const session = await requireSession(request, reply);
+    if (!session) return;
+    const parsed = bulkSchema.safeParse(request.body);
+    if (!parsed.success) return reply.code(400).send({ error: "Choose up to 100 valid suggestions and an action." });
+
+    const ids = [...new Set(parsed.data.ids)];
+    const status = parsed.data.action === "confirm" ? "confirmed" : "rejected";
+    const result = await withUser(appPool, session.user.id, async (db) =>
+      db.query<{ id: string }>(
+        "UPDATE orbit.memories SET status = $1, " +
+        "last_verified_at = CASE WHEN $1 = 'confirmed' THEN now() ELSE last_verified_at END, " +
+        "updated_at = now() WHERE id = ANY($2::uuid[]) AND status = 'candidate' RETURNING id",
+        [status, ids],
+      ),
+    );
+    return reply.send({ updatedCount: result.rowCount, action: parsed.data.action });
+  });
+
 }
