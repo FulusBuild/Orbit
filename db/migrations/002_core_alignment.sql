@@ -1,5 +1,7 @@
 BEGIN;
 
+CREATE EXTENSION IF NOT EXISTS pg_trgm;
+
 -- The authentication service may perform normal auth CRUD, but cannot own or
 -- change its schema. A separate deployment-only migrator creates/changes tables.
 DO $$
@@ -64,6 +66,7 @@ ALTER TABLE orbit.exports ADD COLUMN IF NOT EXISTS created_at timestamptz NOT NU
 ALTER TABLE orbit.exports ADD COLUMN IF NOT EXISTS updated_at timestamptz NOT NULL DEFAULT now();
 
 -- Store usage metadata, never source text, for per-user quotas and cost controls.
+SET ROLE orbit_owner;
 CREATE TABLE IF NOT EXISTS orbit.ai_usage (
   id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
   user_id uuid NOT NULL REFERENCES orbit.users(id) ON DELETE CASCADE,
@@ -75,11 +78,11 @@ CREATE TABLE IF NOT EXISTS orbit.ai_usage (
   outcome text NOT NULL CHECK (outcome IN ('succeeded','failed','limited')),
   created_at timestamptz NOT NULL DEFAULT now()
 );
+RESET ROLE;
 CREATE INDEX IF NOT EXISTS ai_usage_user_created_idx
   ON orbit.ai_usage (user_id, created_at DESC);
 
--- Extension and index power review suggestions; never auto-merge near matches.
-CREATE EXTENSION IF NOT EXISTS pg_trgm;
+-- Indexes power review suggestions; never auto-merge near matches.
 CREATE INDEX IF NOT EXISTS memories_content_trgm_idx
   ON orbit.memories USING gin (content gin_trgm_ops)
   WHERE status IN ('candidate','confirmed');
