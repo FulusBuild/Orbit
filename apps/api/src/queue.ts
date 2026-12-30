@@ -45,7 +45,6 @@ export async function startQueue(): Promise<boolean> {
 export async function enqueueExtraction(job: ExtractionJob): Promise<string | null> {
   if (!queueBoss || !queueStarted) throw new Error("QUEUE_UNAVAILABLE");
   return queueBoss.send("orbit-extract-memories", job, {
-    id: job.attemptId,
     retryLimit: 4,
     retryDelay: 30,
     retryBackoff: true,
@@ -55,7 +54,6 @@ export async function enqueueExtraction(job: ExtractionJob): Promise<string | nu
 export async function enqueueExport(job: ExportJob): Promise<string | null> {
   if (!queueBoss || !queueStarted) throw new Error("QUEUE_UNAVAILABLE");
   return queueBoss.send("orbit-export-context", job, {
-    id: job.exportId,
     retryLimit: 4,
     retryDelay: 30,
     retryBackoff: true,
@@ -75,7 +73,6 @@ export async function enqueueSourcePurge(job: SourcePurgeJob): Promise<string | 
 export async function enqueueExportPurge(job: ExportPurgeJob): Promise<string | null> {
   if (!queueBoss || !queueStarted) throw new Error("QUEUE_UNAVAILABLE");
   return queueBoss.send("orbit-purge-export", job, {
-    id: job.exportId,
     retryLimit: 8,
     retryDelay: 30,
     retryBackoff: true,
