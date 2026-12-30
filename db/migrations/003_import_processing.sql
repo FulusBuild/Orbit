@@ -68,7 +68,7 @@ BEGIN
   IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'orbit_queue') THEN
     CREATE ROLE orbit_queue NOLOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOBYPASSRLS;
   END IF;
-END $;
+END\n$block$;
 
 -- Let the controlled pg-boss migrator create its own dedicated schema.
 DO $
