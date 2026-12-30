@@ -811,6 +811,7 @@ async function handleSourcePurgeJob(rawData: unknown): Promise<void> {
   }, { ensureOwner: false });
 
   if (task.kind !== "ready") return;
+  if (!task.storageKey.startsWith(userId + "/")) throw new Error("SOURCE_PURGE_OWNER_MISMATCH");
   try {
     await storage.delete(task.storageKey);
     await withUser(workerPool, userId, async (db) => {
