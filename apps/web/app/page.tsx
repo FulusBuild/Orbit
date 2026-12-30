@@ -7,6 +7,9 @@ import { authClient } from "./lib/auth-client";
 type Section = "Home" | "Memories" | "Import" | "Settings";
 type MemoryStatus = "candidate" | "confirmed" | "rejected";
 type ImportStatus = "uploaded" | "processing" | "ready_for_review" | "partially_completed" | "failed";
+type ExportFormat = "markdown" | "json";
+type ExportStatus = "queued" | "processing" | "completed" | "failed";
+type ExportRecord = { id: string; format: ExportFormat; status: ExportStatus; message: string | null; createdAt: string; updatedAt: string };
 type AiDisclosure = {
   enabled: boolean;
   providerName: string | null;
@@ -42,6 +45,13 @@ export default function HomePage() {
   const [editingContent, setEditingContent] = useState("");
   const [saving, setSaving] = useState(false);
   const [refreshKey, setRefreshKey] = useState(0);
+  const [exportRefreshKey, setExportRefreshKey] = useState(0);
+  const [exports, setExports] = useState<ExportRecord[]>([]);
+  const [selectedMemoryIds, setSelectedMemoryIds] = useState<string[]>([]);
+  const [exportFormat, setExportFormat] = useState<ExportFormat>("markdown");
+  const [exportBusy, setExportBusy] = useState(false);
+  const [activeExportId, setActiveExportId] = useState<string | null>(null);
+  const [activeExportStatus, setActiveExportStatus] = useState<ExportStatus | null>(null);
   const [aiDisclosure, setAiDisclosure] = useState<AiDisclosure>({
     enabled: false,
     providerName: null,
@@ -145,6 +155,71 @@ export default function HomePage() {
     };
   }, [user?.id, activeImportId]);
 
+  useEffect(() => {
+    if (!user?.id) {
+      setExports([]);
+      return;
+    }
+    const controller = new AbortController();
+    const load = async () => {
+      try {
+        const response = await fetch(API_URL + "/v1/exports", {
+          credentials: "include",
+          cache: "no-store",
+          signal: controller.signal,
+        });
+        if (!response.ok) throw new Error("We couldn't load your export history.");
+        const result = await response.json() as { exports: ExportRecord[] };
+        setExports(result.exports);
+      } catch (error) {
+        if (error instanceof Error && error.name !== "AbortError") setNotice(error.message);
+      }
+    };
+    void load();
+    return () => controller.abort();
+  }, [user?.id, exportRefreshKey]);
+
+  useEffect(() => {
+    if (!user?.id || !activeExportId) return;
+    let cancelled = false;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+
+    const poll = async () => {
+      try {
+        const response = await fetch(API_URL + "/v1/exports/" + activeExportId, {
+          credentials: "include",
+          cache: "no-store",
+        });
+        if (!response.ok) throw new Error("We couldn't check the export status.");
+        const result = await response.json() as { export: ExportRecord };
+        if (cancelled) return;
+        setActiveExportStatus(result.export.status);
+
+        if (result.export.status === "completed") {
+          setNotice("Your export is ready to download.");
+          setExportRefreshKey((value) => value + 1);
+          return;
+        }
+        if (result.export.status === "failed") {
+          setNotice(result.export.message ?? "ORBIT couldn't prepare this export.");
+          setExportRefreshKey((value) => value + 1);
+          return;
+        }
+        timer = setTimeout(() => void poll(), 2_500);
+      } catch (error) {
+        if (!cancelled) {
+          setNotice(error instanceof Error ? error.message : "Export status is unavailable.");
+          timer = setTimeout(() => void poll(), 5_000);
+        }
+      }
+    };
+    void poll();
+    return () => {
+      cancelled = true;
+      if (timer) clearTimeout(timer);
+    };
+  }, [user?.id, activeExportId]);
+
   const savedCount = useMemo(() => memories.filter((item) => item.status === "confirmed").length, [memories]);
   const reviewCount = useMemo(() => memories.filter((item) => item.status === "candidate").length, [memories]);
 
@@ -237,6 +312,87 @@ export default function HomePage() {
     }
   }
 
+  async function requestExport(selectedOnly: boolean) {
+    if (selectedOnly && selectedMemoryIds.length === 0) return;
+    setExportBusy(true);
+    setNotice("");
+    setActiveExportId(null);
+    setActiveExportStatus(null);
+    try {
+      const response = await fetch(API_URL + "/v1/exports", {
+        method: "POST",
+        credentials: "include",
+        headers: {
+          "Content-Type": "application/json",
+          "Idempotency-Key": crypto.randomUUID(),
+        },
+        body: JSON.stringify({
+          format: exportFormat,
+          ...(selectedOnly ? { memoryIds: selectedMemoryIds } : {}),
+        }),
+      });
+      const result = await response.json() as { error?: string; export?: { id: string; status: ExportStatus } };
+      if (!response.ok) throw new Error(result.error ?? "We couldn't start your export.");
+      if (!result.export) throw new Error("ORBIT accepted the export but did not return its status.");
+      setActiveExportId(result.export.id);
+      setActiveExportStatus(result.export.status);
+      setSelectedMemoryIds([]);
+      setNotice("ORBIT is preparing your export.");
+    } catch (error) {
+      setNotice(error instanceof Error ? error.message : "We couldn't start your export.");
+    } finally {
+      setExportBusy(false);
+    }
+  }
+
+  async function downloadExport(id: string) {
+    try {
+      const response = await fetch(API_URL + "/v1/exports/" + id + "/download", {
+        credentials: "include",
+        cache: "no-store",
+      });
+      if (!response.ok) {
+        const result = await response.json() as { error?: string };
+        throw new Error(result.error ?? "We couldn't download this export.");
+      }
+      const blob = await response.blob();
+      const objectUrl = URL.createObjectURL(blob);
+      const anchor = document.createElement("a");
+      anchor.href = objectUrl;
+      anchor.download = "orbit-context-" + id + (exportFormat === "json" ? ".json" : ".md");
+      document.body.appendChild(anchor);
+      anchor.click();
+      anchor.remove();
+      URL.revokeObjectURL(objectUrl);
+    } catch (error) {
+      setNotice(error instanceof Error ? error.message : "We couldn't download this export.");
+    }
+  }
+
+  async function deleteExport(id: string) {
+    if (!window.confirm("Delete this export file? This does not delete your memories.")) return;
+    try {
+      const response = await fetch(API_URL + "/v1/exports/" + id, {
+        method: "DELETE",
+        credentials: "include",
+      });
+      if (!response.ok) {
+        const result = await response.json() as { error?: string };
+        throw new Error(result.error ?? "We couldn't delete this export.");
+      }
+      setNotice("Export deletion was recorded. Its private file will be removed.");
+      setExportRefreshKey((value) => value + 1);
+    } catch (error) {
+      setNotice(error instanceof Error ? error.message : "We couldn't delete this export.");
+    }
+  }
+
+  function toggleMemorySelection(id: string) {
+    setSelectedMemoryIds((current) => current.includes(id)
+      ? current.filter((item) => item !== id)
+      : [...current, id]);
+  }
+
   async function removeMemory(id: string) {
     if (!window.confirm("Delete this memory? It will no longer appear in your saved information.")) return;
     setNotice("");
@@ -324,7 +480,37 @@ export default function HomePage() {
           <div className="page-intro"><p className="eyebrow">YOUR INFORMATION</p><h1>Memories</h1><p className="intro">The details, ideas and decisions you choose to keep.</p></div>
           <label className="search-wrap"><span aria-hidden="true">⌕</span><input value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Search memories..." aria-label="Search memories"/></label>
           <div className="memory-toolbar"><span>{memories.length} {memories.length === 1 ? "memory" : "memories"}</span><button className="text-button" onClick={() => setSection("Import")}>＋ Add memory</button></div>
-          {loadingMemories ? <p className="empty-state">Loading your memories...</p> : memories.length > 0 ? <MemoryList memories={memories} onEdit={(memory) => { setEditingId(memory.id); setEditingContent(memory.content); }} onUpdate={updateMemory} onDelete={removeMemory} onCancelEdit={() => setEditingId(null)} editingId={editingId} editingContent={editingContent} setEditingContent={setEditingContent}/> : <p className="empty-state">Nothing here yet. Add your first memory or bring in some information.</p>}
+          <div className="export-controls">
+            <div className="export-options">
+              <label htmlFor="export-format">Export format</label>
+              <select id="export-format" value={exportFormat} onChange={(event) => setExportFormat(event.target.value as ExportFormat)}>
+                <option value="markdown">Markdown</option><option value="json">JSON</option>
+              </select>
+            </div>
+            <button className="primary-button" disabled={exportBusy || selectedMemoryIds.length === 0} onClick={() => void requestExport(true)}>
+              Export selected ({selectedMemoryIds.length})
+            </button>
+            <button className="secondary-button" disabled={exportBusy || savedCount === 0} onClick={() => void requestExport(false)}>
+              Export all saved
+            </button>
+          </div>
+          {activeExportStatus && <div className="import-status" role="status">
+            <strong>{activeExportStatus === "completed" ? "Export ready" : activeExportStatus === "failed" ? "Export needs attention" : "Preparing your export"}</strong>
+            <span>{activeExportStatus === "completed" ? "Your confirmed memories are ready." : activeExportStatus === "failed" ? "This export could not be prepared. You can try again." : "You can continue using ORBIT while it is prepared."}</span>
+            {activeExportStatus === "completed" && activeExportId && <button className="primary-button" onClick={() => void downloadExport(activeExportId)}>Download export</button>}
+          </div>}
+          {loadingMemories ? <p className="empty-state">Loading your memories...</p> : memories.length > 0 ? <MemoryList memories={memories} onEdit={(memory) => { setEditingId(memory.id); setEditingContent(memory.content); }} onUpdate={updateMemory} onDelete={removeMemory} onCancelEdit={() => setEditingId(null)} editingId={editingId} editingContent={editingContent} setEditingContent={setEditingContent} selectable selectedIds={selectedMemoryIds} onToggleSelection={toggleMemorySelection}/> : <p className="empty-state">Nothing here yet. Add your first memory or bring in some information.</p>}
+          <section className="export-history">
+            <div className="section-heading"><div><p className="eyebrow">TAKE IT WITH YOU</p><h2>Recent exports</h2></div></div>
+            {exports.length === 0 ? <p className="empty-state">Your export history will appear here.</p> : exports.map((item) => <div className="export-history-row" key={item.id}>
+              <div><strong>{item.format.toUpperCase()} context</strong><small>{new Date(item.createdAt).toLocaleString()}</small></div>
+              <span className={"status-pill status-" + (item.status === "completed" ? "confirmed" : item.status === "failed" ? "rejected" : "candidate")}>{item.status === "completed" ? "Ready" : item.status === "failed" ? "Failed" : "Preparing"}</span>
+              <div className="memory-actions">
+                {item.status === "completed" && <button onClick={() => void downloadExport(item.id)}>Download</button>}
+                <button className="quiet-action danger-action" onClick={() => void deleteExport(item.id)}>Delete</button>
+              </div>
+            </div>)}
+          </section>}
         </>}
 
         {section === "Import" && <>
@@ -387,13 +573,19 @@ function MemoryList(props: {
   editingId?: string | null;
   editingContent?: string;
   setEditingContent?: (value: string) => void;
+  selectable?: boolean;
+  selectedIds?: string[];
+  onToggleSelection?: (id: string) => void;
 }) {
   if (props.memories.length === 0) return <div className="empty-state">No memories found.</div>;
   return (
     <div className="memory-list">
       {props.memories.map((memory) => (
         <article className="memory-row" key={memory.id}>
-          <span className="memory-category">{memory.category}</span>
+          <div className="memory-category-wrap">
+            {props.selectable && memory.status === "confirmed" && <input type="checkbox" className="memory-select" checked={props.selectedIds?.includes(memory.id) ?? false} onChange={() => props.onToggleSelection?.(memory.id)} aria-label={"Select memory: " + memory.content.slice(0, 80)}/>}
+            <span className="memory-category">{memory.category}</span>
+          </div>
           <div className="memory-copy">
             {props.editingId === memory.id ? <>
               <textarea value={props.editingContent ?? memory.content} onChange={(event) => props.setEditingContent?.(event.target.value)} rows={3}/>
