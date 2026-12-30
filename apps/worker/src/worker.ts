@@ -2,6 +2,11 @@ import { createOpenAICompatibleExtractor, estimateTokenCostMicroUsd, ExtractionE
 import { createMemoryDedupeKey, withUser } from "@orbit/db";
 import { PgBoss } from "pg-boss";
 import { z } from "zod";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { createLocalFileStorage } from "@orbit/storage";
 import { workerPool } from "./database.js";
 import { aiConfigured, env } from "./env.js";
 import { handleExportJob, handleExportPurgeJob, recoverExportJobs } from "./exports.js";
@@ -59,32 +64,46 @@ type ProcessInput = {
   importId: string;
   extractorVersion: string;
   sourceId: string;
-  passageIds: string[];
+  sourceStorageKey: string;
+  sourceMimeType: string;
+  passageIds: string[] | null;
 };
 
+const storage = createLocalFileStorage(env.ORBIT_STORAGE_DIR);
+const parserOutputSchema = z.object({
+  text: z.string().trim().min(1).max(env.AI_MAX_IMPORT_CHARACTERS),
+  pageCount: z.number().int().positive().max(100).optional(),
+}).strict();
+
 async function readTrustedAttempt(input: z.infer<typeof jobSchema>): Promise<ProcessInput | null> {
-  // The job only supplies an attempt ID and an owner/import consistency check.
-  // The payload used to read source data comes from the internal DB record.
+  // Jobs contain identifiers only; passages and storage metadata are read under owner context.
   const result = await workerPool.query<AttemptRecord>(
-    `SELECT id, user_id, import_id, extractor_version, status, payload
-     FROM orbit.processing_attempts
-     WHERE id = $1::uuid
-     LIMIT 1`,
+    "SELECT id, user_id, import_id, extractor_version, status, payload " +
+    "FROM orbit.processing_attempts WHERE id = $1::uuid LIMIT 1",
     [input.attemptId],
   );
 
   if (result.rowCount !== 1) return null;
   const attempt = result.rows[0];
-  if (attempt.user_id !== input.userId || attempt.import_id !== input.importId) {
-    throw new Error("JOB_OWNER_MISMATCH");
-  }
+  if (attempt.user_id !== input.userId || attempt.import_id !== input.importId) throw new Error("JOB_OWNER_MISMATCH");
   if (attempt.status === "completed" || attempt.status === "cancelled") return null;
 
   const sourceId = z.string().uuid().safeParse(attempt.payload?.sourceId);
-  const passageIds = z.array(z.string().uuid()).min(1).max(12).safeParse(attempt.payload?.passageIds);
-  if (!sourceId.success || !passageIds.success) {
+  const passageIds = attempt.payload?.passageIds === undefined
+    ? null
+    : z.array(z.string().uuid()).min(1).max(12).safeParse(attempt.payload.passageIds);
+  if (!sourceId.success || (passageIds !== null && !passageIds.success)) {
     throw new Error("INVALID_ATTEMPT_PAYLOAD");
   }
+
+  const source = await withUser(workerPool, input.userId, async (db) =>
+    db.query<{ storage_key: string; mime_type: string }>(
+      "SELECT storage_key, mime_type FROM orbit.sources " +
+      "WHERE id = $1::uuid AND import_id = $2::uuid LIMIT 1",
+      [sourceId.data, input.importId],
+    ),
+  { ensureOwner: false });
+  if (source.rowCount !== 1) return null;
 
   return {
     attemptId: attempt.id,
@@ -92,10 +111,11 @@ async function readTrustedAttempt(input: z.infer<typeof jobSchema>): Promise<Pro
     importId: attempt.import_id,
     extractorVersion: attempt.extractor_version,
     sourceId: sourceId.data,
-    passageIds: passageIds.data,
+    sourceStorageKey: source.rows[0].storage_key,
+    sourceMimeType: source.rows[0].mime_type,
+    passageIds: passageIds ? passageIds.data : null,
   };
 }
-
 function estimateCostMicroUsd(inputTokens: number, outputTokens: number): bigint {
   return estimateTokenCostMicroUsd(inputTokens, outputTokens, {
     inputMicroUsdPerMillionTokens: env.AI_INPUT_COST_MICROUSD_PER_MILLION_TOKENS ?? 0,
