@@ -1,14 +1,20 @@
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
+import { fromNodeHeaders } from "better-auth/node";
 import { z } from "zod";
-import { createMemoryDedupeKey } from "@orbit/db";
+import { createMemoryDedupeKey, withUser } from "@orbit/db";
 import { auth } from "../auth.js";
 import { appPool } from "../database.js";
 import { env } from "../env.js";
-import { fromNodeHeaders } from "better-auth/node";
 
 const categories = [
   "Personal", "Preferences", "Goals", "Knowledge", "Decisions", "Projects", "Relationships",
 ] as const;
+const statuses = ["candidate", "confirmed", "rejected"] as const;
+const listQuerySchema = z.object({
+  q: z.string().max(200).optional(),
+  status: z.enum(statuses).optional(),
+  limit: z.coerce.number().int().min(1).max(100).default(30),
+});
 const createSchema = z.object({
   content: z.string().trim().min(1).max(10_000),
   category: z.enum(categories).default("Personal"),
@@ -19,8 +25,7 @@ const updateSchema = z.object({
   status: z.enum(["confirmed", "rejected"]).optional(),
 }).refine((value) => Object.keys(value).length > 0, "Provide at least one field");
 
-type MemoryStatus = "candidate" | "confirmed" | "rejected";
-type MemoryQuery = { q?: string; status?: MemoryStatus; limit?: string };
+type MemoryQuery = { q?: string; status?: (typeof statuses)[number]; limit?: string };
 type MemoryParams = { id: string };
 type Session = NonNullable<Awaited<ReturnType<typeof auth.api.getSession>>>;
 type MemoryRow = {
@@ -28,7 +33,7 @@ type MemoryRow = {
   content: string;
   category: string;
   origin: string;
-  status: MemoryStatus;
+  status: (typeof statuses)[number];
   confidence: number | null;
   created_at: string;
   updated_at: string;
@@ -56,26 +61,24 @@ export async function registerMemoryRoutes(app: FastifyInstance): Promise<void> 
     const session = await requireSession(request, reply);
     if (!session) return;
 
-    const q = (request.query.q ?? "").trim().slice(0, 200);
-    const status = request.query.status ?? null;
-    const limit = Math.min(Math.max(Number(request.query.limit ?? 30) || 30, 1), 100);
+    const parsed = listQuerySchema.safeParse(request.query);
+    if (!parsed.success) return reply.code(400).send({ error: "Search options are invalid." });
 
-    const memories = await import("@orbit/db").then(({ withUser }) =>
-      withUser(appPool, session.user.id, async (db) => {
-        const result = await db.query<MemoryRow>(
-          `SELECT id, content, category, origin, status, confidence, created_at, updated_at
-           FROM orbit.memories
-           WHERE status <> 'deleted'
-             AND ($1::text IS NULL OR to_tsvector('simple', content) @@ plainto_tsquery('simple', $1))
-             AND ($2::text IS NULL OR status = $2)
-           ORDER BY created_at DESC
-           LIMIT $3`,
-          [q || null, status, limit],
-        );
-        return result.rows;
-      }),
+    const q = parsed.data.q?.trim() || null;
+    const result = await withUser(appPool, session.user.id, async (db) =>
+      db.query<MemoryRow>(
+        `SELECT id, content, category, origin, status, confidence,
+                created_at::text AS created_at, updated_at::text AS updated_at
+         FROM orbit.memories
+         WHERE status <> 'deleted'
+           AND ($1::text IS NULL OR to_tsvector('simple', content) @@ plainto_tsquery('simple', $1))
+           AND ($2::text IS NULL OR status = $2)
+         ORDER BY created_at DESC, id DESC
+         LIMIT $3`,
+        [q, parsed.data.status ?? null, parsed.data.limit],
+      ),
     );
-    return reply.send({ memories });
+    return reply.send({ memories: result.rows });
   });
 
   app.post<{ Body: unknown }>("/v1/memories", async (request, reply) => {
@@ -86,32 +89,28 @@ export async function registerMemoryRoutes(app: FastifyInstance): Promise<void> 
     const parsed = createSchema.safeParse(request.body);
     if (!parsed.success) return reply.code(400).send({ error: "Enter a memory and choose a valid category." });
 
-    const content = parsed.data.content;
-    const category = parsed.data.category;
-    const dedupeKey = createMemoryDedupeKey(content);
+    const dedupeKey = createMemoryDedupeKey(parsed.data.content);
+    const result = await withUser(appPool, session.user.id, async (db) => {
+      const inserted = await db.query<MemoryRow>(
+        `INSERT INTO orbit.memories
+           (user_id, content, category, origin, status, dedupe_key, last_verified_at)
+         VALUES (orbit.current_user_id(), $1, $2, 'user_written', 'confirmed', $3, now())
+         ON CONFLICT (user_id, dedupe_key) DO NOTHING
+         RETURNING id, content, category, origin, status, confidence,
+                   created_at::text AS created_at, updated_at::text AS updated_at`,
+        [parsed.data.content, parsed.data.category, dedupeKey],
+      );
 
-    const result = await import("@orbit/db").then(({ withUser }) =>
-      withUser(appPool, session.user.id, async (db) => {
-        const inserted = await db.query<MemoryRow>(
-          `INSERT INTO orbit.memories
-             (user_id, content, category, origin, status, dedupe_key, last_verified_at)
-           VALUES (orbit.current_user_id(), $1, $2, 'user_written', 'confirmed', $3, now())
-           ON CONFLICT (user_id, dedupe_key) DO NOTHING
-           RETURNING id, content, category, origin, status, confidence, created_at, updated_at`,
-          [content, category, dedupeKey],
-        );
+      if (inserted.rowCount === 1) return { created: true, memory: inserted.rows[0] };
 
-        if (inserted.rowCount === 1) return { created: true, memory: inserted.rows[0] };
-
-        const existing = await db.query<Pick<MemoryRow, "id" | "status">>(
-          `SELECT id, status FROM orbit.memories
-           WHERE user_id = orbit.current_user_id() AND dedupe_key = $1`,
-          [dedupeKey],
-        );
-        if (existing.rowCount === 1) return { created: false, duplicate: true, memory: existing.rows[0] };
-        return { created: false, suppressed: true };
-      }),
-    );
+      const existing = await db.query<Pick<MemoryRow, "id" | "status">>(
+        `SELECT id, status FROM orbit.memories
+         WHERE user_id = orbit.current_user_id() AND dedupe_key = $1`,
+        [dedupeKey],
+      );
+      if (existing.rowCount === 1) return { created: false, duplicate: true, memory: existing.rows[0] };
+      return { created: false, suppressed: true };
+    });
 
     if (result.created) return reply.code(201).send(result);
     if ("duplicate" in result) return reply.code(409).send({ error: "You already saved this memory.", ...result });
@@ -126,43 +125,43 @@ export async function registerMemoryRoutes(app: FastifyInstance): Promise<void> 
     const parsed = updateSchema.safeParse(request.body);
     if (!parsed.success) return reply.code(400).send({ error: "Enter a valid change." });
 
-    const outcome = await import("@orbit/db").then(({ withUser }) =>
-      withUser(appPool, session.user.id, async (db) => {
-        const current = await db.query<MemoryRow>(
-          `SELECT id, content, category, origin, status, confidence, created_at, updated_at
-           FROM orbit.memories WHERE id = $1::uuid AND status <> 'deleted'`,
-          [request.params.id],
+    const outcome = await withUser(appPool, session.user.id, async (db) => {
+      const current = await db.query<MemoryRow>(
+        `SELECT id, content, category, origin, status, confidence,
+                created_at::text AS created_at, updated_at::text AS updated_at
+         FROM orbit.memories WHERE id = $1::uuid AND status <> 'deleted'`,
+        [request.params.id],
+      );
+      if (current.rowCount !== 1) return { kind: "missing" as const };
+
+      const old = current.rows[0];
+      const content = parsed.data.content ?? old.content;
+      const category = parsed.data.category ?? old.category;
+      const dedupeKey = createMemoryDedupeKey(content);
+
+      if (content !== old.content) {
+        const duplicate = await db.query(
+          `SELECT 1 FROM orbit.memories
+           WHERE user_id = orbit.current_user_id() AND dedupe_key = $1 AND id <> $2::uuid`,
+          [dedupeKey, request.params.id],
         );
-        if (current.rowCount !== 1) return { kind: "missing" as const };
+        if (duplicate.rowCount) return { kind: "duplicate" as const };
+      }
 
-        const old = current.rows[0];
-        const content = parsed.data.content ?? old.content;
-        const category = parsed.data.category ?? old.category;
-        const dedupeKey = createMemoryDedupeKey(content);
-
-        if (content !== old.content) {
-          const duplicate = await db.query(
-            `SELECT 1 FROM orbit.memories
-             WHERE user_id = orbit.current_user_id() AND dedupe_key = $1 AND id <> $2::uuid`,
-            [dedupeKey, request.params.id],
-          );
-          if (duplicate.rowCount) return { kind: "duplicate" as const };
-        }
-
-        const updated = await db.query<MemoryRow>(
-          `UPDATE orbit.memories
-           SET content = $1, category = $2, status = COALESCE($3, status),
-               dedupe_key = $4,
-               last_verified_at = CASE WHEN COALESCE($3, status) = 'confirmed'
-                                       THEN now() ELSE last_verified_at END,
-               updated_at = now()
-           WHERE id = $5::uuid
-           RETURNING id, content, category, origin, status, confidence, created_at, updated_at`,
-          [content, category, parsed.data.status ?? null, dedupeKey, request.params.id],
-        );
-        return { kind: "updated" as const, memory: updated.rows[0] };
-      }),
-    );
+      const updated = await db.query<MemoryRow>(
+        `UPDATE orbit.memories
+         SET content = $1, category = $2, status = COALESCE($3, status),
+             dedupe_key = $4,
+             last_verified_at = CASE WHEN COALESCE($3, status) = 'confirmed'
+                                     THEN now() ELSE last_verified_at END,
+             updated_at = now()
+         WHERE id = $5::uuid
+         RETURNING id, content, category, origin, status, confidence,
+                   created_at::text AS created_at, updated_at::text AS updated_at`,
+        [content, category, parsed.data.status ?? null, dedupeKey, request.params.id],
+      );
+      return { kind: "updated" as const, memory: updated.rows[0] };
+    });
 
     if (outcome.kind === "missing") return reply.code(404).send({ error: "Memory not found." });
     if (outcome.kind === "duplicate") return reply.code(409).send({ error: "Another memory already contains this information." });
@@ -174,12 +173,10 @@ export async function registerMemoryRoutes(app: FastifyInstance): Promise<void> 
     const session = await requireSession(request, reply);
     if (!session) return;
 
-    const deleted = await import("@orbit/db").then(({ withUser }) =>
-      withUser(appPool, session.user.id, async (db) =>
-        db.query(
-          "DELETE FROM orbit.memories WHERE id = $1::uuid AND status <> 'deleted' RETURNING id",
-          [request.params.id],
-        ),
+    const deleted = await withUser(appPool, session.user.id, async (db) =>
+      db.query(
+        "DELETE FROM orbit.memories WHERE id = $1::uuid AND status <> 'deleted' RETURNING id",
+        [request.params.id],
       ),
     );
 
