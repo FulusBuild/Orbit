@@ -10,7 +10,7 @@ const schema = z.object({
   NODE_ENV: z.enum(["development", "test", "production"]).default("development"),
   APP_DATABASE_URL: z.string().url(),
   AUTH_DATABASE_URL: z.string().url(),
-  AUTH_SECRET: z.string().min(32),
+  AUTH_SECRET: z.string().min(32).refine((value) => !value.startsWith("replace-with-"), "Replace the example AUTH_SECRET before starting the API"),
   AUTH_BASE_URL: z.string().url(),
   WEB_ORIGIN: z.string().url(),
   API_HOST: z.string().default("127.0.0.1"),
