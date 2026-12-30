@@ -12,7 +12,7 @@ import { registerExportRoutes } from "./routes/exports.js";
 import { startQueue, stopQueue } from "./queue.js";
 
 const app = Fastify({
-  bodyLimit: 1_048_576,
+  bodyLimit: env.IMPORT_MAX_FILE_BYTES + 64 * 1024,
   logger: {
     redact: {
       paths: ["req.headers.cookie", "req.headers.authorization", "res.headers.set-cookie"],
