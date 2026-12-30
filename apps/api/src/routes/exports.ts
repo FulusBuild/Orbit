@@ -120,8 +120,8 @@ export async function registerExportRoutes(app: FastifyInstance): Promise<void> 
         return { kind: "created" as const, id: inserted.rows[0].id, status: inserted.rows[0].status };
       }
 
-      const raced = await db.query<{ id: string; status: string; request_hash: Buffer | null }>(
-        `SELECT id, status, request_hash
+      const raced = await db.query<{ id: string; status: string; request_hash: Buffer | null; deleted_at: string | null }>(
+        `SELECT id, status, request_hash, deleted_at::text AS deleted_at
          FROM orbit.exports
          WHERE user_id = orbit.current_user_id() AND idempotency_key = $1
          LIMIT 1`,
@@ -129,6 +129,7 @@ export async function registerExportRoutes(app: FastifyInstance): Promise<void> 
       );
       if (raced.rowCount !== 1) throw new Error("EXPORT_IDEMPOTENCY_LOOKUP_FAILED");
       if (!raced.rows[0].request_hash?.equals(requestHash)) return { kind: "key_conflict" as const };
+      if (raced.rows[0].deleted_at) return { kind: "deleted" as const };
       return { kind: "existing" as const, id: raced.rows[0].id, status: raced.rows[0].status };
     });
 
@@ -150,6 +151,42 @@ export async function registerExportRoutes(app: FastifyInstance): Promise<void> 
 
     return reply.code(outcome.kind === "created" ? 202 : 200).send({
       export: { id: outcome.id, status: outcome.status },
+    });
+  });
+
+  app.get("/v1/exports", async (request, reply) => {
+    const session = await requireSession(request, reply);
+    if (!session) return;
+
+    const result = await withUser(appPool, session.user.id, async (db) =>
+      db.query<{
+        id: string;
+        format: string;
+        status: string;
+        error_code: string | null;
+        created_at: string;
+        updated_at: string;
+      }>(
+        `SELECT id, format, status, error_code,
+                created_at::text AS created_at, updated_at::text AS updated_at
+         FROM orbit.exports
+         WHERE deleted_at IS NULL
+         ORDER BY created_at DESC, id DESC
+         LIMIT 50`,
+      ),
+    );
+
+    return reply.send({
+      exports: result.rows.map((row) => ({
+        id: row.id,
+        format: row.format,
+        status: row.status,
+        message: row.error_code
+          ? "ORBIT couldn't prepare this export. You can request another one."
+          : null,
+        createdAt: row.created_at,
+        updatedAt: row.updated_at,
+      })),
     });
   });
 
