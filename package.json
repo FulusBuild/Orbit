@@ -11,13 +11,15 @@
     "queue:migrate": "sh scripts/queue-schema.sh",
     "queue:provision": "tsx scripts/provision-queues.ts",
     "dev:web": "npm run dev --workspace @orbit/web",
-    "dev:api": "npm run build --workspace @orbit/db && npm run build --workspace @orbit/ai && npm run dev --workspace @orbit/api",
-    "dev:worker": "npm run build --workspace @orbit/db && npm run build --workspace @orbit/ai && npm run dev --workspace @orbit/worker",
+    "dev:api": "npm run build --workspace @orbit/db && npm run build --workspace @orbit/ai && npm run build --workspace @orbit/storage && npm run dev --workspace @orbit/api",
+    "dev:worker": "npm run build --workspace @orbit/db && npm run build --workspace @orbit/ai && npm run build --workspace @orbit/storage && npm run dev --workspace @orbit/worker",
     "build:web": "npm run build --workspace @orbit/web",
-    "build:api": "npm run build --workspace @orbit/db && npm run build --workspace @orbit/ai && npm run build --workspace @orbit/api",
-    "build:worker": "npm run build --workspace @orbit/db && npm run build --workspace @orbit/ai && npm run build --workspace @orbit/worker",
+    "build:api": "npm run build --workspace @orbit/db && npm run build --workspace @orbit/ai && npm run build --workspace @orbit/storage && npm run build --workspace @orbit/api",
+    "build:worker": "npm run build --workspace @orbit/db && npm run build --workspace @orbit/ai && npm run build --workspace @orbit/storage && npm run build --workspace @orbit/worker",
     "test:db": "npm run test --workspace @orbit/db",
     "test:ai": "npm run test --workspace @orbit/ai",
-    "queue:smoke": "tsx scripts/check-queue-runtime.ts"
+    "queue:smoke": "tsx scripts/check-queue-runtime.ts",
+    "build:storage": "npm run build --workspace @orbit/storage",
+    "test:storage": "npm run test --workspace @orbit/storage"
   }
 }
