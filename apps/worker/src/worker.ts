@@ -224,8 +224,8 @@ async function prepareAttempt(input: ProcessInput): Promise<
         : "AI_GLOBAL_DAILY_LIMIT";
       await db.query(
         "INSERT INTO orbit.ai_usage " +
-        "(user_id, processing_attempt_id, provider_key, model_key, outcome, input_tokens, output_tokens) " +
-        "VALUES (orbit.current_user_id(), $2::uuid, 'openai_compatible', $1, 'limited', 0, 0)",
+        "(user_id, processing_attempt_id, provider_key, model_key, outcome, input_tokens, output_tokens, estimated_cost_microusd) " +
+        "VALUES (orbit.current_user_id(), $2::uuid, 'openai_compatible', $1, 'limited', 0, 0, 0)",
         [env.AI_MODEL ?? "unconfigured", input.attemptId],
       );
       await db.query(
@@ -241,17 +241,18 @@ async function prepareAttempt(input: ProcessInput): Promise<
 
     await db.query(
       "UPDATE orbit.ai_global_usage " +
-      "SET request_count = request_count + 1, input_tokens = input_tokens + $1, updated_at = now() " +
+      "SET request_count = request_count + 1, input_tokens = input_tokens + $1, " +
+      "estimated_cost_microusd = estimated_cost_microusd + $2::bigint, updated_at = now() " +
       "WHERE singleton = true",
-      [estimatedInputTokens],
+      [estimatedInputTokens, estimatedCostMicroUsd.toString()],
     );
 
     const reservation = await db.query<{ id: string }>(
       "INSERT INTO orbit.ai_usage
-         (user_id, processing_attempt_id, provider_key, model_key, input_tokens, output_tokens, outcome)
-       VALUES (orbit.current_user_id(), $1::uuid, 'openai_compatible', $2, $3, 0, 'reserved')
+         (user_id, processing_attempt_id, provider_key, model_key, input_tokens, output_tokens, estimated_cost_microusd, outcome)
+       VALUES (orbit.current_user_id(), $1::uuid, 'openai_compatible', $2, $3, 0, $4::bigint, 'reserved')
        RETURNING id",
-      [input.attemptId, env.AI_MODEL ?? "unconfigured", estimatedInputTokens],
+      [input.attemptId, env.AI_MODEL ?? "unconfigured", estimatedInputTokens, estimatedCostMicroUsd.toString()],
     );
 
     await db.query(
@@ -268,7 +269,7 @@ async function prepareAttempt(input: ProcessInput): Promise<
       [input.importId],
     );
 
-    return { kind: "ready" as const, passages: passages.rows, estimatedInputTokens, usageId: reservation.rows[0].id, reservationDay: globalUsage.rows[0].usage_day };
+    return { kind: "ready" as const, passages: passages.rows, estimatedInputTokens, usageId: reservation.rows[0].id, reservationDay: globalUsage.rows[0].usage_day, estimatedCostMicroUsd: estimatedCostMicroUsd.toString() };
   }, { ensureOwner: false });
 }
 
