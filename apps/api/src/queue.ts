@@ -1,0 +1,48 @@
+import { PgBoss } from "pg-boss";
+import { env } from "./env.js";
+
+export type ExtractionJob = {
+  attemptId: string;
+  userId: string;
+  importId: string;
+  sourceId: string;
+  passageIds: string[];
+  extractorVersion: string;
+};
+
+export const queueBoss = env.QUEUE_DATABASE_URL
+  ? new PgBoss({
+      connectionString: env.QUEUE_DATABASE_URL,
+      schema: "pgboss",
+      migrate: false,
+      supervise: false,
+      schedule: false,
+    })
+  : null;
+
+let queueStarted = false;
+
+export async function startQueue(): Promise<boolean> {
+  if (!queueBoss) return false;
+  if (queueStarted) return true;
+  await queueBoss.start();
+  queueStarted = true;
+  return true;
+}
+
+export async function enqueueExtraction(job: ExtractionJob): Promise<string | null> {
+  if (!queueBoss || !queueStarted) throw new Error("QUEUE_UNAVAILABLE");
+  return queueBoss.send("orbit-extract-memories", job, {
+    id: job.attemptId,
+    retryLimit: 4,
+    retryDelay: 30,
+    retryBackoff: true,
+  });
+}
+
+export async function stopQueue(): Promise<void> {
+  if (queueBoss && queueStarted) {
+    queueStarted = false;
+    await queueBoss.stop();
+  }
+}
