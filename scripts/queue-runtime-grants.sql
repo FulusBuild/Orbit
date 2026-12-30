@@ -18,17 +18,19 @@ BEGIN
   END LOOP;
 END $$;
 
--- The pg-boss runtime may read BAM records but must never execute migration SQL.
+-- Runtime roles read BAM records but cannot write schema-migration commands.
 GRANT SELECT ON pgboss.bam TO orbit_queue;
 REVOKE INSERT, UPDATE, DELETE ON pgboss.bam FROM orbit_queue;
 
--- pg-boss runtime instances update only their heartbeat timestamps.
+-- pg-boss runtime instances update only these four heartbeat timestamps.
 GRANT SELECT ON pgboss.version TO orbit_queue;
 GRANT UPDATE (cron_on, flow_on, reindex_on, monitor_backoff_on)
   ON pgboss.version TO orbit_queue;
 
 GRANT EXECUTE ON ALL FUNCTIONS IN SCHEMA pgboss TO orbit_queue;
-DO $
+
+-- Grant enum/domain usage individually; PostgreSQL has no ALL TYPES grant form.
+DO $$
 DECLARE item record;
 BEGIN
   FOR item IN
@@ -40,7 +42,7 @@ BEGIN
   LOOP
     EXECUTE format('GRANT USAGE ON TYPE pgboss.%I TO orbit_queue', item.typname);
   END LOOP;
-END $;
-GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA pgboss TO orbit_queue;
+END $$;
 
+GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA pgboss TO orbit_queue;
 COMMIT;
