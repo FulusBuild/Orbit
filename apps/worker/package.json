@@ -14,7 +14,9 @@
     "pg": "8.16.3",
     "pg-boss": "12.43.0",
     "zod": "4.6.7",
-    "@orbit/storage": "*"
+    "@orbit/storage": "*",
+    "mammoth": "1.13.1",
+    "pdf-parse": "2.4.5"
   },
   "devDependencies": {
     "@types/node": "22.15.0",
