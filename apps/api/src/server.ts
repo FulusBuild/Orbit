@@ -1,0 +1,95 @@
+import Fastify from "fastify";
+import cors from "@fastify/cors";
+import { fromNodeHeaders } from "better-auth/node";
+import { auth } from "./auth.js";
+import { appPool } from "./database.js";
+import { authPool } from "./auth.js";
+import { env } from "./env.js";
+import { registerMemoryRoutes } from "./routes/memories.js";
+
+const app = Fastify({
+  bodyLimit: 1_048_576,
+  logger: {
+    redact: {
+      paths: ["req.headers.cookie", "req.headers.authorization", "res.headers.set-cookie"],
+      censor: "[REDACTED]",
+    },
+  },
+});
+
+await app.register(cors, {
+  origin: env.WEB_ORIGIN,
+  credentials: true,
+  methods: ["GET", "POST", "PATCH", "DELETE", "OPTIONS"],
+  allowedHeaders: ["Content-Type"],
+  maxAge: 600,
+});
+
+app.get("/healthz", async () => ({ status: "ok" }));
+
+app.route({
+  method: ["GET", "POST"],
+  url: "/api/auth/*",
+  async handler(request, reply) {
+    try {
+      const url = new URL(request.url, env.AUTH_BASE_URL);
+      const headers = fromNodeHeaders(request.headers);
+      const init: RequestInit = { method: request.method, headers };
+      if (request.method !== "GET" && request.method !== "HEAD" && request.body !== undefined) {
+        init.body = JSON.stringify(request.body);
+      }
+      const response = await auth.handler(new Request(url, init));
+      reply.code(response.status);
+      const cookies = (response.headers as Headers & { getSetCookie?: () => string[] }).getSetCookie?.() ?? [];
+      response.headers.forEach((value, key) => {
+        if (key.toLowerCase() !== "set-cookie") reply.header(key, value);
+      });
+      if (cookies.length) reply.header("set-cookie", cookies);
+      const body = response.body ? await response.text() : null;
+      return reply.send(body);
+    } catch {
+      request.log.error("Authentication request failed.");
+      return reply.code(500).send({ error: "Authentication request failed." });
+    }
+  },
+});
+
+app.get("/v1/me", async (request, reply) => {
+  const session = await auth.api.getSession({ headers: fromNodeHeaders(request.headers) });
+  if (!session) return reply.code(401).send({ error: "Please sign in to continue." });
+  return reply.send({
+    user: {
+      id: session.user.id,
+      name: session.user.name,
+      email: session.user.email,
+      emailVerified: session.user.emailVerified,
+    },
+  });
+});
+
+await registerMemoryRoutes(app);
+
+app.setNotFoundHandler((_request, reply) => {
+  return reply.code(404).send({ error: "This ORBIT endpoint does not exist." });
+});
+
+app.setErrorHandler((error, request, reply) => {
+  request.log.error({ code: "UNHANDLED_API_ERROR" }, "An API request failed.");
+  const status = error.statusCode && error.statusCode >= 400 && error.statusCode < 500
+    ? error.statusCode
+    : 500;
+  return reply.code(status).send({
+    error: status === 500 ? "Something went wrong. Please try again." : "The request could not be processed.",
+  });
+});
+
+const address = await app.listen({ host: env.API_HOST, port: env.API_PORT });
+app.log.info({ address }, "ORBIT API started");
+
+async function shutdown(signal: string): Promise<void> {
+  app.log.info({ signal }, "ORBIT API shutting down");
+  await app.close();
+  await Promise.all([appPool.end(), authPool.end()]);
+}
+process.once("SIGINT", () => void shutdown("SIGINT").then(() => process.exit(0)));
+process.once("SIGTERM", () => void shutdown("SIGTERM").then(() => process.exit(0)));
