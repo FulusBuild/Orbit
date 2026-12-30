@@ -3,6 +3,97 @@ import mammoth from "mammoth";
 import { PDFParse } from "pdf-parse";
 
 const MAX_PARSED_CHARACTERS = 50_000;
+const MAX_DOCX_UNCOMPRESSED_BYTES = 25 * 1024 * 1024;
+const MAX_DOCX_ENTRIES = 4_096;
+
+function validateDocxArchive(buffer: Buffer): void {
+  if (buffer.length < 22) throw new Error("DOCX_INVALID_CONTAINER");
+
+  const searchStart = Math.max(0, buffer.length - 65_557);
+  let endRecord = -1;
+  for (let offset = buffer.length - 22; offset >= searchStart; offset -= 1) {
+    if (buffer.readUInt32LE(offset) === 0x06054b50) {
+      endRecord = offset;
+      break;
+    }
+  }
+  if (endRecord < 0) throw new Error("DOCX_INVALID_CONTAINER");
+
+  const diskNumber = buffer.readUInt16LE(endRecord + 4);
+  const centralDisk = buffer.readUInt16LE(endRecord + 6);
+  const entriesOnDisk = buffer.readUInt16LE(endRecord + 8);
+  const entryCount = buffer.readUInt16LE(endRecord + 10);
+  const centralSize = buffer.readUInt32LE(endRecord + 12);
+  const centralOffset = buffer.readUInt32LE(endRecord + 16);
+  const commentLength = buffer.readUInt16LE(endRecord + 20);
+
+  if (
+    diskNumber !== 0 ||
+    centralDisk !== 0 ||
+    entriesOnDisk !== entryCount ||
+    entryCount < 1 ||
+    entryCount > MAX_DOCX_ENTRIES ||
+    centralSize === 0xffffffff ||
+    centralOffset === 0xffffffff ||
+    endRecord + 22 + commentLength > buffer.length ||
+    centralOffset + centralSize > endRecord
+  ) {
+    throw new Error("DOCX_INVALID_CONTAINER");
+  }
+
+  let cursor = centralOffset;
+  let uncompressedTotal = 0;
+  let hasContentTypes = false;
+  let hasDocumentXml = false;
+
+  for (let index = 0; index < entryCount; index += 1) {
+    if (cursor + 46 > centralOffset + centralSize || buffer.readUInt32LE(cursor) !== 0x02014b50) {
+      throw new Error("DOCX_INVALID_CONTAINER");
+    }
+
+    const flags = buffer.readUInt16LE(cursor + 8);
+    const compressionMethod = buffer.readUInt16LE(cursor + 10);
+    const compressedSize = buffer.readUInt32LE(cursor + 20);
+    const uncompressedSize = buffer.readUInt32LE(cursor + 24);
+    const fileNameLength = buffer.readUInt16LE(cursor + 28);
+    const extraLength = buffer.readUInt16LE(cursor + 30);
+    const entryCommentLength = buffer.readUInt16LE(cursor + 32);
+    const next = cursor + 46 + fileNameLength + extraLength + entryCommentLength;
+
+    if (
+      next > centralOffset + centralSize ||
+      compressedSize === 0xffffffff ||
+      uncompressedSize === 0xffffffff ||
+      (flags & 0x0001) !== 0 ||
+      (compressionMethod !== 0 && compressionMethod !== 8)
+    ) {
+      throw new Error("DOCX_INVALID_CONTAINER");
+    }
+
+    const fileName = buffer.toString("utf8", cursor + 46, cursor + 46 + fileNameLength);
+    const normalizedName = fileName.replaceAll("\\\\", "/");
+    if (normalizedName.startsWith("/") || normalizedName.split("/").includes("..")) {
+      throw new Error("DOCX_INVALID_CONTAINER");
+    }
+
+    if (uncompressedSize > 0 && (compressedSize === 0 || uncompressedSize / compressedSize > 200)) {
+      throw new Error("DOCX_EXPANSION_RATIO_EXCEEDED");
+    }
+    uncompressedTotal += uncompressedSize;
+    if (uncompressedTotal > MAX_DOCX_UNCOMPRESSED_BYTES) {
+      throw new Error("DOCX_UNCOMPRESSED_SIZE_EXCEEDED");
+    }
+
+    if (normalizedName === "[Content_Types].xml") hasContentTypes = true;
+    if (normalizedName === "word/document.xml") hasDocumentXml = true;
+    cursor = next;
+  }
+
+  if (cursor !== centralOffset + centralSize || !hasContentTypes || !hasDocumentXml) {
+    throw new Error("DOCX_INVALID_CONTAINER");
+  }
+}
+
 const MAX_PDF_PAGES = 100;
 
 type JsonRecord = Record<string, unknown>;
@@ -101,6 +192,7 @@ async function parseDocument(filePath: string, extension: string): Promise<{ tex
       break;
     }
     case "docx": {
+      validateDocxArchive(buffer);
       const result = await mammoth.extractRawText({ buffer });
       text = result.value;
       break;
