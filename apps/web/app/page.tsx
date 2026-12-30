@@ -48,6 +48,8 @@ export default function HomePage() {
   const [editingId, setEditingId] = useState<string | null>(null);
   const [editingContent, setEditingContent] = useState("");
   const [saving, setSaving] = useState(false);
+  const [deleteAccountPassword, setDeleteAccountPassword] = useState("");
+  const [deleteAccountBusy, setDeleteAccountBusy] = useState(false);
   const [refreshKey, setRefreshKey] = useState(0);
   const [exportRefreshKey, setExportRefreshKey] = useState(0);
   const [exports, setExports] = useState<ExportRecord[]>([]);
@@ -444,6 +446,23 @@ export default function HomePage() {
     }
   }
 
+  async function deleteAccount(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!deleteAccountPassword) return;
+    if (!window.confirm("Permanently delete your ORBIT account and all active memories, sources and exports? This cannot be undone.")) return;
+    setDeleteAccountBusy(true);
+    try {
+      const result = await authClient.deleteUser({ password: deleteAccountPassword });
+      if (result.error) throw new Error(result.error.message ?? "We could not start account deletion.");
+      window.location.assign("/");
+    } catch (error) {
+      setNotice(error instanceof Error ? error.message : "We could not start account deletion.");
+    } finally {
+      setDeleteAccountBusy(false);
+      setDeleteAccountPassword("");
+    }
+  }
+
   async function revokeAiProcessingConsent() {
     if (!window.confirm("Pause automatic organisation? Pending suggestions will be cancelled. Your saved memories will remain.")) return;
     try {
@@ -739,7 +758,14 @@ export default function HomePage() {
         {section === "Settings" && <>
           <div className="page-intro"><p className="eyebrow">YOUR ACCOUNT</p><h1>Settings</h1><p className="intro">Your account and information controls.</p></div>
           <div className="panel setting-card"><p className="eyebrow">SIGNED IN AS</p><h2>{user.name || user.email}</h2><p>{user.email}</p><span className={user.emailVerified ? "setting-status" : "setting-status pending"}>{user.emailVerified ? "Email verified" : "Email verification pending"}</span></div>
-          <div className="panel setting-card"><h2>Your information stays yours.</h2><p>You can export confirmed memories, inspect their original source passages, delete imports and pause automatic AI processing. Account deletion and backup-purge controls are still being built.</p><div className="settings-actions"><button className="secondary-button" onClick={() => void revokeAiProcessingConsent()}>Pause automatic organisation</button><button className="secondary-button" onClick={() => void authClient.signOut()}>Sign out</button></div></div>
+          <div className="panel setting-card"><h2>Your information stays yours.</h2><p>You can export confirmed memories, inspect their original source passages, delete imports and pause automatic AI processing.</p><div className="settings-actions"><button className="secondary-button" onClick={() => void revokeAiProcessingConsent()}>Pause automatic organisation</button><button className="secondary-button" onClick={() => void authClient.signOut()}>Sign out</button></div></div>
+<form className="panel setting-card danger-setting" onSubmit={deleteAccount}>
+  <p className="eyebrow">PERMANENT ACTION</p><h2>Delete your account</h2>
+  <p>This removes your account identity and queues deletion of your active memories, imports, source files and exports. File cleanup runs in the background. This preview does not yet guarantee immediate removal from retained backups.</p>
+  <label className="field-label" htmlFor="delete-account-password">Confirm your password</label>
+  <input className="plain-input" id="delete-account-password" type="password" autoComplete="current-password" value={deleteAccountPassword} onChange={(event) => setDeleteAccountPassword(event.target.value)} required/>
+  <button className="danger-button" disabled={deleteAccountBusy || !deleteAccountPassword}>{deleteAccountBusy ? "Deleting account..." : "Permanently delete account"}</button>
+</form>
         </>}
 
         <footer><span>ORBIT</span><span>Your digital life. Your context. Your control.</span></footer>
