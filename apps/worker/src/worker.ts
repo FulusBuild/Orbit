@@ -852,7 +852,6 @@ async function recoverSourcePurgeJobs(): Promise<void> {
   );
   for (const task of pending.rows) {
     await boss.send("orbit-purge-source", { purgeId: task.id, userId: task.user_id }, {
-      id: task.id,
       retryLimit: 8,
       retryDelay: 30,
       retryBackoff: true,
@@ -912,8 +911,7 @@ async function recoverQueuedAttempts(): Promise<void> {
         userId: attempt.user_id,
         importId: attempt.import_id,
       }, {
-        id: attempt.id,
-        retryLimit: 4,
+          retryLimit: 4,
         retryDelay: 30,
         retryBackoff: true,
       });
