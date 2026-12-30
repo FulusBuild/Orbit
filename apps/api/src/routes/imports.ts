@@ -20,6 +20,7 @@ const importTextSchema = z.object({
 
 type Session = NonNullable<Awaited<ReturnType<typeof auth.api.getSession>>>;
 type ImportParams = { id: string };
+type SourceParams = { id: string };
 
 async function requireSession(request: FastifyRequest, reply: FastifyReply): Promise<Session | null> {
   const session = await auth.api.getSession({ headers: fromNodeHeaders(request.headers) });
@@ -261,6 +262,121 @@ export async function registerImportRoutes(app: FastifyInstance): Promise<void> 
     return reply.send({
       import: { id: record.id, status: record.status, message, createdAt: record.created_at, updatedAt: record.updated_at },
     });
+  });
+
+  app.get("/v1/imports", async (request, reply) => {
+    const session = await requireSession(request, reply);
+    if (!session) return;
+    const result = await withUser(appPool, session.user.id, async (db) =>
+      db.query<{
+        id: string;
+        status: string;
+        created_at: string;
+        updated_at: string | null;
+        title: string | null;
+        source_count: number;
+        error_code: string | null;
+      }>(
+        "SELECT i.id, i.status, i.created_at::text AS created_at, " +
+        "i.updated_at::text AS updated_at, min(s.title) AS title, " +
+        "count(s.id)::integer AS source_count, i.error_code " +
+        "FROM orbit.imports i LEFT JOIN orbit.sources s " +
+        "ON s.import_id = i.id AND s.user_id = i.user_id " +
+        "GROUP BY i.id ORDER BY i.created_at DESC LIMIT 50"
+      )
+    );
+    return reply.send({
+      imports: result.rows.map((row) => ({
+        id: row.id,
+        title: row.title ?? "Import",
+        status: row.status,
+        sourceCount: row.source_count,
+        createdAt: row.created_at,
+        updatedAt: row.updated_at,
+        message: row.error_code ? "ORBIT couldn't finish organising this import." : null,
+      })),
+    });
+  });
+
+  app.delete<{ Params: ImportParams }>("/v1/imports/:id", async (request, reply) => {
+    if (!requireTrustedOrigin(request, reply)) return;
+    const session = await requireSession(request, reply);
+    if (!session) return;
+    const id = z.string().uuid().safeParse(request.params.id);
+    if (!id.success) return reply.code(400).send({ error: "Import ID is invalid." });
+
+    const deleted = await withUser(appPool, session.user.id, async (db) => {
+      const current = await db.query("SELECT id FROM orbit.imports WHERE id = $1::uuid FOR UPDATE", [id.data]);
+      if (current.rowCount !== 1) return false;
+
+      await db.query(
+        "UPDATE orbit.processing_attempts SET status = 'cancelled', error_code = 'IMPORT_DELETED', updated_at = now() " +
+        "WHERE import_id = $1::uuid AND status IN ('queued','running','failed')",
+        [id.data],
+      );
+
+      // Keep extracted memories only when another source still supports them.
+      await db.query(
+        "DELETE FROM orbit.memories m " +
+        "USING orbit.memory_sources ms, orbit.source_passages p, orbit.sources s " +
+        "WHERE ms.memory_id = m.id AND ms.user_id = m.user_id " +
+        "AND p.id = ms.source_passage_id AND p.user_id = ms.user_id " +
+        "AND s.id = p.source_id AND s.user_id = p.user_id " +
+        "AND s.import_id = $1::uuid AND m.origin <> 'user_written' " +
+        "AND NOT EXISTS (" +
+        " SELECT 1 FROM orbit.memory_sources other_ms " +
+        " JOIN orbit.source_passages other_p ON other_p.id = other_ms.source_passage_id AND other_p.user_id = other_ms.user_id " +
+        " JOIN orbit.sources other_s ON other_s.id = other_p.source_id AND other_s.user_id = other_p.user_id " +
+        " WHERE other_ms.memory_id = m.id AND other_ms.user_id = m.user_id AND other_s.id <> s.id" +
+        ")",
+        [id.data],
+      );
+
+      await db.query("DELETE FROM orbit.imports WHERE id = $1::uuid", [id.data]);
+      return true;
+    });
+
+    if (!deleted) return reply.code(404).send({ error: "Import not found." });
+    return reply.code(202).send({ message: "The import and its source text were deleted. Unsupported suggestions were removed." });
+  });
+
+  app.delete<{ Params: SourceParams }>("/v1/sources/:id", async (request, reply) => {
+    if (!requireTrustedOrigin(request, reply)) return;
+    const session = await requireSession(request, reply);
+    if (!session) return;
+    const id = z.string().uuid().safeParse(request.params.id);
+    if (!id.success) return reply.code(400).send({ error: "Source ID is invalid." });
+
+    const deleted = await withUser(appPool, session.user.id, async (db) => {
+      const current = await db.query("SELECT id FROM orbit.sources WHERE id = $1::uuid FOR UPDATE", [id.data]);
+      if (current.rowCount !== 1) return false;
+
+      await db.query(
+        "UPDATE orbit.processing_attempts SET status = 'cancelled', error_code = 'SOURCE_DELETED', updated_at = now() " +
+        "WHERE payload->>'sourceId' = $1 AND status IN ('queued','running','failed')",
+        [id.data],
+      );
+
+      await db.query(
+        "DELETE FROM orbit.memories m " +
+        "USING orbit.memory_sources ms, orbit.source_passages p " +
+        "WHERE ms.memory_id = m.id AND ms.user_id = m.user_id " +
+        "AND p.id = ms.source_passage_id AND p.user_id = ms.user_id " +
+        "AND p.source_id = $1::uuid AND m.origin <> 'user_written' " +
+        "AND NOT EXISTS (" +
+        " SELECT 1 FROM orbit.memory_sources other_ms " +
+        " JOIN orbit.source_passages other_p ON other_p.id = other_ms.source_passage_id AND other_p.user_id = other_ms.user_id " +
+        " WHERE other_ms.memory_id = m.id AND other_ms.user_id = m.user_id AND other_p.source_id <> $1::uuid" +
+        ")",
+        [id.data],
+      );
+
+      await db.query("DELETE FROM orbit.sources WHERE id = $1::uuid", [id.data]);
+      return true;
+    });
+
+    if (!deleted) return reply.code(404).send({ error: "Source not found." });
+    return reply.code(202).send({ message: "The source was deleted. Memories supported only by it were removed." });
   });
 
 }
