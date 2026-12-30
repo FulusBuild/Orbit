@@ -8,6 +8,7 @@ import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { createRequire } from "node:module";
 import { createLocalFileStorage } from "@orbit/storage";
 import { workerPool } from "./database.js";
 import { aiConfigured, env } from "./env.js";
@@ -72,6 +73,7 @@ type ProcessInput = {
 };
 
 const storage = createLocalFileStorage(env.ORBIT_STORAGE_DIR);
+const requireFromWorker = createRequire(import.meta.url);
 const parserOutputSchema = z.object({
   text: z.string().trim().min(1).max(env.AI_MAX_IMPORT_CHARACTERS),
   pageCount: z.number().int().positive().max(100).optional(),
@@ -131,14 +133,13 @@ async function parseFileInChild(
   try {
     const sourcePath = join(directory, "source." + extension);
     await writeFile(sourcePath, buffer, { mode: 0o600, flag: "wx" });
-    const parserPath = fileURLToPath(new URL("./parser-child.js", import.meta.url));
+    const sourceMode = import.meta.url.endsWith(".ts") ? "typescript" : "javascript";
+    const parserPath = fileURLToPath(new URL(sourceMode === "typescript" ? "./parser-child.ts" : "./parser-child.js", import.meta.url));
+    const args = ["--max-old-space-size=192"];
+    if (sourceMode === "typescript") args.push("--import", requireFromWorker.resolve("tsx"));
+    args.push(parserPath, sourcePath, extension);
 
-    const child = spawn(process.execPath, [
-      "--max-old-space-size=192",
-      parserPath,
-      sourcePath,
-      extension,
-    ], {
+    const child = spawn(process.execPath, args, {
       cwd: directory,
       env: {
         PATH: process.env.PATH ?? "",
@@ -238,10 +239,6 @@ async function ensurePassages(input: ProcessInput): Promise<ProcessInput | null>
       "SELECT 1 FROM orbit.ai_processing_consents " +
       "WHERE consent_version = 'ai-processing-v1' AND revoked_at IS NULL LIMIT 1",
     );
-    const globalControl = await db.query<{ circuit_open: boolean }>(
-      "SELECT circuit_open FROM orbit.ai_global_usage WHERE singleton = true LIMIT 1",
-    );
-    if (globalControl.rowCount !== 1 || globalControl.rows[0].circuit_open) return false;
     if (consent.rowCount !== 1) {
       await db.query(
         "UPDATE orbit.processing_attempts SET status = 'failed', error_code = 'AI_CONSENT_MISSING', updated_at = now() WHERE id = $1::uuid",
