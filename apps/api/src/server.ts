@@ -24,7 +24,7 @@ await app.register(cors, {
   origin: env.WEB_ORIGIN,
   credentials: true,
   methods: ["GET", "POST", "PATCH", "DELETE", "OPTIONS"],
-  allowedHeaders: ["Content-Type"],
+  allowedHeaders: ["Content-Type", "Idempotency-Key"],
   maxAge: 600,
 });
 
