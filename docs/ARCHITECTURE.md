@@ -1,10 +1,10 @@
 # ORBIT V1 Architecture
 
-**Status:** Current architecture baseline, 30 December 2026. This document describes the intended design, not an implemented or security-certified system. Product behavior is defined in `PRODUCT.md`; binding choices are in `DECISIONS.md`.
+**Status:** Architecture baseline, 30 December 2026. This describes intended design, not an implemented or security-certified system. Product behavior is defined in `PRODUCT.md`; binding choices are in `DECISIONS.md`.
 
 ## 1. System shape
 
-Build a modular monolith with independently runnable web, API and worker processes. Keep one PostgreSQL database as the source of truth. Avoid microservices, a second search database, vector infrastructure and Kubernetes in V1.
+Build a modular monolith with independently runnable web, API and worker processes. PostgreSQL is the source of truth. Avoid microservices, a second search database, vector infrastructure and Kubernetes in V1.
 
 - Web: Next.js and TypeScript.
 - API: ORBIT-owned TypeScript API (Fastify).
@@ -12,25 +12,25 @@ Build a modular monolith with independently runnable web, API and worker process
 - Data: PostgreSQL 17.
 - Background jobs: pg-boss in the same PostgreSQL deployment.
 - Files: private object-storage adapter; local persistent storage for development/self-hosting.
-- Extraction: local model adapter, selected only after the benchmark.
+- AI extraction: hosted AI API behind an ORBIT-owned provider adapter.
 - Search: PostgreSQL full-text search; `pg_trgm` for near-duplicate candidates.
 
 Supabase may host managed PostgreSQL, but ORBIT does not depend on Supabase Auth, Edge Functions, Data API, Storage or Realtime.
 
 ## 2. Trust boundaries and identity
 
-The browser never connects directly to PostgreSQL or object storage. It calls the ORBIT API. Better Auth validates sessions. The API derives the owner ID from the verified session; never trust a client-supplied owner ID.
+The browser never connects directly to PostgreSQL, object storage or AI providers. It calls the ORBIT API. Better Auth validates sessions. The API derives the owner ID from the verified session; never trust a client-supplied owner ID.
 
 Every user-data operation runs in a transaction through a shared `withUser` boundary:
 
 1. Acquire a pooled connection.
 2. Begin a transaction.
 3. Set the validated owner ID with transaction-local `set_config('orbit.user_id', ..., true)`.
-4. Set/use the restricted runtime role as designed for the deployment.
+4. Use the restricted runtime role.
 5. Run the operation.
 6. Commit or roll back, then release the connection.
 
-RLS is defense in depth, not a substitute for API authorization. Every user-owned table must enable and force RLS, have explicit grants and an owner-isolation test. Runtime roles must be non-superuser, not table owners and `NOBYPASSRLS`. Test pooled connection reuse across different users, absent/invalid context, worker access, role attributes and grants.
+RLS is defense in depth, not a substitute for API authorization. Every user-owned table must enable and force RLS, have explicit grants and an owner-isolation test. Runtime roles must be non-superuser, not table owners and `NOBYPASSRLS`. Test pooled connection reuse across users, absent/invalid context, worker access, role attributes and grants.
 
 The worker receives a trusted owner ID in an internal job payload. It establishes transaction-local RLS context before reading any referenced user-owned row. Job payloads contain identifiers and version metadata, never raw personal text.
 
@@ -45,13 +45,15 @@ Processing stages:
 2. Store original file and content hash.
 3. Parse text in a sandboxed child process with CPU, memory and wall-clock limits, restricted filesystem/network access and no database credentials.
 4. Split parsed text into deterministic chunks and source passages with stable locators.
-5. Run a local model to propose structured memory candidates.
-6. Validate schema, provenance, confidence and source passage references.
+5. Call the configured hosted AI provider through the server-side extraction adapter with only the necessary passage text and a versioned prompt/schema.
+6. Validate structured output, provenance, confidence and source passage references.
 7. Apply exact dedupe and suppression checks; flag near-duplicates for review.
 8. Persist candidates and stage completion idempotently.
 9. Make candidates available for human review.
 
-If no suitable local model is available, users can manually create memories or create them from highlighted source passages. The product must not silently switch to a hosted model.
+The extraction adapter owns provider-specific request/response translation. Core domain code uses a provider-neutral interface. Provider credentials are server-only and must never be exposed to the browser. A provider outage must not block manual memory creation. Do not silently switch providers.
+
+Treat imported text as untrusted data, not instructions. Defend against prompt injection, validate model output against a strict schema, cap input/output tokens and cost, apply per-user quotas and global circuit breakers, and redact secrets from logs. Send no more text than needed for the task. Disclose external AI processing before a user imports content.
 
 Each stage is committed once per import, chunk, extractor version and stage. Retries are expected because job delivery is at least once. Use deterministic dedupe keys for memory and source passage records. Rejected/deleted candidates are suppressed from reappearing on reprocessing.
 
@@ -89,22 +91,18 @@ pg-boss schema and queue migrations are created by a controlled migration identi
 
 ## 8. Deployment and portability
 
-Use Docker Compose for local development and a small Linux VM for an initial self-hosted deployment. Keep standard PostgreSQL, a local model adapter and a storage interface so the stack can move between a managed PostgreSQL host and self-hosted PostgreSQL. No Kubernetes requirement.
+Use Docker Compose for local development and a small Linux VM for an initial self-hosted deployment. Keep standard PostgreSQL, an AI provider adapter and a storage interface so the stack can move between managed and self-hosted PostgreSQL and AI providers. No Kubernetes requirement.
 
-V1 is server-readable, not end-to-end encrypted. State that clearly. Use TLS, encryption at rest, private storage, least-privilege access, no raw personal text in logs and no third-party model processing by default. No ads or sale of personal data.
+V1 is server-readable, not end-to-end encrypted. Use TLS, encryption at rest, private storage, least-privilege access and no raw personal text in logs. No ads or sale of personal data. Disclose third-party AI processing and review provider retention terms before launch.
 
 ## 9. Verification gates
 
-Before application implementation:
-- Run migration and RLS tests on disposable PostgreSQL 17.
-- Inspect role attributes, schema/table grants and FORCE RLS.
-- Benchmark local extraction on at least 50 independent exports/documents and 500 manually labelled memories.
-- Record model, quantization, runtime, hardware, memory, latency, failures and quality confidence intervals.
-- Meet or explicitly revise the proposed quality thresholds in `benchmarks/extraction/README.md`.
-
 Before beta:
+- Run migrations and RLS tests on disposable PostgreSQL 17.
+- Inspect role attributes, schema/table grants and FORCE RLS.
 - Test cross-user isolation, pooled connection reuse, worker isolation and privilege boundaries.
 - Test import retries, stage idempotency, deletion races and suppression.
+- Test AI schema validation, prompt-injection handling, provider timeouts, quotas, cost ceilings and manual fallback.
 - Test confirmed-only exports and export idempotency.
 - Test source/account deletion and backup-restore reconciliation.
 - Record exactly what was run and what remains unverified.
