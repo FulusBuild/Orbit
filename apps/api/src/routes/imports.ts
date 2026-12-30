@@ -219,7 +219,7 @@ export async function registerImportRoutes(app: FastifyInstance): Promise<void> 
               attemptId,
               userId: session.user.id,
               importId: inserted.rows[0].id,
-              sourceId: outcome.existingSourceId,
+              sourceId,
               passageIds: [],
               extractorVersion: EXTRACTOR_VERSION,
             } satisfies ExtractionJob,
@@ -262,7 +262,7 @@ export async function registerImportRoutes(app: FastifyInstance): Promise<void> 
               attemptId: outcome.attemptId,
               userId: session.user.id,
               importId: outcome.importId,
-              sourceId,
+              sourceId: outcome.existingSourceId,
               passageIds: [],
               extractorVersion: EXTRACTOR_VERSION,
             });
