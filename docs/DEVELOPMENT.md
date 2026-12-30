@@ -14,7 +14,7 @@ The worker handles bounded child-process parsing for TXT, Markdown, PDF, DOCX an
 
 The file upload and extraction path is implemented in code for TXT, Markdown, text-based PDF, DOCX and JSON conversation exports. The API accepts one private file up to 10 MiB, stores it outside the public web directory and queues parsing. The parser child has a Node heap limit, a wall-clock timeout, a temporary working directory and receives no database or AI credentials in its environment. It is not yet an OS-level sandbox: network egress and filesystem access are not denied by an operating-system/container policy. That hardening and live tests remain release blockers. Image-only/scanned PDFs are not OCR-processed.
 
-Full account deletion and backup/restore deletion reconciliation are not implemented. The local private storage adapter supports source and export files for development/self-hosting; production object-storage integration remains outstanding.
+Password-confirmed account deletion is now wired through Better Auth hooks to a durable worker job. The worker purges source/export files before cascading ORBIT-owned database records. This code has not yet passed an end-to-end test. Backup/restore deletion reconciliation is not implemented. The local private storage adapter supports source and export files for development/self-hosting; production object-storage integration remains outstanding.
 
 ## 1. Runtime requirements
 
@@ -129,6 +129,7 @@ Imports and sources:
 - `GET /v1/sources/:id/passages/:passageId`: inspect the original passage.
 - `DELETE /v1/sources/:id`: delete a source and suggestions supported only by it.
 - `DELETE /v1/ai-processing-consent`: revoke consent and cancel queued work.
+- Better Auth `authClient.deleteUser({ password })`: confirm account deletion and queue file/data cleanup.
 
 Exports:
 - `POST /v1/exports`: queue a confirmed-only Markdown or JSON export.
