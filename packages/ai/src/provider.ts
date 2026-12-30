@@ -1,13 +1,11 @@
 import { z } from "zod";
 import { ORBIT_EXTRACTION_PROMPT } from "./prompt.js";
 
-const categorySchema = z.enum([
-  "Personal", "Preferences", "Goals", "Knowledge", "Decisions", "Projects", "Relationships",
-]);
-
 const candidateSchema = z.object({
   content: z.string().trim().min(8).max(1200),
-  category: categorySchema,
+  category: z.enum([
+    "Personal", "Preferences", "Goals", "Knowledge", "Decisions", "Projects", "Relationships",
+  ]),
   origin: z.enum(["stated", "inferred"]),
   confidence: z.number().min(0).max(1),
   source_passage_ids: z.array(z.string().uuid()).min(1).max(5),
@@ -17,23 +15,14 @@ const responseSchema = z.object({
   candidates: z.array(candidateSchema).max(30),
 }).strict();
 
-export type SourcePassageInput = {
-  id: string;
-  text: string;
-};
-
+export type SourcePassageInput = { id: string; text: string };
 export type MemoryCandidate = z.infer<typeof candidateSchema>;
-
 export type ExtractionResult = {
   candidates: MemoryCandidate[];
-  usage: {
-    inputTokens: number;
-    outputTokens: number;
-  };
+  usage: { inputTokens: number; outputTokens: number };
   provider: "openai_compatible";
   model: string;
 };
-
 export type ExtractorConfig = {
   baseUrl: string;
   apiKey: string;
@@ -54,8 +43,8 @@ export class ExtractionError extends Error {
 }
 
 /**
- * A small provider adapter for hosted endpoints implementing the common
- * OpenAI Chat Completions JSON-object contract. It is not tied to one vendor.
+ * Adapter for hosted endpoints implementing the common OpenAI Chat Completions
+ * JSON-object contract. The ORBIT domain remains independent of any vendor.
  */
 export function createOpenAICompatibleExtractor(
   config: ExtractorConfig,
@@ -66,12 +55,8 @@ export function createOpenAICompatibleExtractor(
   const maxOutputTokens = config.maxOutputTokens ?? 2_000;
   const maxInputCharacters = config.maxInputCharacters ?? 24_000;
 
-  if (!config.apiKey.trim() || !config.model.trim()) {
-    throw new ExtractionError("not_configured");
-  }
-  if (config.production && baseUrl.protocol !== "https:") {
-    throw new ExtractionError("invalid_config");
-  }
+  if (!config.apiKey.trim() || !config.model.trim()) throw new ExtractionError("not_configured");
+  if (config.production && baseUrl.protocol !== "https:") throw new ExtractionError("invalid_config");
   if (!config.production && baseUrl.protocol !== "https:" && baseUrl.hostname !== "localhost" && baseUrl.hostname !== "127.0.0.1") {
     throw new ExtractionError("invalid_config");
   }
@@ -81,9 +66,8 @@ export function createOpenAICompatibleExtractor(
 
   return {
     async extract(passages: SourcePassageInput[]): Promise<ExtractionResult> {
-      if (passages.length === 0 || passages.length > 12) {
-        throw new ExtractionError("input_too_large");
-      }
+      if (passages.length === 0 || passages.length > 12) throw new ExtractionError("input_too_large");
+
       const totalCharacters = passages.reduce((total, passage) => total + passage.text.length, 0);
       if (
         totalCharacters > maxInputCharacters ||
@@ -93,9 +77,7 @@ export function createOpenAICompatibleExtractor(
       }
 
       const allowedIds = new Set(passages.map((passage) => passage.id));
-      if (allowedIds.size !== passages.length) {
-        throw new ExtractionError("invalid_response");
-      }
+      if (allowedIds.size !== passages.length) throw new ExtractionError("invalid_response");
 
       const controller = new AbortController();
       const timeout = setTimeout(() => controller.abort(), timeoutMs);
@@ -144,7 +126,41 @@ export function createOpenAICompatibleExtractor(
         try {
           payload = await response.json();
         } catch {
+          if (controller.signal.aborted) throw new ExtractionError("timeout");
           throw new ExtractionError("invalid_response");
+        }
+
+        const completion = z.object({
+          choices: z.array(z.object({
+            message: z.object({ content: z.string() }),
+            finish_reason: z.string().nullable().optional(),
+          })).min(1),
+          usage: z.object({
+            prompt_tokens: z.number().int().nonnegative().optional(),
+            completion_tokens: z.number().int().nonnegative().optional(),
+          }).optional(),
+        }).safeParse(payload);
+
+        if (!completion.success) throw new ExtractionError("invalid_response");
+        const choice = completion.data.choices[0];
+        if (!choice.message.content || choice.finish_reason === "length") {
+          throw new ExtractionError("invalid_response");
+        }
+
+        let parsedJson: unknown;
+        try {
+          parsedJson = JSON.parse(choice.message.content);
+        } catch {
+          throw new ExtractionError("invalid_response");
+        }
+
+        const validated = responseSchema.safeParse(parsedJson);
+        if (!validated.success) throw new ExtractionError("invalid_response");
+
+        for (const candidate of validated.data.candidates) {
+          if (candidate.source_passage_ids.some((id) => !allowedIds.has(id))) {
+            throw new ExtractionError("invalid_response");
+          }
         }
 
         return {
@@ -163,48 +179,6 @@ export function createOpenAICompatibleExtractor(
       } finally {
         clearTimeout(timeout);
       }
-
-      const completion = z.object({
-        choices: z.array(z.object({
-          message: z.object({ content: z.string() }),
-          finish_reason: z.string().nullable().optional(),
-        })).min(1),
-        usage: z.object({
-          prompt_tokens: z.number().int().nonnegative().optional(),
-          completion_tokens: z.number().int().nonnegative().optional(),
-        }).optional(),
-      }).safeParse(payload);
-
-      if (!completion.success) throw new ExtractionError("invalid_response");
-      const choice = completion.data.choices[0];
-      if (!choice.message.content || choice.finish_reason === "length") {
-        throw new ExtractionError("invalid_response");
-      }
-
-      let parsedJson: unknown;
-      try {
-        parsedJson = JSON.parse(choice.message.content);
-      } catch {
-        throw new ExtractionError("invalid_response");
-      }
-      const validated = responseSchema.safeParse(parsedJson);
-      if (!validated.success) throw new ExtractionError("invalid_response");
-
-      for (const candidate of validated.data.candidates) {
-        if (candidate.source_passage_ids.some((id) => !allowedIds.has(id))) {
-          throw new ExtractionError("invalid_response");
-        }
-      }
-
-      return {
-        candidates: validated.data.candidates,
-        usage: {
-          inputTokens: completion.data.usage?.prompt_tokens ?? 0,
-          outputTokens: completion.data.usage?.completion_tokens ?? 0,
-        },
-        provider: "openai_compatible",
-        model: config.model,
-      };
     },
   };
 }
