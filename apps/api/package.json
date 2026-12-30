@@ -20,7 +20,8 @@
     "zod": "4.1.12",
     "@orbit/ai": "*",
     "pg-boss": "12.43.0",
-    "@orbit/storage": "*"
+    "@orbit/storage": "*",
+    "@fastify/multipart": "10.1.10"
   },
   "devDependencies": {
     "@types/node": "22.15.0",
