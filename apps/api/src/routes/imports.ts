@@ -7,7 +7,7 @@ import { withUser } from "@orbit/db";
 import { auth } from "../auth.js";
 import { appPool } from "../database.js";
 import { aiConfigured, env } from "../env.js";
-import { enqueueExtraction, type ExtractionJob } from "../queue.js";
+import { enqueueExtraction, enqueueSourcePurge, type ExtractionJob } from "../queue.js";
 
 const CONSENT_VERSION = "ai-processing-v1";
 const EXTRACTOR_VERSION = "hosted-extraction-v1";
@@ -533,9 +533,24 @@ export async function registerImportRoutes(app: FastifyInstance): Promise<void> 
     const id = z.string().uuid().safeParse(request.params.id);
     if (!id.success) return reply.code(400).send({ error: "Import ID is invalid." });
 
-    const deleted = await withUser(appPool, session.user.id, async (db) => {
+    const result = await withUser(appPool, session.user.id, async (db) => {
       const current = await db.query("SELECT id FROM orbit.imports WHERE id = $1::uuid FOR UPDATE", [id.data]);
-      if (current.rowCount !== 1) return false;
+      if (current.rowCount !== 1) return null;
+
+      const sources = await db.query<{ id: string; storage_key: string }>(
+        "SELECT id, storage_key FROM orbit.sources WHERE import_id = $1::uuid",
+        [id.data],
+      );
+      const purgeIds: string[] = [];
+      for (const source of sources.rows) {
+        if (source.storage_key.startsWith("inline-text:")) continue;
+        const purge = await db.query<{ id: string }>(
+          "INSERT INTO orbit.file_purges (user_id, storage_key, reason) " +
+          "VALUES (orbit.current_user_id(), $1, 'import_deleted') RETURNING id",
+          [source.storage_key],
+        );
+        purgeIds.push(purge.rows[0].id);
+      }
 
       await db.query(
         "UPDATE orbit.processing_attempts SET status = 'cancelled', error_code = 'IMPORT_DELETED', updated_at = now() " +
@@ -543,7 +558,6 @@ export async function registerImportRoutes(app: FastifyInstance): Promise<void> 
         [id.data],
       );
 
-      // Keep extracted memories only when another source still supports them.
       await db.query(
         "DELETE FROM orbit.memories m " +
         "USING orbit.memory_sources ms, orbit.source_passages p, orbit.sources s " +
@@ -561,10 +575,17 @@ export async function registerImportRoutes(app: FastifyInstance): Promise<void> 
       );
 
       await db.query("DELETE FROM orbit.imports WHERE id = $1::uuid", [id.data]);
-      return true;
+      return purgeIds;
     });
 
-    if (!deleted) return reply.code(404).send({ error: "Import not found." });
+    if (!result) return reply.code(404).send({ error: "Import not found." });
+    for (const purgeId of result) {
+      try {
+        await enqueueSourcePurge({ purgeId, userId: session.user.id });
+      } catch {
+        request.log.warn({ code: "SOURCE_PURGE_ENQUEUE_PENDING" }, "A deleted source file remains queued for purge recovery.");
+      }
+    }
     return reply.code(202).send({ message: "The import and its source text were deleted. Unsupported suggestions were removed." });
   });
 
@@ -575,9 +596,22 @@ export async function registerImportRoutes(app: FastifyInstance): Promise<void> 
     const id = z.string().uuid().safeParse(request.params.id);
     if (!id.success) return reply.code(400).send({ error: "Source ID is invalid." });
 
-    const deleted = await withUser(appPool, session.user.id, async (db) => {
-      const current = await db.query("SELECT id FROM orbit.sources WHERE id = $1::uuid FOR UPDATE", [id.data]);
-      if (current.rowCount !== 1) return false;
+    const result = await withUser(appPool, session.user.id, async (db) => {
+      const current = await db.query<{ storage_key: string }>(
+        "SELECT storage_key FROM orbit.sources WHERE id = $1::uuid FOR UPDATE",
+        [id.data],
+      );
+      if (current.rowCount !== 1) return null;
+
+      let purgeId: string | null = null;
+      if (!current.rows[0].storage_key.startsWith("inline-text:")) {
+        const purge = await db.query<{ id: string }>(
+          "INSERT INTO orbit.file_purges (user_id, storage_key, reason) " +
+          "VALUES (orbit.current_user_id(), $1, 'source_deleted') RETURNING id",
+          [current.rows[0].storage_key],
+        );
+        purgeId = purge.rows[0].id;
+      }
 
       await db.query(
         "UPDATE orbit.processing_attempts SET status = 'cancelled', error_code = 'SOURCE_DELETED', updated_at = now() " +
@@ -600,10 +634,17 @@ export async function registerImportRoutes(app: FastifyInstance): Promise<void> 
       );
 
       await db.query("DELETE FROM orbit.sources WHERE id = $1::uuid", [id.data]);
-      return true;
+      return purgeId;
     });
 
-    if (!deleted) return reply.code(404).send({ error: "Source not found." });
+    if (result === null) return reply.code(404).send({ error: "Source not found." });
+    if (result) {
+      try {
+        await enqueueSourcePurge({ purgeId: result, userId: session.user.id });
+      } catch {
+        request.log.warn({ code: "SOURCE_PURGE_ENQUEUE_PENDING" }, "The source file remains queued for purge recovery.");
+      }
+    }
     return reply.code(202).send({ message: "The source was deleted. Memories supported only by it were removed." });
   });
 
