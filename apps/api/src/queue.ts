@@ -17,6 +17,11 @@ export type ExportPurgeJob = {
   userId: string;
 };
 
+export type AccountDeletionJob = {
+  deletionId: string;
+  userId: string;
+};
+
 export type SourcePurgeJob = {
   purgeId: string;
   userId: string;
@@ -60,6 +65,14 @@ export async function enqueueExport(job: ExportJob): Promise<string | null> {
   });
 }
 
+export async function enqueueAccountDeletion(job: AccountDeletionJob): Promise<string | null> {
+  if (!queueBoss || !queueStarted) throw new Error("QUEUE_UNAVAILABLE");
+  return queueBoss.send("orbit-delete-account", job, {
+    retryLimit: 12,
+    retryDelay: 60,
+    retryBackoff: true,
+  });
+}
 export async function enqueueSourcePurge(job: SourcePurgeJob): Promise<string | null> {
   if (!queueBoss || !queueStarted) throw new Error("QUEUE_UNAVAILABLE");
   return queueBoss.send("orbit-purge-source", job, {
