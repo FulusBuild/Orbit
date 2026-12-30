@@ -21,6 +21,17 @@ export const auth = betterAuth({
   basePath: "/api/auth",
   secret: env.AUTH_SECRET,
   trustedOrigins: [env.WEB_ORIGIN],
+  rateLimit: {
+    enabled: true,
+    window: 60,
+    max: 100,
+    storage: "database",
+    customRules: {
+      "/sign-in/email": { window: 60, max: 5 },
+      "/sign-up/email": { window: 3600, max: 5 },
+      "/request-password-reset": { window: 3600, max: 3 },
+    },
+  },
   emailAndPassword: {
     enabled: true,
     requireEmailVerification: true,
