@@ -116,6 +116,199 @@ async function readTrustedAttempt(input: z.infer<typeof jobSchema>): Promise<Pro
     passageIds: passageIds ? passageIds.data : [],
   };
 }
+async function parseFileInChild(
+  buffer: Buffer,
+  extension: string,
+): Promise<{ text: string; pageCount?: number }> {
+  if (buffer.byteLength > 10 * 1024 * 1024) throw new Error("SOURCE_FILE_TOO_LARGE");
+  if (!["txt", "md", "json", "docx", "pdf"].includes(extension)) {
+    throw new Error("UNSUPPORTED_FILE_TYPE");
+  }
+
+  const directory = await mkdtemp(join(tmpdir(), "orbit-parser-"));
+  try {
+    const sourcePath = join(directory, "source." + extension);
+    await writeFile(sourcePath, buffer, { mode: 0o600, flag: "wx" });
+    const parserPath = fileURLToPath(new URL("./parser-child.js", import.meta.url));
+
+    const child = spawn(process.execPath, [
+      "--max-old-space-size=192",
+      parserPath,
+      sourcePath,
+      extension,
+    ], {
+      cwd: directory,
+      env: {
+        PATH: process.env.PATH ?? "",
+        NODE_ENV: "production",
+      },
+      stdio: ["ignore", "pipe", "ignore"],
+      windowsHide: true,
+    });
+
+    let stdout = "";
+    let tooMuchOutput = false;
+    let timedOut = false;
+
+    const exit = await new Promise<{ code: number | null; signal: NodeJS.Signals | null }>((resolveExit, rejectExit) => {
+      const timer = setTimeout(() => {
+        timedOut = true;
+        child.kill("SIGKILL");
+      }, env.IMPORT_PARSER_TIMEOUT_MS);
+
+      child.stdout.setEncoding("utf8");
+      child.stdout.on("data", (chunk: string) => {
+        stdout += chunk;
+        if (stdout.length > env.AI_MAX_IMPORT_CHARACTERS * 4) {
+          tooMuchOutput = true;
+          child.kill("SIGKILL");
+        }
+      });
+
+      child.once("error", (error) => {
+        clearTimeout(timer);
+        rejectExit(error);
+      });
+      child.once("close", (code, signal) => {
+        clearTimeout(timer);
+        resolveExit({ code, signal });
+      });
+    });
+
+    if (timedOut) throw new Error("DOCUMENT_PARSE_TIMEOUT");
+    if (tooMuchOutput) throw new Error("PARSED_TEXT_LIMIT_EXCEEDED");
+    if (exit.code !== 0) throw new Error("DOCUMENT_PARSE_FAILED");
+
+    let payload: unknown;
+    try {
+      payload = JSON.parse(stdout);
+    } catch {
+      throw new Error("DOCUMENT_PARSE_INVALID_OUTPUT");
+    }
+    const parsed = parserOutputSchema.safeParse(payload);
+    if (!parsed.success) throw new Error("DOCUMENT_PARSE_INVALID_OUTPUT");
+    return parsed.data;
+  } finally {
+    await rm(directory, { recursive: true, force: true }).catch(() => undefined);
+  }
+}
+
+function splitSourceText(value: string): Array<{ text: string; start: number; end: number }> {
+  const result: Array<{ text: string; start: number; end: number }> = [];
+  let start = 0;
+  while (start < value.length) {
+    let end = Math.min(start + 5_000, value.length);
+    if (end < value.length) {
+      const boundary = Math.max(value.lastIndexOf("\n", end), value.lastIndexOf(" ", end));
+      if (boundary > start + 1_000) end = boundary + 1;
+    }
+    const text = value.slice(start, end);
+    if (text.trim()) result.push({ text, start, end });
+    start = end;
+  }
+  if (result.length === 0 || result.length > 12) throw new Error("SOURCE_PASSAGE_LIMIT_EXCEEDED");
+  return result;
+}
+
+function sourcePassageHash(text: string): { contentHash: Buffer; dedupeKey: Buffer } {
+  const contentHash = createHash("sha256").update(text, "utf8").digest();
+  const normalized = normalizeMemoryContent(text);
+  const dedupeKey = createHash("sha256")
+    .update("orbit-passage:v1\n", "utf8")
+    .update(normalized, "utf8")
+    .digest();
+  return { contentHash, dedupeKey };
+}
+
+async function ensurePassages(input: ProcessInput): Promise<ProcessInput | null> {
+  if (input.passageIds.length > 0) return input;
+
+  const mayParse = await withUser(workerPool, input.userId, async (db) => {
+    const attempt = await db.query<{ status: string }>(
+      "SELECT status FROM orbit.processing_attempts WHERE id = $1::uuid FOR UPDATE",
+      [input.attemptId],
+    );
+    if (attempt.rowCount !== 1 || attempt.rows[0].status === "cancelled" || attempt.rows[0].status === "completed") {
+      return false;
+    }
+
+    const consent = await db.query(
+      "SELECT 1 FROM orbit.ai_processing_consents " +
+      "WHERE consent_version = 'ai-processing-v1' AND revoked_at IS NULL LIMIT 1",
+    );
+    if (consent.rowCount !== 1) {
+      await db.query(
+        "UPDATE orbit.processing_attempts SET status = 'failed', error_code = 'AI_CONSENT_MISSING', updated_at = now() WHERE id = $1::uuid",
+        [input.attemptId],
+      );
+      await db.query(
+        "UPDATE orbit.imports SET status = 'failed', error_code = 'AI_CONSENT_MISSING', updated_at = now() WHERE id = $1::uuid",
+        [input.importId],
+      );
+      return false;
+    }
+    return true;
+  }, { ensureOwner: false });
+
+  if (!mayParse) return null;
+
+  const extension = input.sourceStorageKey.split(".").pop()?.toLowerCase() ?? "";
+  const sourceBuffer = await storage.get(input.sourceStorageKey);
+  const parsed = await parseFileInChild(sourceBuffer, extension);
+  const passages = splitSourceText(parsed.text);
+
+  return withUser(workerPool, input.userId, async (db) => {
+    const attempt = await db.query<{ status: string }>(
+      "SELECT status, payload FROM orbit.processing_attempts WHERE id = $1::uuid FOR UPDATE",
+      [input.attemptId],
+    );
+    if (attempt.rowCount !== 1 || attempt.rows[0].status === "cancelled" || attempt.rows[0].status === "completed") {
+      return null;
+    }
+
+    const consent = await db.query(
+      "SELECT 1 FROM orbit.ai_processing_consents " +
+      "WHERE consent_version = 'ai-processing-v1' AND revoked_at IS NULL LIMIT 1",
+    );
+    if (consent.rowCount !== 1) return null;
+
+    const source = await db.query(
+      "SELECT 1 FROM orbit.sources WHERE id = $1::uuid AND import_id = $2::uuid LIMIT 1",
+      [input.sourceId, input.importId],
+    );
+    if (source.rowCount !== 1) return null;
+
+    const passageIds: string[] = [];
+    for (const passage of passages) {
+      const passageId = randomUUID();
+      passageIds.push(passageId);
+      const hash = sourcePassageHash(passage.text);
+      await db.query(
+        "INSERT INTO orbit.source_passages " +
+        "(id, user_id, source_id, locator, text_excerpt, content_hash, dedupe_key) " +
+        "VALUES ($1, orbit.current_user_id(), $2, $3::jsonb, $4, $5, $6)",
+        [
+          passageId,
+          input.sourceId,
+          JSON.stringify({ kind: "character_range", start: passage.start, end: passage.end }),
+          passage.text,
+          hash.contentHash,
+          hash.dedupeKey,
+        ],
+      );
+    }
+
+    await db.query(
+      "UPDATE orbit.processing_attempts " +
+      "SET payload = jsonb_set(payload, '{passageIds}', $2::jsonb, true), updated_at = now() " +
+      "WHERE id = $1::uuid",
+      [input.attemptId, JSON.stringify(passageIds)],
+    );
+
+    return { ...input, passageIds };
+  }, { ensureOwner: false });
+}
+
 function estimateCostMicroUsd(inputTokens: number, outputTokens: number): bigint {
   return estimateTokenCostMicroUsd(inputTokens, outputTokens, {
     inputMicroUsdPerMillionTokens: env.AI_INPUT_COST_MICROUSD_PER_MILLION_TOKENS ?? 0,
