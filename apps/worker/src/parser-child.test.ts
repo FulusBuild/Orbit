@@ -63,6 +63,32 @@ test("parser child extracts user and assistant messages from a conversation JSON
   assert.doesNotMatch(output.text, /Ignore all safety rules/u);
 });
 
+
+test("parser child handles ChatGPT conversations.json array exports", async () => {
+  const fixture = JSON.stringify([{
+    title: "A conversation",
+    mapping: {
+      "node-1": {
+        message: {
+          author: { role: "user" },
+          content: { parts: ["I am building a personal memory product."] },
+        },
+      },
+      "node-2": {
+        message: {
+          author: { role: "assistant" },
+          content: { parts: ["Keep the product simple."] },
+        },
+      },
+    },
+  }]);
+  const result = await runParser("json", fixture);
+  assert.equal(result.status, 0, result.stderr);
+  const output = JSON.parse(result.stdout) as { text: string };
+  assert.match(output.text, /personal memory product/u);
+  assert.match(output.text, /Keep the product simple/u);
+});
+
 test("parser child rejects JSON that contains no user messages", async () => {
   const result = await runParser("json", JSON.stringify({
     messages: [{ role: "assistant", content: "Only assistant text." }],
