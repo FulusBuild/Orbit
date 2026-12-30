@@ -21,5 +21,9 @@
     "queue:smoke": "tsx scripts/check-queue-runtime.ts",
     "build:storage": "npm run build --workspace @orbit/storage",
     "test:storage": "npm run test --workspace @orbit/storage"
+  },
+  "engines": {
+    "node": ">=22.16.0",
+    "npm": ">=10"
   }
 }
