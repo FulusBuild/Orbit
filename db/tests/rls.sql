@@ -25,6 +25,9 @@ INSERT INTO orbit.ai_processing_consents(user_id,consent_version)
 INSERT INTO orbit.imports(id,user_id,idempotency_key,status,request_hash)
   VALUES ('10000000-0000-4000-8000-000000000001',orbit.current_user_id(),'test-import-a','processing',decode('aa','hex'));
 
+INSERT INTO orbit.file_purges(user_id,storage_key,reason)
+  VALUES (orbit.current_user_id(),'00000000-0000-4000-8000-00000000000a/30000000-0000-4000-8000-000000000001.txt','source_deleted');
+
 INSERT INTO orbit.processing_attempts(
   id,user_id,import_id,stage,extractor_version,payload,status
 ) VALUES (
@@ -50,6 +53,8 @@ BEGIN
   ASSERT n = 0, 'cross-user processing-attempt read';
   SELECT count(*) INTO n FROM orbit.ai_usage;
   ASSERT n = 0, 'cross-user AI usage read';
+  SELECT count(*) INTO n FROM orbit.file_purges;
+  ASSERT n = 0, 'cross-user file purge read';
 
   UPDATE orbit.memories SET content = 'tampered';
   GET DIAGNOSTICS n = ROW_COUNT;
@@ -121,6 +126,8 @@ BEGIN
   ASSERT n = 0, 'worker saw user memories without owner context';
   SELECT count(*) INTO n FROM orbit.ai_processing_consents;
   ASSERT n = 0, 'worker saw consent without owner context';
+  SELECT count(*) INTO n FROM orbit.file_purges;
+  ASSERT n = 1, 'worker cannot recover file purge metadata without owner context';
 END $$;
 
 SELECT set_config('orbit.user_id','00000000-0000-4000-8000-00000000000a',true);
