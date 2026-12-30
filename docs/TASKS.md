@@ -18,6 +18,7 @@ Work in order. Do not mark a verification task complete without recording the ex
 - [x] G. Private local export storage, confirmed-only Markdown/JSON generation, idempotency, authenticated downloads and export purge flow.
 - [x] H. Per-user AI request/token limits, global request/input-token ceilings, operator kill switch, database circuit breaker and model-price-based global daily spend ceiling.
 - [x] I. User control for revoking hosted AI processing consent; service and worker check that consent before processing.
+- [x] K. Password-confirmed Better Auth account deletion with a durable deletion job, private-file cleanup and worker cascade deletion of ORBIT-owned data.
 - [x] J. Single-file uploads for TXT, Markdown, text-based PDF, DOCX and JSON; private source storage, parser child, passage persistence, upload consent, durable source purge queue and UI progress.
 
 These implementation markers record that code has been added to the development branch. They do not record successful execution.
@@ -33,7 +34,7 @@ These implementation markers record that code has been added to the development 
 - [ ] 8. Verify queue migrations and pg-boss grants with live PostgreSQL. Test retries, duplicate delivery, worker restart recovery, cancellation races and deletion while provider calls are in flight.
 - [ ] 9. Review near-duplicate suggestions and manually managed memory conflicts in the product UI. Do not auto-merge or decide which conflicting fact is true.
 - [ ] 10. Add service-level tests proving confirmed-only export eligibility, request-hash idempotency, deletion-safe file generation, private download access and purge recovery.
-- [ ] 11. Implement full account deletion, session revocation, pending-job invalidation, source/export file purge and backup-restore deletion reconciliation. Define and publish backup retention before beta.
+- [ ] 11. Verify account deletion end to end, including Better Auth session revocation, queued-job invalidation, source/export file purge, failure/retry recovery and races with active workers. Implement backup-restore deletion reconciliation and define/publish backup retention before beta.
 - [ ] 12. Add end-to-end acceptance tests for the first-use journey: signup, create/import, review, source inspection, search, export and deletion.
 - [ ] 13. Validate the first-use flow with people unfamiliar with technical or knowledge-management tools. Measure mobile usability, low-bandwidth behavior, extraction quality, latency and cost.
 
@@ -42,7 +43,7 @@ These implementation markers record that code has been added to the development 
 - The current editing environment has Node.js/npm but no PostgreSQL client/server or Docker executable, so database migration/RLS execution cannot be claimed here.
 - GitHub Actions was present, but recent runs observed during implementation were queued. No CI success is recorded yet.
 - A provider has not been selected or configured. Hosted AI remains disabled until the operator supplies the model endpoint, provider identity and policies, model token rates and a global spend cap.
-- File upload and basic parsing code are present but remain unverified; full OS-level parser sandboxing, full account deletion and backup/restore deletion reconciliation remain unimplemented.
+- File upload and parser code are present but remain unverified; full OS-level parser sandboxing and backup/restore deletion reconciliation remain unimplemented. Account deletion code has been added but also remains unverified.
 - The branch is not merged into `main`, deployed or connected to production data.
 
 ## Required sequence
