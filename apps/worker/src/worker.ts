@@ -308,20 +308,22 @@ async function releaseUnsentReservation(
   input: ProcessInput,
   usageId: string,
   estimatedInputTokens: number,
+  estimatedCostMicroUsd: string,
   reservationDay: string,
 ): Promise<void> {
   await withUser(workerPool, input.userId, async (db) => {
     await db.query(
-      "UPDATE orbit.ai_usage SET input_tokens = 0, output_tokens = 0, outcome = 'failed' " +
+      "UPDATE orbit.ai_usage SET input_tokens = 0, output_tokens = 0, estimated_cost_microusd = 0, outcome = 'failed' " +
       "WHERE id = $1::uuid AND user_id = orbit.current_user_id()",
       [usageId],
     );
     await db.query(
       "UPDATE orbit.ai_global_usage " +
       "SET request_count = GREATEST(0, request_count - 1), " +
-      "input_tokens = GREATEST(0, input_tokens - $1), updated_at = now() " +
-      "WHERE singleton = true AND usage_day = $2::date",
-      [estimatedInputTokens, reservationDay],
+      "input_tokens = GREATEST(0, input_tokens - $1), " +
+      "estimated_cost_microusd = GREATEST(0, estimated_cost_microusd - $2::bigint), updated_at = now() " +
+      "WHERE singleton = true AND usage_day = $3::date",
+      [estimatedInputTokens, estimatedCostMicroUsd, reservationDay],
     );
     await db.query(
       "UPDATE orbit.processing_attempts SET status = 'cancelled', error_code = 'SOURCE_OR_CONSENT_REVOKED', updated_at = now() " +
@@ -498,6 +500,7 @@ async function handleJob(rawData: unknown): Promise<void> {
         input,
         prepared.usageId,
         prepared.estimatedInputTokens,
+        prepared.estimatedCostMicroUsd,
         prepared.reservationDay,
       );
       return;
