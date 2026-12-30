@@ -33,7 +33,7 @@ const schema = z.object({
   AI_PROVIDER_DATA_TERMS_URL: z.string().url().optional(),
   AI_TIMEOUT_MS: z.coerce.number().int().min(1_000).max(120_000).default(45_000),
   AI_MAX_OUTPUT_TOKENS: z.coerce.number().int().min(128).max(8_000).default(2_000),
-  AI_MAX_INPUT_CHARACTERS: z.coerce.number().int().min(1_000).max(100_000).default(24_000),
+  AI_MAX_INPUT_CHARACTERS: z.coerce.number().int().min(1_000).max(100_000).default(50_000),
   AI_MAX_IMPORT_CHARACTERS: z.coerce.number().int().min(1_000).max(200_000).default(50_000),
   AI_MAX_DAILY_REQUESTS: z.coerce.number().int().min(1).max(10_000).default(50),
   AI_MAX_DAILY_INPUT_TOKENS: z.coerce.number().int().min(1_000).max(10_000_000).default(100_000),
