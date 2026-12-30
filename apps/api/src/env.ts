@@ -25,6 +25,9 @@ const schema = z.object({
   AI_API_BASE_URL: z.string().url().optional(),
   AI_API_KEY: z.string().min(1).optional(),
   AI_MODEL: z.string().min(1).optional(),
+  AI_PROVIDER_NAME: z.string().trim().min(2).max(80).optional(),
+  AI_PROVIDER_PRIVACY_URL: z.string().url().optional(),
+  AI_PROVIDER_DATA_TERMS_URL: z.string().url().optional(),
   AI_TIMEOUT_MS: z.coerce.number().int().min(1_000).max(120_000).default(45_000),
   AI_MAX_OUTPUT_TOKENS: z.coerce.number().int().min(128).max(8_000).default(2_000),
   AI_MAX_INPUT_CHARACTERS: z.coerce.number().int().min(1_000).max(100_000).default(24_000),
@@ -39,6 +42,13 @@ const schema = z.object({
       code: "custom",
       path: ["AI_API_KEY"],
       message: "AI_API_BASE_URL, AI_API_KEY and AI_MODEL must be configured together.",
+    });
+  }
+  if (configured === aiFields.length && (!value.AI_PROVIDER_NAME || !value.AI_PROVIDER_PRIVACY_URL || !value.AI_PROVIDER_DATA_TERMS_URL)) {
+    context.addIssue({
+      code: "custom",
+      path: ["AI_PROVIDER_NAME"],
+      message: "Provider name, privacy policy and data terms are required before enabling hosted AI processing.",
     });
   }
   if (value.NODE_ENV === "production" && value.AI_API_BASE_URL && new URL(value.AI_API_BASE_URL).protocol !== "https:") {
@@ -58,3 +68,9 @@ if (!parsed.success) {
 
 export const env = parsed.data;
 export const aiConfigured = Boolean(env.AI_API_BASE_URL && env.AI_API_KEY && env.AI_MODEL);
+export const aiDisclosure = {
+  enabled: aiConfigured,
+  providerName: env.AI_PROVIDER_NAME ?? null,
+  privacyUrl: env.AI_PROVIDER_PRIVACY_URL ?? null,
+  dataTermsUrl: env.AI_PROVIDER_DATA_TERMS_URL ?? null,
+} as const;
