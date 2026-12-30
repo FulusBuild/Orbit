@@ -54,8 +54,16 @@ RESET ROLE;
 GRANT SELECT ON orbit.processing_attempts TO orbit_api;
 GRANT SELECT, INSERT, UPDATE ON orbit.processing_attempts TO orbit_worker;
 
+-- Shared queue-runtime role is separate from both app data and schema migration.
+DO $
+BEGIN
+  IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'orbit_queue') THEN
+    CREATE ROLE orbit_queue NOLOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOBYPASSRLS;
+  END IF;
+END $;
+
 -- Let the controlled pg-boss migrator create its own dedicated schema.
-DO $$
+DO $
 BEGIN
   EXECUTE format('GRANT CREATE ON DATABASE %I TO orbit_migrator', current_database());
 END $$;
