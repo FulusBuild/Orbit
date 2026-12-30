@@ -3,16 +3,19 @@
 1. Better Auth, not Supabase Auth. Use an SMTP relay for verification and account recovery.
 2. No embeddings or pgvector in V1. Use PostgreSQL full-text search and `pg_trgm` for near-duplicates.
 3. No ZIP import in V1.
-4. Automated candidate extraction requires a local model. Manual memory creation and creation from highlighted source passages are the fallback.
-5. Memory `origin` is separate from review status. Origins: `stated`, `inferred`, `user_written`. Review statuses: `candidate`, `confirmed`, `rejected`, `deleted`.
-6. Only confirmed memories are exportable, including confirmed user-written memories. The API and export worker enforce this, not only the UI.
-7. Worker reads the trusted owner ID from the internal job payload, sets transaction-local RLS context, and only then reads the referenced user-owned row.
-8. File parsing runs in a sandboxed child process with time, CPU and memory limits, restricted filesystem/network access and no database credentials.
-9. pg-boss schema and queues are created or migrated by a controlled migration identity. Runtime API/worker roles receive only required queue grants and cannot create or migrate queue schema.
-10. Extraction output is idempotent per import, chunk, extractor version and stage. Memory and source-passage dedupe keys are deterministic and database-enforced. Export requests use idempotency keys and request hashes.
-11. Exact duplicates are suppressed. Near-duplicates use `pg_trgm` and require user review. V1 supports manual conflict marking; no silent merging or automatic conflict resolution.
-12. Rejected and deleted memories must not reappear during reprocessing. Keep minimal suppression/tombstone records, preferably keyed HMACs rather than duplicate plaintext.
-13. OAuth and MCP are deferred to a separate future architecture document.
+4. Automated candidate extraction uses a hosted AI API through an ORBIT-owned, provider-neutral server-side adapter. No local model requirement in V1. Manual memory creation and creation from highlighted source passages remain available if AI is unavailable.
+5. AI provider credentials remain server-side. Imported text is untrusted input, not instructions. Validate structured output and provenance; enforce request limits, per-user quotas, cost ceilings, timeouts and monitoring.
+6. Disclose external AI processing and the provider's applicable data handling/retention terms before users import content. Send only the minimum text required. Do not log raw personal text.
+7. Memory `origin` is separate from review status. Origins: `stated`, `inferred`, `user_written`. Review statuses: `candidate`, `confirmed`, `rejected`, `deleted`.
+8. Only confirmed memories are exportable, including confirmed user-written memories. The API and export worker enforce this, not only the UI.
+9. Worker reads the trusted owner ID from the internal job payload, sets transaction-local RLS context, and only then reads the referenced user-owned row.
+10. File parsing runs in a sandboxed child process with time, CPU and memory limits, restricted filesystem/network access and no database credentials.
+11. pg-boss schema and queues are created or migrated by a controlled migration identity. Runtime API/worker roles receive only required queue grants and cannot create or migrate queue schema.
+12. Extraction output is idempotent per import, chunk, extractor version and stage. Memory and source-passage dedupe keys are deterministic and database-enforced. Export requests use idempotency keys and request hashes.
+13. Exact duplicates are suppressed. Near-duplicates use `pg_trgm` and require user review. V1 supports manual conflict marking; no silent merging or automatic conflict resolution.
+14. Rejected and deleted memories must not reappear during reprocessing. Keep minimal suppression/tombstone records, preferably keyed HMACs rather than duplicate plaintext.
+15. OAuth and MCP are deferred to a separate future architecture document.
+16. ORBIT is designed for ordinary users: plain language, mobile-first layouts, a short first-run journey and no requirement to understand AI or knowledge-management concepts.
 
 ## Deletion
 
@@ -26,4 +29,4 @@
 
 ## Build order
 
-The first engineering milestone is a local extraction benchmark on real conversation exports and documents using low-cost hardware. Do not build the wider application until the proposed quality bar is measured and either passed or revised with explicit evidence.
+Build the smallest complete user journey first: account, first import/paste/manual entry, background processing, review, search and confirmed-only export. Keep extraction provider-neutral and manual creation available. Validate security, privacy, usability and cost at each milestone.
