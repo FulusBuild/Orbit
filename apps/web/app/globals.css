@@ -95,3 +95,5 @@
 .source-excerpt{white-space:pre-wrap;overflow-wrap:anywhere;color:#435148;font-size:13px;line-height:1.8;padding:17px;border-radius:8px;background:#f6f8f6;margin:0 0 18px}
 .source-close{position:absolute;right:15px;top:10px;border:0;background:transparent;font-size:24px;color:#7b887f}
 @media(max-width:650px){.bulk-review-toolbar{align-items:flex-start;flex-direction:column}.bulk-review-toolbar .memory-actions{justify-content:flex-start}.import-history-row{grid-template-columns:1fr auto}.import-history-row>button{grid-column:1/-1;justify-self:start}.source-dialog{padding:23px 18px}}
+
+.settings-actions{display:flex;gap:9px;flex-wrap:wrap}
