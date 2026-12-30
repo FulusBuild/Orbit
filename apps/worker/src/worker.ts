@@ -772,6 +772,78 @@ async function handleJob(rawData: unknown): Promise<void> {
   }
 }
 
+
+const sourcePurgeJobSchema = z.object({
+  purgeId: z.string().uuid(),
+  userId: z.string().uuid(),
+}).strict();
+
+async function handleSourcePurgeJob(rawData: unknown): Promise<void> {
+  const parsed = sourcePurgeJobSchema.safeParse(rawData);
+  if (!parsed.success) throw new Error("INVALID_SOURCE_PURGE_JOB");
+
+  const { purgeId, userId } = parsed.data;
+  const task = await withUser(workerPool, userId, async (db) => {
+    const result = await db.query<{
+      storage_key: string;
+      status: string;
+      updated_at: string;
+    }>(
+      "SELECT storage_key, status, updated_at::text AS updated_at " +
+      "FROM orbit.file_purges WHERE id = $1::uuid FOR UPDATE",
+      [purgeId],
+    );
+    if (result.rowCount !== 1 || result.rows[0].status === "completed") {
+      return { kind: "missing_or_done" as const };
+    }
+    if (result.rows[0].status === "running" && Date.now() - new Date(result.rows[0].updated_at).getTime() < 15 * 60_000) {
+      return { kind: "busy" as const };
+    }
+
+    await db.query(
+      "UPDATE orbit.file_purges SET status = 'running', attempt_count = attempt_count + 1, " +
+      "error_code = NULL, updated_at = now() WHERE id = $1::uuid",
+      [purgeId],
+    );
+    return { kind: "ready" as const, storageKey: result.rows[0].storage_key };
+  }, { ensureOwner: false });
+
+  if (task.kind !== "ready") return;
+  try {
+    await storage.delete(task.storageKey);
+    await withUser(workerPool, userId, async (db) => {
+      await db.query(
+        "UPDATE orbit.file_purges SET status = 'completed', error_code = NULL, updated_at = now() WHERE id = $1::uuid",
+        [purgeId],
+      );
+    }, { ensureOwner: false });
+  } catch {
+    await withUser(workerPool, userId, async (db) => {
+      await db.query(
+        "UPDATE orbit.file_purges SET status = 'failed', error_code = 'SOURCE_FILE_PURGE_FAILED', updated_at = now() WHERE id = $1::uuid",
+        [purgeId],
+      );
+    }, { ensureOwner: false }).catch(() => undefined);
+    throw new Error("SOURCE_FILE_PURGE_FAILED");
+  }
+}
+
+async function recoverSourcePurgeJobs(): Promise<void> {
+  const pending = await workerPool.query<{ id: string; user_id: string }>(
+    "SELECT id, user_id FROM orbit.file_purges " +
+    "WHERE status IN ('queued','failed') OR (status = 'running' AND updated_at < now() - interval '15 minutes') " +
+    "ORDER BY created_at ASC LIMIT 100",
+  );
+  for (const task of pending.rows) {
+    await boss.send("orbit-purge-source", { purgeId: task.id, userId: task.user_id }, {
+      id: task.id,
+      retryLimit: 8,
+      retryDelay: 30,
+      retryBackoff: true,
+    });
+  }
+}
+
 async function recoverQueuedAttempts(): Promise<void> {
   const pending = await workerPool.query<AttemptRecord>(
     `SELECT id, user_id, import_id, extractor_version, status, payload
@@ -845,11 +917,15 @@ async function main(): Promise<void> {
   await boss.work("orbit-purge-export", { localConcurrency: 1 }, async ([job]) => {
     await handleExportPurgeJob(job.data);
   });
+  await boss.work("orbit-purge-source", { localConcurrency: 1 }, async ([job]) => {
+    await handleSourcePurgeJob(job.data);
+  });
 
   await recoverQueuedAttempts();
   await recoverExportJobs(boss);
+  await recoverSourcePurgeJobs();
   const recoveryTimer = setInterval(() => {
-    void Promise.all([recoverQueuedAttempts(), recoverExportJobs(boss)]).catch(() => {
+    void Promise.all([recoverQueuedAttempts(), recoverExportJobs(boss), recoverSourcePurgeJobs()]).catch(() => {
       process.stderr.write("ORBIT could not recover pending background tasks.\n");
     });
   }, 30_000);
