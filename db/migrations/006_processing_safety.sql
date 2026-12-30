@@ -2,7 +2,7 @@ BEGIN;
 
 -- API source/import deletion must cancel queued and running extraction attempts.
 GRANT UPDATE (status, error_code, updated_at) ON orbit.processing_attempts TO orbit_api;
-GRANT UPDATE (input_tokens, output_tokens, outcome) ON orbit.ai_usage TO orbit_worker;
+GRANT UPDATE (input_tokens, output_tokens, outcome, estimated_cost_microusd) ON orbit.ai_usage TO orbit_worker;
 
 -- Reserve quota before making a provider request. This prevents concurrent jobs
 -- from all passing the same daily request/token check at once.
