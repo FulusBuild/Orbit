@@ -136,8 +136,8 @@ export function createOpenAICompatibleExtractor(
             finish_reason: z.string().nullable().optional(),
           })).min(1),
           usage: z.object({
-            prompt_tokens: z.number().int().nonnegative().optional(),
-            completion_tokens: z.number().int().nonnegative().optional(),
+            prompt_tokens: z.number().int().nonnegative(),
+            completion_tokens: z.number().int().nonnegative(),
           }).optional(),
         }).safeParse(payload);
 
@@ -166,8 +166,8 @@ export function createOpenAICompatibleExtractor(
         return {
           candidates: validated.data.candidates,
           usage: {
-            inputTokens: completion.data.usage?.prompt_tokens ?? 0,
-            outputTokens: completion.data.usage?.completion_tokens ?? 0,
+            inputTokens: completion.data.usage.prompt_tokens,
+            outputTokens: completion.data.usage.completion_tokens,
           },
           provider: "openai_compatible",
           model: config.model,
