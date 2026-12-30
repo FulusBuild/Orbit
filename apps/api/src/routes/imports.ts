@@ -191,7 +191,13 @@ export async function registerImportRoutes(app: FastifyInstance): Promise<void> 
               sourceId,
               inserted.rows[0].id,
               title,
-              part.mimetype || "application/octet-stream",
+              ({
+                txt: "text/plain",
+                md: "text/markdown",
+                pdf: "application/pdf",
+                docx: "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+                json: "application/json",
+              } as const)[extension as "txt" | "md" | "pdf" | "docx" | "json"],
               storageKey,
               contentHash,
             ],
@@ -213,7 +219,7 @@ export async function registerImportRoutes(app: FastifyInstance): Promise<void> 
               attemptId,
               userId: session.user.id,
               importId: inserted.rows[0].id,
-              sourceId,
+              sourceId: outcome.existingSourceId,
               passageIds: [],
               extractorVersion: EXTRACTOR_VERSION,
             } satisfies ExtractionJob,
@@ -229,8 +235,8 @@ export async function registerImportRoutes(app: FastifyInstance): Promise<void> 
         if (!existing.rows[0].request_hash?.equals(importIdempotencyHash)) {
           return { kind: "key_conflict" as const };
         }
-        const attempt = await db.query<{ id: string }>(
-          "SELECT id FROM orbit.processing_attempts " +
+        const attempt = await db.query<{ id: string; payload: { sourceId?: string } }>(
+          "SELECT id, payload FROM orbit.processing_attempts " +
           "WHERE import_id = $1 AND user_id = orbit.current_user_id() " +
           "AND extractor_version = $2 AND stage = 'extract:0' LIMIT 1",
           [existing.rows[0].id, EXTRACTOR_VERSION],
@@ -240,6 +246,7 @@ export async function registerImportRoutes(app: FastifyInstance): Promise<void> 
           importId: existing.rows[0].id,
           status: existing.rows[0].status,
           attemptId: attempt.rows[0]?.id ?? null,
+          existingSourceId: attempt.rows[0]?.payload.sourceId ?? null,
         };
       });
 
@@ -248,8 +255,8 @@ export async function registerImportRoutes(app: FastifyInstance): Promise<void> 
         return reply.code(409).send({ error: "This idempotency key was already used for a different file." });
       }
       if (outcome.kind === "existing") {
-        await sourceStorage.delete(storageKey);
-        if (outcome.attemptId) {
+        await sourceStorage.delete(storageKey).catch(() => undefined);
+        if (outcome.attemptId && outcome.existingSourceId) {
           try {
             await enqueueExtraction({
               attemptId: outcome.attemptId,
