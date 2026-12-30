@@ -4,7 +4,14 @@ import { dirname, isAbsolute, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const packageRoot = resolve(dirname(fileURLToPath(import.meta.url)), "../../..");
-const safeKeyPattern = /^[0-9a-f]{8}-[0-9a-f-]{27}\/(?:[0-9a-f]{8}-[0-9a-f-]{27})\.(?:md|json)$/i;
+const uuidV4 = "[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}";
+const safeKeyPattern = new RegExp(`^${uuidV4}/${uuidV4}\\.(?:md|json)import { randomUUID } from "node:crypto";
+import { mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
+import { dirname, isAbsolute, relative, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+
+const packageRoot = resolve(dirname(fileURLToPath(import.meta.url)), "../../..");
+, "i");
 
 export class StorageError extends Error {
   constructor(readonly code: "invalid_key" | "not_found" | "io_error") {
