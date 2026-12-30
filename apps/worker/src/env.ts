@@ -1,0 +1,34 @@
+import { config as loadDotEnv } from "dotenv";
+import { dirname, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+import { z } from "zod";
+
+const root = resolve(dirname(fileURLToPath(import.meta.url)), "../../../.env");
+loadDotEnv({ path: root, override: false });
+
+const schema = z.object({
+  NODE_ENV: z.enum(["development", "test", "production"]).default("development"),
+  WORKER_DATABASE_URL: z.string().url(),
+  QUEUE_DATABASE_URL: z.string().url(),
+  AI_API_BASE_URL: z.string().url(),
+  AI_API_KEY: z.string().min(1),
+  AI_MODEL: z.string().min(1),
+  AI_TIMEOUT_MS: z.coerce.number().int().min(1_000).max(120_000).default(45_000),
+  AI_MAX_OUTPUT_TOKENS: z.coerce.number().int().min(128).max(8_000).default(2_000),
+  AI_MAX_INPUT_CHARACTERS: z.coerce.number().int().min(1_000).max(100_000).default(24_000),
+  AI_MAX_DAILY_REQUESTS: z.coerce.number().int().min(1).max(10_000).default(50),
+  AI_MAX_DAILY_INPUT_TOKENS: z.coerce.number().int().min(1_000).max(10_000_000).default(100_000),
+  WORKER_CONCURRENCY: z.coerce.number().int().min(1).max(8).default(2),
+}).superRefine((value, context) => {
+  if (value.NODE_ENV === "production" && new URL(value.AI_API_BASE_URL).protocol !== "https:") {
+    context.addIssue({ code: "custom", path: ["AI_API_BASE_URL"], message: "AI provider URL must use HTTPS in production." });
+  }
+});
+
+const parsed = schema.safeParse(process.env);
+if (!parsed.success) {
+  const fields = parsed.error.issues.map((issue) => issue.path.join(".")).join(", ");
+  throw new Error(`Invalid ORBIT worker environment. Check these settings: ${fields}`);
+}
+
+export const env = parsed.data;
