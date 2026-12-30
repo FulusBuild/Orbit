@@ -69,6 +69,9 @@ export default function HomePage() {
   });
   const [importTitle, setImportTitle] = useState("");
   const [importText, setImportText] = useState("");
+  const [selectedFile, setSelectedFile] = useState<File | null>(null);
+  const [fileAiConsent, setFileAiConsent] = useState(false);
+  const [fileSaving, setFileSaving] = useState(false);
   const [aiConsent, setAiConsent] = useState(false);
   const [importSaving, setImportSaving] = useState(false);
   const [activeImportId, setActiveImportId] = useState<string | null>(null);
@@ -325,6 +328,47 @@ export default function HomePage() {
       setNotice(error instanceof Error ? error.message : "We couldn't import this text.");
     } finally {
       setImportSaving(false);
+    }
+  }
+
+  async function submitFileImport(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!selectedFile || !fileAiConsent || !aiDisclosure.enabled) return;
+    setFileSaving(true);
+    setNotice("");
+    setImportStatusMessage("");
+    setImportStatus(null);
+    setActiveImportId(null);
+
+    try {
+      const form = new FormData();
+      form.append("file", selectedFile);
+      const response = await fetch(API_URL + "/v1/imports/file", {
+        method: "POST",
+        credentials: "include",
+        headers: { "Idempotency-Key": crypto.randomUUID() },
+        body: form,
+      });
+      const result = await response.json() as {
+        error?: string;
+        import?: { id: string; status: ImportStatus };
+        message?: string;
+      };
+      if (!response.ok) throw new Error(result.error ?? "We couldn't upload this file.");
+      if (!result.import) throw new Error("ORBIT accepted the file but did not return its status.");
+
+      setActiveImportId(result.import.id);
+      setImportStatus(result.import.status);
+      setSelectedFile(null);
+      setFileAiConsent(false);
+      setNotice(result.message ?? "Your file was received.");
+      setImportRefreshKey((value) => value + 1);
+      const input = document.getElementById("import-file") as HTMLInputElement | null;
+      if (input) input.value = "";
+    } catch (error) {
+      setNotice(error instanceof Error ? error.message : "We couldn't upload this file.");
+    } finally {
+      setFileSaving(false);
     }
   }
 
@@ -661,11 +705,23 @@ export default function HomePage() {
               <button className="primary-button" disabled={saving || !draft.trim()}>{saving ? "Saving..." : "Save memory"}</button>
             </form>
           </div>
-          <div className="panel">
-            <div className="action-icon">↥</div><h2>Document imports</h2>
-            <p>Uploading PDF, DOCX, Markdown and conversation export files is the next import capability. Pasted text and manual memories are available now when the hosted AI service is configured.</p>
-            <button className="primary-button" disabled>File upload · Coming next</button>
-          </div>
+          <form className="panel file-import-panel" onSubmit={submitFileImport}>
+            <div className="action-icon">↥</div><h2>Upload a file</h2>
+            <p>Bring in a TXT, Markdown, PDF, DOCX or JSON conversation file. ORBIT will read it and suggest memories for you to review.</p>
+            <label className="field-label" htmlFor="import-file">Choose a document</label>
+            <input className="file-input" id="import-file" type="file" accept=".txt,.md,.pdf,.docx,.json,text/plain,text/markdown,application/pdf,application/vnd.openxmlformats-officedocument.wordprocessingml.document,application/json" onChange={(event) => setSelectedFile(event.target.files?.[0] ?? null)} />
+            <p className="file-hint">{selectedFile ? selectedFile.name + " · " + (selectedFile.size / 1024 / 1024).toFixed(2) + " MB" : "Maximum file size: 10 MB. ZIP files are not supported."}</p>
+            <label className="consent-row">
+              <input type="checkbox" checked={fileAiConsent} onChange={(event) => setFileAiConsent(event.target.checked)} />
+              <span>I agree to send text extracted from this file to <strong>{aiDisclosure.providerName ?? "ORBIT's external AI provider"}</strong> to suggest memories. ORBIT is not end-to-end encrypted.
+                {aiDisclosure.privacyUrl && <> Read the <a href={aiDisclosure.privacyUrl} target="_blank" rel="noreferrer">provider privacy policy</a>.</>}
+                {aiDisclosure.dataTermsUrl && <> Review its <a href={aiDisclosure.dataTermsUrl} target="_blank" rel="noreferrer">data-use and retention terms</a>.</>}
+                {" "}<a href="/privacy" target="_blank" rel="noreferrer">ORBIT privacy details</a>.
+              </span>
+            </label>
+            {!aiDisclosure.enabled && <p className="inline-notice">Automatic organisation is not configured yet. You can still create memories manually.</p>}
+            <button className="primary-button" disabled={fileSaving || !selectedFile || !fileAiConsent || !aiDisclosure.enabled}>{fileSaving ? "Uploading..." : "Organise this file"}</button>
+          </form>
           <div className="panel import-history">
             <div className="section-heading"><div><p className="eyebrow">YOUR SOURCES</p><h2>Recent imports</h2></div></div>
             {imports.length === 0 ? <p className="empty-state">Your import history will appear here.</p> : imports.map((item) => <div className="import-history-row" key={item.id}>
