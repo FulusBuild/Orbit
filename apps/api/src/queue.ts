@@ -10,6 +10,16 @@ export type ExtractionJob = {
   extractorVersion: string;
 };
 
+export type ExportJob = {
+  exportId: string;
+  userId: string;
+};
+
+export type ExportPurgeJob = {
+  exportId: string;
+  userId: string;
+};
+
 export const queueBoss = env.QUEUE_DATABASE_URL
   ? new PgBoss({
       connectionString: env.QUEUE_DATABASE_URL,
@@ -35,6 +45,26 @@ export async function enqueueExtraction(job: ExtractionJob): Promise<string | nu
   return queueBoss.send("orbit-extract-memories", job, {
     id: job.attemptId,
     retryLimit: 4,
+    retryDelay: 30,
+    retryBackoff: true,
+  });
+}
+
+export async function enqueueExport(job: ExportJob): Promise<string | null> {
+  if (!queueBoss || !queueStarted) throw new Error("QUEUE_UNAVAILABLE");
+  return queueBoss.send("orbit-export-context", job, {
+    id: job.exportId,
+    retryLimit: 4,
+    retryDelay: 30,
+    retryBackoff: true,
+  });
+}
+
+export async function enqueueExportPurge(job: ExportPurgeJob): Promise<string | null> {
+  if (!queueBoss || !queueStarted) throw new Error("QUEUE_UNAVAILABLE");
+  return queueBoss.send("orbit-purge-export", job, {
+    id: job.exportId,
+    retryLimit: 8,
     retryDelay: 30,
     retryBackoff: true,
   });
