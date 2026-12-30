@@ -56,6 +56,16 @@ BEGIN
     'API must not alter global AI limits';
   ASSERT has_table_privilege('orbit_worker','orbit.ai_global_usage','UPDATE'),
     'worker must reserve global AI usage';
+  ASSERT has_table_privilege('orbit_api','orbit.file_purges','INSERT'),
+    'API must record durable source file purge jobs';
+  ASSERT has_table_privilege('orbit_worker','orbit.file_purges','UPDATE'),
+    'worker must complete or retry source file purge jobs';
+  ASSERT has_table_privilege('orbit_worker','orbit.file_purges','SELECT'),
+    'worker must recover source file purge jobs';
+  ASSERT NOT has_table_privilege('orbit_api','orbit.file_purges','UPDATE'),
+    'API must not alter purge execution status';
+  ASSERT NOT has_table_privilege('orbit_worker','orbit.file_purges','INSERT'),
+    'worker must not forge file purge jobs';
   ASSERT NOT has_table_privilege('orbit_api','orbit.memory_tombstones','DELETE'),
     'API must not delete suppression tombstones';
 END $$;
