@@ -374,7 +374,7 @@ async function prepareAttempt(input: ProcessInput): Promise<
       throw new Error("SOURCE_PASSAGE_MISMATCH");
     }
 
-    const estimatedInputTokens = Math.ceil(passages.rows.reduce((sum, passage) => sum + passage.text_excerpt.length, 0) / 4);
+    const estimatedInputTokens = passages.rows.reduce((sum, passage) => sum + Buffer.byteLength(passage.text_excerpt, "utf8"), 0) + 2_000;
     await db.query("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))", [input.userId]);
 
     const usage = await db.query<{ request_count: number; input_tokens: number }>(
