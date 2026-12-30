@@ -96,8 +96,14 @@ async function readTrustedAttempt(input: z.infer<typeof jobSchema>): Promise<Pro
   };
 }
 
+function estimateCostMicroUsd(inputTokens: number, outputTokens: number): bigint {
+  const inputRate = BigInt(env.AI_INPUT_COST_MICROUSD_PER_MILLION_TOKENS ?? 0);
+  const outputRate = BigInt(env.AI_OUTPUT_COST_MICROUSD_PER_MILLION_TOKENS ?? 0);
+  const numerator = BigInt(inputTokens) * inputRate + BigInt(outputTokens) * outputRate;
+  return (numerator + 999_999n) / 1_000_000n;
+}
 async function prepareAttempt(input: ProcessInput): Promise<
-  | { kind: "ready"; passages: PassageRecord[]; estimatedInputTokens: number; usageId: string; reservationDay: string }
+  | { kind: "ready"; passages: PassageRecord[]; estimatedInputTokens: number; usageId: string; reservationDay: string; estimatedCostMicroUsd: string }
   | { kind: "already_done" | "busy" | "consent_missing" | "daily_limit" | "global_limited" }
 > {
   return withUser(workerPool, input.userId, async (db) => {
@@ -197,10 +203,11 @@ async function prepareAttempt(input: ProcessInput): Promise<
       usage_day: string;
       request_count: number;
       input_tokens: number;
+      estimated_cost_microusd: string;
       circuit_open: boolean;
     }>(
       "SELECT usage_day::text AS usage_day, request_count::integer AS request_count, " +
-      "input_tokens::integer AS input_tokens, circuit_open " +
+      "input_tokens::integer AS input_tokens, estimated_cost_microusd::text AS estimated_cost_microusd, circuit_open " +
       "FROM orbit.ai_global_usage WHERE singleton = true FOR UPDATE",
     );
     if (globalUsage.rowCount !== 1) throw new Error("AI_GLOBAL_LIMIT_ROW_MISSING");
