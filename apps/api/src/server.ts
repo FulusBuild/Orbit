@@ -1,9 +1,9 @@
 import Fastify from "fastify";
 import cors from "@fastify/cors";
 import { fromNodeHeaders } from "better-auth/node";
-import { auth } from "./auth.js";
+import { withUser } from "@orbit/db";
+import { auth, authPool } from "./auth.js";
 import { appPool } from "./database.js";
-import { authPool } from "./auth.js";
 import { env } from "./env.js";
 import { registerMemoryRoutes } from "./routes/memories.js";
 
@@ -42,11 +42,13 @@ app.route({
       reply.code(response.status);
       const cookies = (response.headers as Headers & { getSetCookie?: () => string[] }).getSetCookie?.() ?? [];
       response.headers.forEach((value, key) => {
-        if (key.toLowerCase() !== "set-cookie") reply.header(key, value);
+        const normalized = key.toLowerCase();
+        if (normalized !== "set-cookie" && normalized !== "content-length" && normalized !== "transfer-encoding") {
+          reply.header(key, value);
+        }
       });
       if (cookies.length) reply.header("set-cookie", cookies);
-      const body = response.body ? await response.text() : null;
-      return reply.send(body);
+      return reply.send(response.body ? await response.text() : null);
     } catch {
       request.log.error("Authentication request failed.");
       return reply.code(500).send({ error: "Authentication request failed." });
@@ -57,6 +59,8 @@ app.route({
 app.get("/v1/me", async (request, reply) => {
   const session = await auth.api.getSession({ headers: fromNodeHeaders(request.headers) });
   if (!session) return reply.code(401).send({ error: "Please sign in to continue." });
+
+  await withUser(appPool, session.user.id, async () => undefined);
   return reply.send({
     user: {
       id: session.user.id,
