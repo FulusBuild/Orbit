@@ -4,17 +4,17 @@ This guide describes the current development branch. It is not a statement that 
 
 ## Implemented vertical slices
 
-The web application includes Better Auth sign-up/sign-in/password recovery screens, a welcome page, manual memory creation, memory search and editing, individual and bulk candidate review, source-passage inspection, pasted-text imports, import history, confirmed-memory Markdown/JSON exports and basic account settings.
+The web application includes Better Auth sign-up/sign-in/password recovery screens, a welcome page, manual memory creation, memory search and editing, individual and bulk candidate review, source-passage inspection, pasted-text and document-file imports, import history, source-passage inspection, confirmed-memory Markdown/JSON exports and basic account settings.
 
 The API is a Fastify service. It derives the owner ID from a verified Better Auth session and routes user-data work through the shared transaction-local RLS helper.
 
-The worker handles hosted AI extraction and private context export/purge queues. The hosted AI adapter validates structured output, checks provenance against the supplied source-passage IDs, requires provider token-usage reporting and applies operator-configured pricing and a global daily spend ceiling.
+The worker handles bounded child-process parsing for TXT, Markdown, PDF, DOCX and JSON conversation files, hosted AI extraction, source-file purge jobs and private context export/purge queues. The hosted AI adapter validates structured output, checks provenance against the supplied source-passage IDs, requires provider token-usage reporting and applies operator-configured pricing and a global daily spend ceiling.
 
 ## Not implemented yet
 
-File uploads and parsers (TXT, Markdown, PDF, DOCX and JSON conversation exports) are not implemented. The current extraction endpoint accepts pasted text only. There is no sandboxed parser process yet.
+The file upload and extraction path is implemented in code for TXT, Markdown, text-based PDF, DOCX and JSON conversation exports. The API accepts one private file up to 10 MiB, stores it outside the public web directory and queues parsing. The parser child has a Node heap limit, a wall-clock timeout, a temporary working directory and receives no database or AI credentials in its environment. It is not yet an OS-level sandbox: network egress and filesystem access are not denied by an operating-system/container policy. That hardening and live tests remain release blockers. Image-only/scanned PDFs are not OCR-processed.
 
-Full account deletion, durable source-file deletion, backup/restore deletion reconciliation and a production object-storage adapter are not implemented. The local private storage adapter currently stores generated exports only.
+Full account deletion and backup/restore deletion reconciliation are not implemented. The local private storage adapter supports source and export files for development/self-hosting; production object-storage integration remains outstanding.
 
 ## 1. Runtime requirements
 
@@ -76,7 +76,7 @@ Use separate connection strings:
 
 Set a unique random `AUTH_SECRET` with at least 32 characters, the browser/API origins and working SMTP relay details. Never use the administrator or migration connection string as an application runtime credential.
 
-The API and worker use the same `ORBIT_STORAGE_DIR` path for generated exports. Keep this directory outside all public web/static directories and on persistent storage.
+The API and worker use the same `ORBIT_STORAGE_DIR` path for private source files and generated exports. Keep this directory outside all public web/static directories and on persistent storage.
 
 ## 5. Configure hosted AI deliberately
 
@@ -123,6 +123,7 @@ Memories:
 
 Imports and sources:
 - `POST /v1/imports/text`: paste text, explicit external-AI consent and idempotency key required.
+- `POST /v1/imports/file`: upload one supported document, explicit external-AI consent header and idempotency key required (10 MiB maximum).
 - `GET /v1/imports` and `GET /v1/imports/:id`: import history and processing status.
 - `DELETE /v1/imports/:id`: delete the import, source text and unsupported suggestions.
 - `GET /v1/sources/:id/passages/:passageId`: inspect the original passage.
@@ -141,6 +142,7 @@ Exports:
 npm run test:db
 npm run test:ai
 npm run test:storage
+npm run test:worker
 npm run build:storage
 npm run build:api
 npm run build:worker
