@@ -1,2 +1,10 @@
-{ "name": "orbit", "private": true, "workspaces": ["apps/*", "packages/*"],
-  "scripts": { "db": "sh scripts/db.sh" } }
+{
+  "name": "orbit",
+  "private": true,
+  "workspaces": ["apps/*", "packages/*"],
+  "scripts": {
+    "db": "sh scripts/db.sh",
+    "dev:web": "npm run dev --workspace @orbit/web",
+    "build:web": "npm run build --workspace @orbit/web"
+  }
+}
