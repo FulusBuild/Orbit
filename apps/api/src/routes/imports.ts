@@ -223,9 +223,6 @@ export async function registerImportRoutes(app: FastifyInstance): Promise<void> 
               attemptId,
               userId: session.user.id,
               importId: inserted.rows[0].id,
-              sourceId,
-              passageIds: [],
-              extractorVersion: EXTRACTOR_VERSION,
             } satisfies ExtractionJob,
           };
         }
@@ -266,9 +263,6 @@ export async function registerImportRoutes(app: FastifyInstance): Promise<void> 
               attemptId: outcome.attemptId,
               userId: session.user.id,
               importId: outcome.importId,
-              sourceId: outcome.existingSourceId,
-              passageIds: [],
-              extractorVersion: EXTRACTOR_VERSION,
             });
           } catch {
             request.log.warn({ code: "FILE_EXTRACTION_ENQUEUE_PENDING" }, "The existing file import remains recoverable.");
@@ -390,9 +384,6 @@ export async function registerImportRoutes(app: FastifyInstance): Promise<void> 
           attemptId,
           userId: session.user.id,
           importId,
-          sourceId,
-          passageIds,
-          extractorVersion: EXTRACTOR_VERSION,
         };
 
         await db.query(
