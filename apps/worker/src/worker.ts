@@ -1,5 +1,5 @@
 import { createOpenAICompatibleExtractor, estimateTokenCostMicroUsd, ExtractionError, type MemoryCandidate } from "@orbit/ai";
-import { createMemoryDedupeKey, withUser } from "@orbit/db";
+import { createMemoryDedupeKey, normalizeMemoryContent, withUser } from "@orbit/db";
 import { PgBoss } from "pg-boss";
 import { z } from "zod";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
@@ -66,7 +66,7 @@ type ProcessInput = {
   sourceId: string;
   sourceStorageKey: string;
   sourceMimeType: string;
-  passageIds: string[] | null;
+  passageIds: string[];
 };
 
 const storage = createLocalFileStorage(env.ORBIT_STORAGE_DIR);
@@ -113,7 +113,7 @@ async function readTrustedAttempt(input: z.infer<typeof jobSchema>): Promise<Pro
     sourceId: sourceId.data,
     sourceStorageKey: source.rows[0].storage_key,
     sourceMimeType: source.rows[0].mime_type,
-    passageIds: passageIds ? passageIds.data : null,
+    passageIds: passageIds ? passageIds.data : [],
   };
 }
 function estimateCostMicroUsd(inputTokens: number, outputTokens: number): bigint {
