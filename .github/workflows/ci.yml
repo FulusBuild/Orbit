@@ -83,6 +83,14 @@ jobs:
       - name: Grant least-privilege queue runtime access
         run: psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f scripts/queue-runtime-grants.sql
 
+      - name: Verify database grants and role boundaries
+        run: psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f db/tests/grants.sql
+
+      - name: Verify queue runtime permissions
+        env:
+          QUEUE_DATABASE_URL: postgresql://orbit_queue:queue-test@localhost:5432/orbit
+        run: npm run queue:smoke
+
       - name: Test shared database package
         run: npm run test:db
 
