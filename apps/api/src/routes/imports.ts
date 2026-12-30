@@ -268,7 +268,7 @@ export async function registerImportRoutes(app: FastifyInstance): Promise<void> 
       });
 
       if (outcome.kind === "key_conflict") {
-        await queuePrivateFilePurge(session.user.id, storageKey).catch(() => undefined);
+        await queuePrivateFilePurge(session.user.id, storageKey).catch(async () => sourceStorage.delete(storageKey).catch(() => undefined));
         return reply.code(409).send({ error: "This idempotency key was already used for a different file." });
       }
       if (outcome.kind === "existing") {
@@ -297,7 +297,7 @@ export async function registerImportRoutes(app: FastifyInstance): Promise<void> 
         message: "Your file was stored securely and is being organised. You can continue using ORBIT.",
       });
     } catch {
-      await sourceStorage.delete(storageKey).catch(() => undefined);
+      await queuePrivateFilePurge(session.user.id, storageKey).catch(async () => sourceStorage.delete(storageKey).catch(() => undefined));
       request.log.error({ code: "FILE_IMPORT_FAILED" }, "A file import could not be recorded.");
       return reply.code(500).send({ error: "ORBIT couldn't save this file import. Please try again." });
     }
