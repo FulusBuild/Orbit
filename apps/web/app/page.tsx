@@ -546,6 +546,7 @@ export default function HomePage() {
 
         {notice && <div className="notice" role="status">{notice}<button onClick={() => setNotice("")} aria-label="Dismiss message">×</button></div>}
         {loadError && <div className="notice error" role="alert">{loadError}</div>}
+        {sourcePreview && <div className="source-backdrop" role="presentation" onClick={() => setSourcePreview(null)}><section className="source-dialog" role="dialog" aria-modal="true" aria-labelledby="source-dialog-title" onClick={(event) => event.stopPropagation()}><button className="source-close" onClick={() => setSourcePreview(null)} aria-label="Close source">×</button><p className="eyebrow">ORIGINAL SOURCE</p><h2 id="source-dialog-title">{sourcePreview.title}</h2><p className="source-excerpt">{sourcePreview.text_excerpt}</p><button className="secondary-button" onClick={() => setSourcePreview(null)}>Close</button></section></div>}
 
         {section === "Home" && <>
           <div className="welcome">
@@ -562,7 +563,7 @@ export default function HomePage() {
             <button className="action-card" onClick={() => setSection("Import")}><span className="action-icon">＋</span><strong>Create a memory</strong><small>Save something important in your own words.</small><b>↗</b></button>
           </div>
           <div className="section-heading recent-heading"><div><p className="eyebrow">RECENTLY SAVED</p><h2>Your memories</h2></div></div>
-          {loadingMemories ? <p className="empty-state">Loading your memories...</p> : memories.length > 0 ? <MemoryList memories={memories.slice(0, 3)} onEdit={(memory) => { setEditingId(memory.id); setEditingContent(memory.content); setSection("Memories"); }} onUpdate={updateMemory} onDelete={removeMemory}/> : <p className="empty-state">Your space is ready. Add a thought, document or conversation to begin.</p>}
+          {loadingMemories ? <p className="empty-state">Loading your memories...</p> : memories.length > 0 ? <MemoryList memories={memories.slice(0, 3)} onEdit={(memory) => { setEditingId(memory.id); setEditingContent(memory.content); setSection("Memories"); }} onUpdate={updateMemory} onDelete={removeMemory} onViewSource={viewSource}/> : <p className="empty-state">Your space is ready. Add a thought, document or conversation to begin.</p>
         </>}
 
         {section === "Memories" && <>
@@ -583,12 +584,20 @@ export default function HomePage() {
               Export all saved
             </button>
           </div>
+          {reviewCount > 0 && <div className="bulk-review-toolbar">
+            <div><strong>{selectedCandidateIds.length} of {reviewCount}</strong><span> suggestions selected</span></div>
+            <div className="memory-actions">
+              <button className="quiet-action" onClick={() => setSelectedCandidateIds(memories.filter((item) => item.status === "candidate").map((item) => item.id))}>Select all to review</button>
+              <button disabled={selectedCandidateIds.length === 0} onClick={() => void reviewCandidates("confirm")}>Confirm selected</button>
+              <button className="quiet-action danger-action" disabled={selectedCandidateIds.length === 0} onClick={() => void reviewCandidates("reject")}>Reject selected</button>
+            </div>
+          </div>}
           {activeExportStatus && <div className="import-status" role="status">
             <strong>{activeExportStatus === "completed" ? "Export ready" : activeExportStatus === "failed" ? "Export needs attention" : "Preparing your export"}</strong>
             <span>{activeExportStatus === "completed" ? "Your confirmed memories are ready." : activeExportStatus === "failed" ? "This export could not be prepared. You can try again." : "You can continue using ORBIT while it is prepared."}</span>
             {activeExportStatus === "completed" && activeExportId && <button className="primary-button" onClick={() => void downloadExport(activeExportId, activeExportFormat)}>Download export</button>}
           </div>}
-          {loadingMemories ? <p className="empty-state">Loading your memories...</p> : memories.length > 0 ? <MemoryList memories={memories} onEdit={(memory) => { setEditingId(memory.id); setEditingContent(memory.content); }} onUpdate={updateMemory} onDelete={removeMemory} onCancelEdit={() => setEditingId(null)} editingId={editingId} editingContent={editingContent} setEditingContent={setEditingContent} selectable selectedIds={selectedMemoryIds} onToggleSelection={toggleMemorySelection}/> : <p className="empty-state">Nothing here yet. Add your first memory or bring in some information.</p>}
+          {loadingMemories ? <p className="empty-state">Loading your memories...</p> : memories.length > 0 ? <MemoryList memories={memories} onEdit={(memory) => { setEditingId(memory.id); setEditingContent(memory.content); }} onUpdate={updateMemory} onDelete={removeMemory} onCancelEdit={() => setEditingId(null)} editingId={editingId} editingContent={editingContent} setEditingContent={setEditingContent} selectable selectedIds={selectedMemoryIds} onToggleSelection={toggleMemorySelection} reviewSelectable selectedReviewIds={selectedCandidateIds} onToggleReviewSelection={toggleCandidateSelection} onViewSource={viewSource}/> : <p className="empty-state">Nothing here yet. Add your first memory or bring in some information.</p>
           <section className="export-history">
             <div className="section-heading"><div><p className="eyebrow">TAKE IT WITH YOU</p><h2>Recent exports</h2></div></div>
             {exports.length === 0 ? <p className="empty-state">Your export history will appear here.</p> : exports.map((item) => <div className="export-history-row" key={item.id}>
