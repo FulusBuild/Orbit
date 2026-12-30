@@ -93,6 +93,10 @@ export async function registerImportRoutes(app: FastifyInstance): Promise<void> 
       });
     }
 
+    if (request.headers["x-orbit-ai-consent"] !== "true") {
+      return reply.code(400).send({ error: "Confirm that extracted text may be sent to the ORBIT hosted AI service." });
+    }
+
     const key = readIdempotencyKey(request);
     if (!key) return reply.code(400).send({ error: "A valid Idempotency-Key header is required." });
 
