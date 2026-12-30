@@ -109,8 +109,14 @@ jobs:
       - name: Test shared database package
         run: npm run test:db
 
-      - name: Test hosted AI adapter
+      - name: Test hosted AI adapter and cost calculator
         run: npm run test:ai
+
+      - name: Test private storage adapter
+        run: npm run test:storage
+
+      - name: Build private storage adapter
+        run: npm run build:storage
 
       - name: Build API
         run: npm run build:api
