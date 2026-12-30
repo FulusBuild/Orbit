@@ -34,6 +34,7 @@ CREATE TABLE orbit.processing_attempts (
   import_id uuid NOT NULL,
   stage text NOT NULL,
   extractor_version text NOT NULL,
+  payload jsonb NOT NULL DEFAULT '{}',
   status text NOT NULL DEFAULT 'queued'
     CHECK (status IN ('queued','running','completed','failed')),
   attempt_count integer NOT NULL DEFAULT 0 CHECK (attempt_count >= 0),
@@ -49,9 +50,15 @@ CREATE POLICY owner_only ON orbit.processing_attempts
   TO orbit_api, orbit_worker
   USING (user_id = orbit.current_user_id())
   WITH CHECK (user_id = orbit.current_user_id());
+-- The worker can scan metadata-only pending tasks to recover jobs after an API
+-- process exits between committing the import and enqueueing it in pg-boss.
+CREATE POLICY worker_queue_access ON orbit.processing_attempts
+  TO orbit_worker
+  USING (true)
+  WITH CHECK (true);
 RESET ROLE;
 
-GRANT SELECT ON orbit.processing_attempts TO orbit_api;
+GRANT SELECT, INSERT ON orbit.processing_attempts TO orbit_api;
 GRANT SELECT, INSERT, UPDATE ON orbit.processing_attempts TO orbit_worker;
 
 -- Shared queue-runtime role is separate from both app data and schema migration.
