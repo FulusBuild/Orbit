@@ -1,0 +1,2 @@
+{ "name": "orbit", "private": true, "workspaces": ["apps/*", "packages/*"],
+  "scripts": { "db": "sh scripts/db.sh" } }
