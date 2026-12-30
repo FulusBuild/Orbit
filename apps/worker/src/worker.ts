@@ -337,8 +337,11 @@ async function persistCandidates(
   usage: { inputTokens: number; outputTokens: number },
   usageId: string,
   estimatedInputTokens: number,
+  estimatedCostMicroUsd: string,
   reservationDay: string,
 ): Promise<boolean> {
+  const actualCostMicroUsd = estimateCostMicroUsd(usage.inputTokens, usage.outputTokens).toString();
+
   return withUser(workerPool, input.userId, async (db) => {
     const attempt = await db.query<{ status: string }>(
       "SELECT status FROM orbit.processing_attempts WHERE id = $1::uuid AND import_id = $2::uuid FOR UPDATE",
@@ -346,15 +349,16 @@ async function persistCandidates(
     );
     if (attempt.rowCount !== 1 || attempt.rows[0].status !== "running") {
       await db.query(
-        "UPDATE orbit.ai_usage SET input_tokens = $2, output_tokens = $3, outcome = 'failed' WHERE id = $1::uuid",
-        [usageId, usage.inputTokens, usage.outputTokens],
+        "UPDATE orbit.ai_usage SET input_tokens = $2, output_tokens = $3, outcome = 'failed', estimated_cost_microusd = $4::bigint WHERE id = $1::uuid",
+        [usageId, usage.inputTokens, usage.outputTokens, actualCostMicroUsd],
       );
       await db.query(
         "UPDATE orbit.ai_global_usage " +
         "SET input_tokens = GREATEST(0, input_tokens + $1 - $2), " +
-        "output_tokens = output_tokens + $3, updated_at = now() " +
-        "WHERE singleton = true AND usage_day = $4::date",
-        [usage.inputTokens, estimatedInputTokens, usage.outputTokens, reservationDay],
+        "output_tokens = output_tokens + $3, " +
+        "estimated_cost_microusd = GREATEST(0, estimated_cost_microusd + $4::bigint - $5::bigint), updated_at = now() " +
+        "WHERE singleton = true AND usage_day = $6::date",
+        [usage.inputTokens, estimatedInputTokens, usage.outputTokens, actualCostMicroUsd, estimatedCostMicroUsd, reservationDay],
       );
       return false;
     }
@@ -368,15 +372,16 @@ async function persistCandidates(
     );
     if (stillAvailable.rows[0].count !== input.passageIds.length) {
       await db.query(
-        "UPDATE orbit.ai_usage SET input_tokens = $2, output_tokens = $3, outcome = 'failed' WHERE id = $1::uuid",
-        [usageId, usage.inputTokens, usage.outputTokens],
+        "UPDATE orbit.ai_usage SET input_tokens = $2, output_tokens = $3, outcome = 'failed', estimated_cost_microusd = $4::bigint WHERE id = $1::uuid",
+        [usageId, usage.inputTokens, usage.outputTokens, actualCostMicroUsd],
       );
       await db.query(
         "UPDATE orbit.ai_global_usage " +
         "SET input_tokens = GREATEST(0, input_tokens + $1 - $2), " +
-        "output_tokens = output_tokens + $3, updated_at = now() " +
-        "WHERE singleton = true AND usage_day = $4::date",
-        [usage.inputTokens, estimatedInputTokens, usage.outputTokens, reservationDay],
+        "output_tokens = output_tokens + $3, " +
+        "estimated_cost_microusd = GREATEST(0, estimated_cost_microusd + $4::bigint - $5::bigint), updated_at = now() " +
+        "WHERE singleton = true AND usage_day = $6::date",
+        [usage.inputTokens, estimatedInputTokens, usage.outputTokens, actualCostMicroUsd, estimatedCostMicroUsd, reservationDay],
       );
       await db.query(
         "UPDATE orbit.processing_attempts SET status = 'cancelled', error_code = 'SOURCE_DELETED', updated_at = now() WHERE id = $1::uuid",
@@ -428,16 +433,17 @@ async function persistCandidates(
     }
 
     await db.query(
-      "UPDATE orbit.ai_usage SET input_tokens = $2, output_tokens = $3, outcome = 'succeeded' " +
+      "UPDATE orbit.ai_usage SET input_tokens = $2, output_tokens = $3, outcome = 'succeeded', estimated_cost_microusd = $4::bigint " +
       "WHERE id = $1::uuid AND user_id = orbit.current_user_id()",
-      [usageId, usage.inputTokens, usage.outputTokens],
+      [usageId, usage.inputTokens, usage.outputTokens, actualCostMicroUsd],
     );
     await db.query(
       "UPDATE orbit.ai_global_usage " +
       "SET input_tokens = GREATEST(0, input_tokens + $1 - $2), " +
-      "output_tokens = output_tokens + $3, updated_at = now() " +
-      "WHERE singleton = true AND usage_day = $4::date",
-      [usage.inputTokens, estimatedInputTokens, usage.outputTokens, reservationDay],
+      "output_tokens = output_tokens + $3, " +
+      "estimated_cost_microusd = GREATEST(0, estimated_cost_microusd + $4::bigint - $5::bigint), updated_at = now() " +
+      "WHERE singleton = true AND usage_day = $6::date",
+      [usage.inputTokens, estimatedInputTokens, usage.outputTokens, actualCostMicroUsd, estimatedCostMicroUsd, reservationDay],
     );
 
     await db.query(
@@ -500,7 +506,7 @@ async function handleJob(rawData: unknown): Promise<void> {
     const result = await extractor.extract(
       prepared.passages.map((passage) => ({ id: passage.id, text: passage.text_excerpt })),
     );
-    await persistCandidates(input, result.candidates, result.usage, prepared.usageId, prepared.estimatedInputTokens, prepared.reservationDay);
+    await persistCandidates(input, result.candidates, result.usage, prepared.usageId, prepared.estimatedInputTokens, prepared.estimatedCostMicroUsd, prepared.reservationDay);
   } catch (error) {
     const errorCode = error instanceof ExtractionError
       ? `AI_${error.code.toUpperCase()}`
