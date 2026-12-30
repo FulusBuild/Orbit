@@ -872,7 +872,8 @@ async function handleAccountDeletionJob(rawData: unknown): Promise<void> {
       const result = await db.query<{ storage_key: string }>(
         "SELECT storage_key FROM orbit.sources " +
         "WHERE storage_key NOT LIKE 'inline-text:%' " +
-        "UNION SELECT storage_key FROM orbit.exports WHERE storage_key IS NOT NULL " +
+        "UNION SELECT storage_key FROM orbit.exports " +
+        "WHERE user_id = orbit.current_user_id() AND storage_key IS NOT NULL " +
         "UNION SELECT storage_key FROM orbit.file_purges " +
         "WHERE user_id = orbit.current_user_id() AND status <> 'completed'",
       );
@@ -1024,7 +1025,7 @@ async function main(): Promise<void> {
   await recoverSourcePurgeJobs();
   await recoverAccountDeletionJobs();
   const recoveryTimer = setInterval(() => {
-    void Promise.all([recoverQueuedAttempts(), recoverExportJobs(boss), recoverSourcePurgeJobs()]).catch(() => {
+    void Promise.all([recoverQueuedAttempts(), recoverExportJobs(boss), recoverSourcePurgeJobs(), recoverAccountDeletionJobs()]).catch(() => {
       process.stderr.write("ORBIT could not recover pending background tasks.\n");
     });
   }, 30_000);
