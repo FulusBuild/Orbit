@@ -364,7 +364,6 @@ export async function recoverExportJobs(boss: PgBoss): Promise<void> {
 
   for (const record of exports.rows) {
     await boss.send(EXPORT_QUEUE, { exportId: record.id, userId: record.user_id }, {
-      id: record.id,
       retryLimit: 4,
       retryDelay: 30,
       retryBackoff: true,
@@ -381,7 +380,6 @@ export async function recoverExportJobs(boss: PgBoss): Promise<void> {
 
   for (const record of purges.rows) {
     await boss.send(PURGE_QUEUE, { exportId: record.id, userId: record.user_id }, {
-      id: record.id,
       retryLimit: 8,
       retryDelay: 30,
       retryBackoff: true,
