@@ -23,8 +23,10 @@ boss.on("error", () => {
   process.stderr.write("pg-boss queue provisioning failed.\n");
 });
 
+let started = false;
 try {
   await boss.start();
+  started = true;
   await boss.createQueue("orbit-extract-memories", {
     retryLimit: 4,
     retryDelay: 30,
@@ -33,5 +35,5 @@ try {
     deleteAfterSeconds: 604800,
   });
 } finally {
-  await boss.stop();
+  if (started) await boss.stop();
 }
