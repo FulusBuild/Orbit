@@ -36,6 +36,9 @@ const schema = z.object({
   AI_MAX_IMPORT_CHARACTERS: z.coerce.number().int().min(1_000).max(200_000).default(50_000),
   AI_MAX_DAILY_REQUESTS: z.coerce.number().int().min(1).max(10_000).default(50),
   AI_MAX_DAILY_INPUT_TOKENS: z.coerce.number().int().min(1_000).max(10_000_000).default(100_000),
+  AI_INPUT_COST_MICROUSD_PER_MILLION_TOKENS: z.coerce.number().int().min(1).max(1_000_000_000).optional(),
+  AI_OUTPUT_COST_MICROUSD_PER_MILLION_TOKENS: z.coerce.number().int().min(1).max(1_000_000_000).optional(),
+  AI_GLOBAL_MAX_DAILY_COST_MICROUSD: z.coerce.number().int().min(1).max(1_000_000_000_000).optional(),
 }).superRefine((value, context) => {
   const aiFields = [value.AI_API_BASE_URL, value.AI_API_KEY, value.AI_MODEL];
   const configured = aiFields.filter(Boolean).length;
