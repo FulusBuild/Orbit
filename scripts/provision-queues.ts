@@ -27,13 +27,16 @@ let started = false;
 try {
   await boss.start();
   started = true;
-  await boss.createQueue("orbit-extract-memories", {
+  const commonOptions = {
     retryLimit: 4,
     retryDelay: 30,
     retryBackoff: true,
     expireInSeconds: 900,
     deleteAfterSeconds: 604800,
-  });
+  };
+  await boss.createQueue("orbit-extract-memories", commonOptions);
+  await boss.createQueue("orbit-export-context", commonOptions);
+  await boss.createQueue("orbit-purge-export", commonOptions);
 } finally {
   if (started) await boss.stop();
 }
