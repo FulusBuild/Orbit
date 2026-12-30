@@ -400,6 +400,24 @@ export default function HomePage() {
     }
   }
 
+  async function revokeAiProcessingConsent() {
+    if (!window.confirm("Pause automatic organisation? Pending suggestions will be cancelled. Your saved memories will remain.")) return;
+    try {
+      const response = await fetch(API_URL + "/v1/ai-processing-consent", {
+        method: "DELETE",
+        credentials: "include",
+      });
+      const result = await response.json() as { error?: string; message?: string };
+      if (!response.ok) throw new Error(result.error ?? "Unable to pause automatic organisation.");
+      setNotice(result.message ?? "Automatic organisation paused.");
+      setActiveImportId(null);
+      setImportStatus(null);
+      setImportRefreshKey((value) => value + 1);
+    } catch (error) {
+      setNotice(error instanceof Error ? error.message : "Unable to pause automatic organisation.");
+    }
+  }
+
   async function requestExport(selectedOnly: boolean) {
     if (selectedOnly && selectedMemoryIds.length === 0) return;
     setExportBusy(true);
@@ -661,7 +679,7 @@ export default function HomePage() {
         {section === "Settings" && <>
           <div className="page-intro"><p className="eyebrow">YOUR ACCOUNT</p><h1>Settings</h1><p className="intro">Your account and information controls.</p></div>
           <div className="panel setting-card"><p className="eyebrow">SIGNED IN AS</p><h2>{user.name || user.email}</h2><p>{user.email}</p><span className={user.emailVerified ? "setting-status" : "setting-status pending"}>{user.emailVerified ? "Email verified" : "Email verification pending"}</span></div>
-          <div className="panel setting-card"><h2>Your information stays yours.</h2><p>ORBIT is being built around control, privacy and portability. Export, source management and account deletion controls will be added before public release.</p><button className="secondary-button" onClick={() => void authClient.signOut()}>Sign out</button></div>
+          <div className="panel setting-card"><h2>Your information stays yours.</h2><p>You can export confirmed memories, inspect their original source passages, delete imports and pause automatic AI processing. Account deletion and backup-purge controls are still being built.</p><div className="settings-actions"><button className="secondary-button" onClick={() => void revokeAiProcessingConsent()}>Pause automatic organisation</button><button className="secondary-button" onClick={() => void authClient.signOut()}>Sign out</button></div></div>
         </>}
 
         <footer><span>ORBIT</span><span>Your digital life. Your context. Your control.</span></footer>
