@@ -27,6 +27,7 @@ const updateSchema = z.object({
 
 type MemoryQuery = { q?: string; status?: (typeof statuses)[number]; limit?: string };
 type MemoryParams = { id: string };
+const memoryIdSchema = z.string().uuid();
 type Session = NonNullable<Awaited<ReturnType<typeof auth.api.getSession>>>;
 type MemoryRow = {
   id: string;
@@ -121,6 +122,8 @@ export async function registerMemoryRoutes(app: FastifyInstance): Promise<void> 
     if (!requireTrustedOrigin(request, reply)) return;
     const session = await requireSession(request, reply);
     if (!session) return;
+    const id = memoryIdSchema.safeParse(request.params.id);
+    if (!id.success) return reply.code(400).send({ error: "Memory ID is invalid." });
 
     const parsed = updateSchema.safeParse(request.body);
     if (!parsed.success) return reply.code(400).send({ error: "Enter a valid change." });
@@ -130,7 +133,7 @@ export async function registerMemoryRoutes(app: FastifyInstance): Promise<void> 
         `SELECT id, content, category, origin, status, confidence,
                 created_at::text AS created_at, updated_at::text AS updated_at
          FROM orbit.memories WHERE id = $1::uuid AND status <> 'deleted'`,
-        [request.params.id],
+        [id.data],
       );
       if (current.rowCount !== 1) return { kind: "missing" as const };
 
@@ -143,7 +146,7 @@ export async function registerMemoryRoutes(app: FastifyInstance): Promise<void> 
         const duplicate = await db.query(
           `SELECT 1 FROM orbit.memories
            WHERE user_id = orbit.current_user_id() AND dedupe_key = $1 AND id <> $2::uuid`,
-          [dedupeKey, request.params.id],
+          [dedupeKey, id.data],
         );
         if (duplicate.rowCount) return { kind: "duplicate" as const };
       }
@@ -158,7 +161,7 @@ export async function registerMemoryRoutes(app: FastifyInstance): Promise<void> 
          WHERE id = $5::uuid
          RETURNING id, content, category, origin, status, confidence,
                    created_at::text AS created_at, updated_at::text AS updated_at`,
-        [content, category, parsed.data.status ?? null, dedupeKey, request.params.id],
+        [content, category, parsed.data.status ?? null, dedupeKey, id.data],
       );
       return { kind: "updated" as const, memory: updated.rows[0] };
     });
@@ -172,11 +175,13 @@ export async function registerMemoryRoutes(app: FastifyInstance): Promise<void> 
     if (!requireTrustedOrigin(request, reply)) return;
     const session = await requireSession(request, reply);
     if (!session) return;
+    const id = memoryIdSchema.safeParse(request.params.id);
+    if (!id.success) return reply.code(400).send({ error: "Memory ID is invalid." });
 
     const deleted = await withUser(appPool, session.user.id, async (db) =>
       db.query(
         "DELETE FROM orbit.memories WHERE id = $1::uuid AND status <> 'deleted' RETURNING id",
-        [request.params.id],
+        [id.data],
       ),
     );
 
