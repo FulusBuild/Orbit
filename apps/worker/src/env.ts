@@ -11,6 +11,7 @@ const schema = z.object({
   WORKER_DATABASE_URL: z.string().url(),
   QUEUE_DATABASE_URL: z.string().url(),
   ORBIT_STORAGE_DIR: z.string().min(1).optional(),
+  ORBIT_STORAGE_DIR: z.string().min(1).optional(),
   AI_API_BASE_URL: z.string().url().optional(),
   AI_API_KEY: z.string().min(1).optional(),
   AI_MODEL: z.string().min(1).optional(),
