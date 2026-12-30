@@ -60,6 +60,7 @@ RESET ROLE;
 
 GRANT SELECT, INSERT ON orbit.processing_attempts TO orbit_api;
 GRANT SELECT, INSERT, UPDATE ON orbit.processing_attempts TO orbit_worker;
+GRANT UPDATE (status, error_code, updated_at) ON orbit.imports TO orbit_worker;
 
 -- Shared queue-runtime role is separate from both app data and schema migration.
 DO $
