@@ -411,4 +411,33 @@ export async function registerImportRoutes(app: FastifyInstance): Promise<void> 
     return reply.send({ source: result.rows[0] });
   });
 
+  app.delete("/v1/ai-processing-consent", async (request, reply) => {
+    if (!requireTrustedOrigin(request, reply)) return;
+    const session = await requireSession(request, reply);
+    if (!session) return;
+
+    const outcome = await withUser(appPool, session.user.id, async (db) => {
+      const revoked = await db.query(
+        "UPDATE orbit.ai_processing_consents SET revoked_at = now() " +
+        "WHERE user_id = orbit.current_user_id() AND revoked_at IS NULL RETURNING id",
+      );
+      await db.query(
+        "UPDATE orbit.processing_attempts SET status = 'cancelled', error_code = 'AI_CONSENT_REVOKED', updated_at = now() " +
+        "WHERE status IN ('queued','running')",
+      );
+      await db.query(
+        "UPDATE orbit.imports SET status = 'failed', error_code = 'AI_CONSENT_REVOKED', updated_at = now() " +
+        "WHERE status = 'processing' AND id IN (" +
+        " SELECT import_id FROM orbit.processing_attempts WHERE error_code = 'AI_CONSENT_REVOKED'" +
+        ")",
+      );
+      return revoked.rowCount;
+    });
+
+    return reply.send({
+      revoked: outcome > 0,
+      message: "Automatic processing consent has been withdrawn. Pending suggestions will not be saved.",
+    });
+  });
+
 }
