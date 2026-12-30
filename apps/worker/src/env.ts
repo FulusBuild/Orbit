@@ -10,9 +10,10 @@ const schema = z.object({
   NODE_ENV: z.enum(["development", "test", "production"]).default("development"),
   WORKER_DATABASE_URL: z.string().url(),
   QUEUE_DATABASE_URL: z.string().url(),
-  AI_API_BASE_URL: z.string().url(),
-  AI_API_KEY: z.string().min(1),
-  AI_MODEL: z.string().min(1),
+  ORBIT_STORAGE_DIR: z.string().min(1).optional(),
+  AI_API_BASE_URL: z.string().url().optional(),
+  AI_API_KEY: z.string().min(1).optional(),
+  AI_MODEL: z.string().min(1).optional(),
   AI_TIMEOUT_MS: z.coerce.number().int().min(1_000).max(120_000).default(45_000),
   AI_MAX_OUTPUT_TOKENS: z.coerce.number().int().min(128).max(8_000).default(2_000),
   AI_MAX_INPUT_CHARACTERS: z.coerce.number().int().min(1_000).max(100_000).default(24_000),
@@ -20,8 +21,21 @@ const schema = z.object({
   AI_MAX_DAILY_INPUT_TOKENS: z.coerce.number().int().min(1_000).max(10_000_000).default(100_000),
   WORKER_CONCURRENCY: z.coerce.number().int().min(1).max(8).default(2),
 }).superRefine((value, context) => {
-  if (value.NODE_ENV === "production" && new URL(value.AI_API_BASE_URL).protocol !== "https:") {
-    context.addIssue({ code: "custom", path: ["AI_API_BASE_URL"], message: "AI provider URL must use HTTPS in production." });
+  const aiFields = [value.AI_API_BASE_URL, value.AI_API_KEY, value.AI_MODEL];
+  const configured = aiFields.filter(Boolean).length;
+  if (configured !== 0 && configured !== aiFields.length) {
+    context.addIssue({
+      code: "custom",
+      path: ["AI_API_KEY"],
+      message: "AI_API_BASE_URL, AI_API_KEY and AI_MODEL must be configured together.",
+    });
+  }
+  if (value.NODE_ENV === "production" && value.AI_API_BASE_URL && new URL(value.AI_API_BASE_URL).protocol !== "https:") {
+    context.addIssue({
+      code: "custom",
+      path: ["AI_API_BASE_URL"],
+      message: "AI provider URL must use HTTPS in production.",
+    });
   }
 });
 
@@ -32,3 +46,4 @@ if (!parsed.success) {
 }
 
 export const env = parsed.data;
+export const aiConfigured = Boolean(env.AI_API_BASE_URL && env.AI_API_KEY && env.AI_MODEL);
