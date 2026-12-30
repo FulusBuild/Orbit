@@ -14,7 +14,7 @@ const passageLimit = 5_000;
 
 const importTextSchema = z.object({
   title: z.string().trim().min(1).max(160).optional(),
-  text: z.string().trim().min(1).max(env.AI_MAX_IMPORT_CHARACTERS),
+  text: z.string().trim().min(1).max(Math.min(env.AI_MAX_IMPORT_CHARACTERS, env.AI_MAX_INPUT_CHARACTERS)),
   confirmAiProcessing: z.literal(true),
 });
 
@@ -75,7 +75,7 @@ export async function registerImportRoutes(app: FastifyInstance): Promise<void> 
     const session = await requireSession(request, reply);
     if (!session) return;
 
-    if (!aiConfigured) {
+    if (!aiConfigured || !env.QUEUE_DATABASE_URL) {
       return reply.code(503).send({
         error: "Automatic organisation is not available yet. You can still create memories yourself.",
       });
@@ -236,4 +236,31 @@ export async function registerImportRoutes(app: FastifyInstance): Promise<void> 
         : "This import was already received. Its current status is shown here.",
     });
   });
+  app.get<{ Params: ImportParams }>("/v1/imports/:id", async (request, reply) => {
+    const session = await requireSession(request, reply);
+    if (!session) return;
+    const id = z.string().uuid().safeParse(request.params.id);
+    if (!id.success) return reply.code(400).send({ error: "Import ID is invalid." });
+
+    const result = await withUser(appPool, session.user.id, async (db) =>
+      db.query<{ id: string; status: string; error_code: string | null; created_at: string; updated_at: string }>(
+        `SELECT id, status, error_code, created_at::text AS created_at, updated_at::text AS updated_at
+         FROM orbit.imports
+         WHERE id = $1::uuid`,
+        [id.data],
+      ),
+    );
+    if (result.rowCount !== 1) return reply.code(404).send({ error: "Import not found." });
+
+    const record = result.rows[0];
+    const message = record.error_code === "AI_DAILY_LIMIT"
+      ? "Your daily automatic organisation limit has been reached. You can try again tomorrow."
+      : record.error_code
+        ? "ORBIT couldn't finish organising this import. You can retry it or create memories manually."
+        : null;
+    return reply.send({
+      import: { id: record.id, status: record.status, message, createdAt: record.created_at, updatedAt: record.updated_at },
+    });
+  });
+
 }
