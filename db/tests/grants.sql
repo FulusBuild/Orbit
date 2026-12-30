@@ -36,6 +36,8 @@ BEGIN
   ASSERT NOT has_table_privilege('orbit_queue','pgboss.version','UPDATE'),
     'queue role must not update every pg-boss version column';
 
+  ASSERT has_column_privilege('orbit_api','orbit.processing_attempts','status','UPDATE'),
+    'API must be able to cancel queued work after source deletion or consent revocation';
   ASSERT NOT has_table_privilege('orbit_worker','orbit.processing_attempts','INSERT'),
     'worker must not create or forge processing attempts';
   ASSERT has_table_privilege('orbit_worker','orbit.processing_attempts','UPDATE'),
@@ -44,6 +46,16 @@ BEGIN
     'API must not write provider usage accounting directly';
   ASSERT has_table_privilege('orbit_worker','orbit.ai_usage','INSERT'),
     'worker must write provider usage accounting';
+  ASSERT has_column_privilege('orbit_worker','orbit.ai_usage','outcome','UPDATE'),
+    'worker must finalise AI usage reservations';
+  ASSERT NOT has_column_privilege('orbit_api','orbit.ai_usage','outcome','UPDATE'),
+    'API must not alter AI usage accounting';
+  ASSERT has_table_privilege('orbit_api','orbit.ai_global_usage','SELECT'),
+    'API must read service-wide AI availability';
+  ASSERT NOT has_table_privilege('orbit_api','orbit.ai_global_usage','UPDATE'),
+    'API must not alter global AI limits';
+  ASSERT has_table_privilege('orbit_worker','orbit.ai_global_usage','UPDATE'),
+    'worker must reserve global AI usage';
   ASSERT NOT has_table_privilege('orbit_api','orbit.memory_tombstones','DELETE'),
     'API must not delete suppression tombstones';
 END $$;
