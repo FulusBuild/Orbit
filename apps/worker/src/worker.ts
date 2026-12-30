@@ -41,7 +41,7 @@ type AttemptRecord = {
   user_id: string;
   import_id: string;
   extractor_version: string;
-  status: "queued" | "running" | "completed" | "failed";
+  status: "queued" | "running" | "completed" | "failed" | "cancelled";
   payload: {
     sourceId?: string;
     passageIds?: string[];
@@ -78,7 +78,7 @@ async function readTrustedAttempt(input: z.infer<typeof jobSchema>): Promise<Pro
   if (attempt.user_id !== input.userId || attempt.import_id !== input.importId) {
     throw new Error("JOB_OWNER_MISMATCH");
   }
-  if (attempt.status === "completed") return null;
+  if (attempt.status === "completed" || attempt.status === "cancelled") return null;
 
   const sourceId = z.string().uuid().safeParse(attempt.payload?.sourceId);
   const passageIds = z.array(z.string().uuid()).min(1).max(12).safeParse(attempt.payload?.passageIds);
@@ -97,7 +97,7 @@ async function readTrustedAttempt(input: z.infer<typeof jobSchema>): Promise<Pro
 }
 
 async function prepareAttempt(input: ProcessInput): Promise<
-  | { kind: "ready"; passages: PassageRecord[]; estimatedInputTokens: number }
+  | { kind: "ready"; passages: PassageRecord[]; estimatedInputTokens: number; usageId: string }
   | { kind: "already_done" | "busy" | "consent_missing" | "daily_limit" }
 > {
   return withUser(workerPool, input.userId, async (db) => {
@@ -107,7 +107,7 @@ async function prepareAttempt(input: ProcessInput): Promise<
        FOR UPDATE`,
       [input.attemptId, input.importId],
     );
-    if (attempt.rowCount !== 1 || attempt.rows[0].status === "completed") {
+    if (attempt.rowCount !== 1 || attempt.rows[0].status === "completed" || attempt.rows[0].status === "cancelled") {
       return { kind: "already_done" as const };
     }
     if (attempt.rows[0].status === "running") {
@@ -168,10 +168,10 @@ async function prepareAttempt(input: ProcessInput): Promise<
       usage.rows[0].input_tokens + estimatedInputTokens > env.AI_MAX_DAILY_INPUT_TOKENS
     ) {
       await db.query(
-        `INSERT INTO orbit.ai_usage
-           (user_id, provider_key, model_key, outcome, input_tokens, output_tokens)
-         VALUES (orbit.current_user_id(), 'openai_compatible', $1, 'limited', 0, 0)`,
-        [env.AI_MODEL ?? "unconfigured"],
+        "INSERT INTO orbit.ai_usage
+           (user_id, processing_attempt_id, provider_key, model_key, outcome, input_tokens, output_tokens)
+         VALUES (orbit.current_user_id(), $2::uuid, 'openai_compatible', $1, 'limited', 0, 0)",
+        [env.AI_MODEL ?? "unconfigured", input.attemptId],
       );
       await db.query(
         `UPDATE orbit.processing_attempts
@@ -188,6 +188,14 @@ async function prepareAttempt(input: ProcessInput): Promise<
       return { kind: "daily_limit" as const };
     }
 
+    const reservation = await db.query<{ id: string }>(
+      "INSERT INTO orbit.ai_usage
+         (user_id, processing_attempt_id, provider_key, model_key, input_tokens, output_tokens, outcome)
+       VALUES (orbit.current_user_id(), $1::uuid, 'openai_compatible', $2, $3, 0, 'reserved')
+       RETURNING id",
+      [input.attemptId, env.AI_MODEL ?? "unconfigured", estimatedInputTokens],
+    );
+
     await db.query(
       `UPDATE orbit.processing_attempts
        SET status = 'running', attempt_count = attempt_count + 1,
@@ -202,30 +210,22 @@ async function prepareAttempt(input: ProcessInput): Promise<
       [input.importId],
     );
 
-    return { kind: "ready" as const, passages: passages.rows, estimatedInputTokens };
+    return { kind: "ready" as const, passages: passages.rows, estimatedInputTokens, usageId: reservation.rows[0].id };
   }, { ensureOwner: false });
 }
 
-async function markFailure(input: ProcessInput, errorCode: string): Promise<void> {
+async function markFailure(input: ProcessInput, errorCode: string, usageId: string): Promise<void> {
   await withUser(workerPool, input.userId, async (db) => {
-    if (aiConfigured) {
-      await db.query(
-        `INSERT INTO orbit.ai_usage
-           (user_id, provider_key, model_key, outcome, input_tokens, output_tokens)
-         VALUES (orbit.current_user_id(), 'openai_compatible', $1, 'failed', 0, 0)`,
-        [env.AI_MODEL ?? "unconfigured"],
-      );
-    }
     await db.query(
-      `UPDATE orbit.processing_attempts
-       SET status = 'failed', error_code = $2, updated_at = now()
-       WHERE id = $1::uuid`,
+      "UPDATE orbit.ai_usage SET outcome = 'failed' WHERE id = $1::uuid AND user_id = orbit.current_user_id()",
+      [usageId],
+    );
+    await db.query(
+      "UPDATE orbit.processing_attempts SET status = 'failed', error_code = $2, updated_at = now() WHERE id = $1::uuid AND status <> 'cancelled'",
       [input.attemptId, errorCode],
     );
     await db.query(
-      `UPDATE orbit.imports
-       SET status = 'failed', error_code = $2, updated_at = now()
-       WHERE id = $1::uuid`,
+      "UPDATE orbit.imports SET status = 'failed', error_code = $2, updated_at = now() WHERE id = $1::uuid",
       [input.importId, errorCode],
     );
   }, { ensureOwner: false });
@@ -235,33 +235,61 @@ async function persistCandidates(
   input: ProcessInput,
   candidates: MemoryCandidate[],
   usage: { inputTokens: number; outputTokens: number },
-): Promise<void> {
-  await withUser(workerPool, input.userId, async (db) => {
+  usageId: string,
+): Promise<boolean> {
+  return withUser(workerPool, input.userId, async (db) => {
+    const attempt = await db.query<{ status: string }>(
+      "SELECT status FROM orbit.processing_attempts WHERE id = $1::uuid AND import_id = $2::uuid FOR UPDATE",
+      [input.attemptId, input.importId],
+    );
+    if (attempt.rowCount !== 1 || attempt.rows[0].status !== "running") {
+      await db.query(
+        "UPDATE orbit.ai_usage SET input_tokens = $2, output_tokens = $3, outcome = 'failed' WHERE id = $1::uuid",
+        [usageId, usage.inputTokens, usage.outputTokens],
+      );
+      return false;
+    }
+
+    const stillAvailable = await db.query<{ count: number }>(
+      "SELECT count(*)::integer AS count FROM orbit.source_passages p " +
+      "JOIN orbit.sources s ON s.id = p.source_id AND s.user_id = p.user_id " +
+      "WHERE p.user_id = orbit.current_user_id() AND s.id = $1::uuid " +
+      "AND s.import_id = $2::uuid AND p.id = ANY($3::uuid[])",
+      [input.sourceId, input.importId, input.passageIds],
+    );
+    if (stillAvailable.rows[0].count !== input.passageIds.length) {
+      await db.query(
+        "UPDATE orbit.ai_usage SET input_tokens = $2, output_tokens = $3, outcome = 'failed' WHERE id = $1::uuid",
+        [usageId, usage.inputTokens, usage.outputTokens],
+      );
+      await db.query(
+        "UPDATE orbit.processing_attempts SET status = 'cancelled', error_code = 'SOURCE_DELETED', updated_at = now() WHERE id = $1::uuid",
+        [input.attemptId],
+      );
+      return false;
+    }
+
     await db.query(
-      `INSERT INTO orbit.import_stages
-         (user_id, import_id, chunk, extractor_version, stage)
-       VALUES (orbit.current_user_id(), $1, 0, $2, 'extract')
-       ON CONFLICT (import_id, chunk, extractor_version, stage) DO NOTHING`,
+      "INSERT INTO orbit.import_stages (user_id, import_id, chunk, extractor_version, stage) " +
+      "VALUES (orbit.current_user_id(), $1, 0, $2, 'extract') " +
+      "ON CONFLICT (import_id, chunk, extractor_version, stage) DO NOTHING",
       [input.importId, input.extractorVersion],
     );
 
     for (const candidate of candidates) {
       const dedupeKey = createMemoryDedupeKey(candidate.content);
       const inserted = await db.query<{ id: string }>(
-        `INSERT INTO orbit.memories
-           (user_id, content, category, origin, status, confidence, dedupe_key)
-         VALUES (orbit.current_user_id(), $1, $2, $3, 'candidate', $4, $5)
-         ON CONFLICT (user_id, dedupe_key) DO NOTHING
-         RETURNING id`,
+        "INSERT INTO orbit.memories " +
+        "(user_id, content, category, origin, status, confidence, dedupe_key) " +
+        "VALUES (orbit.current_user_id(), $1, $2, $3, 'candidate', $4, $5) " +
+        "ON CONFLICT (user_id, dedupe_key) DO NOTHING RETURNING id",
         [candidate.content, candidate.category, candidate.origin, candidate.confidence, dedupeKey],
       );
 
       let memoryId = inserted.rows[0]?.id;
       if (!memoryId) {
         const existing = await db.query<{ id: string; status: string }>(
-          `SELECT id, status FROM orbit.memories
-           WHERE user_id = orbit.current_user_id() AND dedupe_key = $1
-           LIMIT 1`,
+          "SELECT id, status FROM orbit.memories WHERE user_id = orbit.current_user_id() AND dedupe_key = $1 LIMIT 1",
           [dedupeKey],
         );
         if (
@@ -275,9 +303,8 @@ async function persistCandidates(
       if (memoryId) {
         for (const passageId of candidate.source_passage_ids) {
           await db.query(
-            `INSERT INTO orbit.memory_sources (user_id, memory_id, source_passage_id)
-             VALUES (orbit.current_user_id(), $1::uuid, $2::uuid)
-             ON CONFLICT DO NOTHING`,
+            "INSERT INTO orbit.memory_sources (user_id, memory_id, source_passage_id) " +
+            "VALUES (orbit.current_user_id(), $1::uuid, $2::uuid) ON CONFLICT DO NOTHING",
             [memoryId, passageId],
           );
         }
@@ -285,33 +312,27 @@ async function persistCandidates(
     }
 
     await db.query(
-      `INSERT INTO orbit.ai_usage
-         (user_id, provider_key, model_key, input_tokens, output_tokens, outcome)
-       VALUES (orbit.current_user_id(), 'openai_compatible', $1, $2, $3, 'succeeded')`,
-      [env.AI_MODEL, usage.inputTokens, usage.outputTokens],
+      "UPDATE orbit.ai_usage SET input_tokens = $2, output_tokens = $3, outcome = 'succeeded' " +
+      "WHERE id = $1::uuid AND user_id = orbit.current_user_id()",
+      [usageId, usage.inputTokens, usage.outputTokens],
     );
 
     await db.query(
-      `UPDATE orbit.processing_attempts
-       SET status = 'completed', error_code = NULL, updated_at = now()
-       WHERE id = $1::uuid`,
+      "UPDATE orbit.processing_attempts SET status = 'completed', error_code = NULL, updated_at = now() WHERE id = $1::uuid",
       [input.attemptId],
     );
 
     const incomplete = await db.query<{ count: number }>(
-      `SELECT count(*)::integer AS count
-       FROM orbit.processing_attempts
-       WHERE import_id = $1::uuid AND status <> 'completed'`,
+      "SELECT count(*)::integer AS count FROM orbit.processing_attempts WHERE import_id = $1::uuid AND status <> 'completed'",
       [input.importId],
     );
     if (incomplete.rows[0].count === 0) {
       await db.query(
-        `UPDATE orbit.imports
-         SET status = 'ready_for_review', error_code = NULL, updated_at = now()
-         WHERE id = $1::uuid`,
+        "UPDATE orbit.imports SET status = 'ready_for_review', error_code = NULL, updated_at = now() WHERE id = $1::uuid",
         [input.importId],
       );
     }
+    return true;
   }, { ensureOwner: false });
 }
 
@@ -322,25 +343,40 @@ async function handleJob(rawData: unknown): Promise<void> {
   const input = await readTrustedAttempt(parsed.data);
   if (!input) return;
 
-  if (!extractor) {
-    await markFailure(input, "AI_NOT_CONFIGURED");
-    return;
-  }
-
   const prepared = await prepareAttempt(input);
   if (prepared.kind !== "ready") return;
 
+  if (!extractor) {
+    await markFailure(input, "AI_NOT_CONFIGURED", prepared.usageId);
+    return;
+  }
+
   try {
+    const stillAllowed = await withUser(workerPool, input.userId, async (db) => {
+      const result = await db.query(
+        "SELECT 1 FROM orbit.processing_attempts a " +
+        "JOIN orbit.ai_processing_consents c ON c.user_id = a.user_id " +
+        "AND c.consent_version = 'ai-processing-v1' " +
+        "WHERE a.id = $1::uuid AND a.status = 'running' AND c.revoked_at IS NULL LIMIT 1",
+        [input.attemptId],
+      );
+      return result.rowCount === 1;
+    }, { ensureOwner: false });
+    if (!stillAllowed) {
+      await markFailure(input, "SOURCE_OR_CONSENT_REVOKED", prepared.usageId);
+      return;
+    }
+
     const result = await extractor.extract(
       prepared.passages.map((passage) => ({ id: passage.id, text: passage.text_excerpt })),
     );
-    await persistCandidates(input, result.candidates, result.usage);
+    await persistCandidates(input, result.candidates, result.usage, prepared.usageId);
   } catch (error) {
     const errorCode = error instanceof ExtractionError
       ? `AI_${error.code.toUpperCase()}`
       : "AI_PROCESSING_FAILED";
     try {
-      await markFailure(input, errorCode);
+      await markFailure(input, errorCode, prepared.usageId);
     } catch {
       // Preserve the queue retry if recording the attempt failure also fails.
     }
