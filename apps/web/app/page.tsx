@@ -52,6 +52,7 @@ export default function HomePage() {
   const [exportBusy, setExportBusy] = useState(false);
   const [activeExportId, setActiveExportId] = useState<string | null>(null);
   const [activeExportStatus, setActiveExportStatus] = useState<ExportStatus | null>(null);
+  const [activeExportFormat, setActiveExportFormat] = useState<ExportFormat>("markdown");
   const [aiDisclosure, setAiDisclosure] = useState<AiDisclosure>({
     enabled: false,
     providerName: null,
@@ -220,6 +221,11 @@ export default function HomePage() {
     };
   }, [user?.id, activeExportId]);
 
+  useEffect(() => {
+    const confirmedIds = new Set(memories.filter((item) => item.status === "confirmed").map((item) => item.id));
+    setSelectedMemoryIds((current) => current.filter((id) => confirmedIds.has(id)));
+  }, [memories]);
+
   const savedCount = useMemo(() => memories.filter((item) => item.status === "confirmed").length, [memories]);
   const reviewCount = useMemo(() => memories.filter((item) => item.status === "candidate").length, [memories]);
 
@@ -336,6 +342,7 @@ export default function HomePage() {
       if (!result.export) throw new Error("ORBIT accepted the export but did not return its status.");
       setActiveExportId(result.export.id);
       setActiveExportStatus(result.export.status);
+      setActiveExportFormat(exportFormat);
       setSelectedMemoryIds([]);
       setNotice("ORBIT is preparing your export.");
     } catch (error) {
@@ -345,7 +352,7 @@ export default function HomePage() {
     }
   }
 
-  async function downloadExport(id: string) {
+  async function downloadExport(id: string, format: ExportFormat) {
     try {
       const response = await fetch(API_URL + "/v1/exports/" + id + "/download", {
         credentials: "include",
@@ -359,11 +366,11 @@ export default function HomePage() {
       const objectUrl = URL.createObjectURL(blob);
       const anchor = document.createElement("a");
       anchor.href = objectUrl;
-      anchor.download = "orbit-context-" + id + (exportFormat === "json" ? ".json" : ".md");
+      anchor.download = "orbit-context-" + id + (format === "json" ? ".json" : ".md");
       document.body.appendChild(anchor);
       anchor.click();
       anchor.remove();
-      URL.revokeObjectURL(objectUrl);
+      window.setTimeout(() => URL.revokeObjectURL(objectUrl), 1_000);
     } catch (error) {
       setNotice(error instanceof Error ? error.message : "We couldn't download this export.");
     }
@@ -497,7 +504,7 @@ export default function HomePage() {
           {activeExportStatus && <div className="import-status" role="status">
             <strong>{activeExportStatus === "completed" ? "Export ready" : activeExportStatus === "failed" ? "Export needs attention" : "Preparing your export"}</strong>
             <span>{activeExportStatus === "completed" ? "Your confirmed memories are ready." : activeExportStatus === "failed" ? "This export could not be prepared. You can try again." : "You can continue using ORBIT while it is prepared."}</span>
-            {activeExportStatus === "completed" && activeExportId && <button className="primary-button" onClick={() => void downloadExport(activeExportId)}>Download export</button>}
+            {activeExportStatus === "completed" && activeExportId && <button className="primary-button" onClick={() => void downloadExport(activeExportId, activeExportFormat)}>Download export</button>}
           </div>}
           {loadingMemories ? <p className="empty-state">Loading your memories...</p> : memories.length > 0 ? <MemoryList memories={memories} onEdit={(memory) => { setEditingId(memory.id); setEditingContent(memory.content); }} onUpdate={updateMemory} onDelete={removeMemory} onCancelEdit={() => setEditingId(null)} editingId={editingId} editingContent={editingContent} setEditingContent={setEditingContent} selectable selectedIds={selectedMemoryIds} onToggleSelection={toggleMemorySelection}/> : <p className="empty-state">Nothing here yet. Add your first memory or bring in some information.</p>}
           <section className="export-history">
@@ -506,11 +513,11 @@ export default function HomePage() {
               <div><strong>{item.format.toUpperCase()} context</strong><small>{new Date(item.createdAt).toLocaleString()}</small></div>
               <span className={"status-pill status-" + (item.status === "completed" ? "confirmed" : item.status === "failed" ? "rejected" : "candidate")}>{item.status === "completed" ? "Ready" : item.status === "failed" ? "Failed" : "Preparing"}</span>
               <div className="memory-actions">
-                {item.status === "completed" && <button onClick={() => void downloadExport(item.id)}>Download</button>}
+                {item.status === "completed" && <button onClick={() => void downloadExport(item.id, item.format)}>Download</button>}
                 <button className="quiet-action danger-action" onClick={() => void deleteExport(item.id)}>Delete</button>
               </div>
             </div>)}
-          </section>}
+          </section>
         </>}
 
         {section === "Import" && <>
