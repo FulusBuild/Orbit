@@ -682,7 +682,7 @@ export default function HomePage() {
               <label className="field-label" htmlFor="import-title">Give it a name <span>(optional)</span></label>
               <input className="plain-input" id="import-title" value={importTitle} onChange={(event) => setImportTitle(event.target.value)} placeholder="For example, Planning notes" maxLength={160}/>
               <label className="field-label" htmlFor="import-text">Your text</label>
-              <textarea id="import-text" value={importText} onChange={(event) => setImportText(event.target.value)} placeholder="Paste something you want ORBIT to organise..." rows={8} maxLength={24000} required/>
+              <textarea id="import-text" value={importText} onChange={(event) => setImportText(event.target.value)} placeholder="Paste something you want ORBIT to organise..." rows={8} maxLength={50000} required/>
               <label className="consent-row">
                 <input type="checkbox" checked={aiConsent} onChange={(event) => setAiConsent(event.target.checked)}/>
                 <span>
@@ -694,7 +694,6 @@ export default function HomePage() {
               </label>
               {!aiDisclosure.enabled && <p className="inline-notice">Automatic organisation is not configured yet. You can still create memories manually.</p>}
               <button className="primary-button" disabled={importSaving || !aiDisclosure.enabled || !importText.trim() || !aiConsent}>{importSaving ? "Sending..." : "Organise this text"}</button>
-              {importStatus && <div className="import-status" role="status"><strong>{importStatus === "ready_for_review" ? "Ready for review" : importStatus === "failed" ? "Import needs attention" : "Organising your information"}</strong><span>{importStatusMessage || (importStatus === "ready_for_review" ? "Your suggestions are ready in Memories." : "You can leave this screen while ORBIT works.")}</span></div>}
             </form>
             <form className="panel" onSubmit={createMemory}>
               <div className="action-icon">＋</div><h2>Create a memory</h2>
@@ -722,6 +721,11 @@ export default function HomePage() {
             {!aiDisclosure.enabled && <p className="inline-notice">Automatic organisation is not configured yet. You can still create memories manually.</p>}
             <button className="primary-button" disabled={fileSaving || !selectedFile || !fileAiConsent || !aiDisclosure.enabled}>{fileSaving ? "Uploading..." : "Organise this file"}</button>
           </form>
+          {activeImportId && importStatus && <div className="import-status import-status-wide" role="status">
+            <strong>{importStatus === "ready_for_review" ? "Ready for review" : importStatus === "failed" ? "Import needs attention" : "Organising your information"}</strong>
+            <span>{importStatusMessage || (importStatus === "ready_for_review" ? "Your suggestions are ready in Memories." : importStatus === "failed" ? "You can try again or create memories manually." : "You can leave this screen while ORBIT works.")}</span>
+            {importStatus === "ready_for_review" && <button className="text-button" onClick={() => setSection("Memories")}>Review suggestions ↗</button>}
+          </div>}
           <div className="panel import-history">
             <div className="section-heading"><div><p className="eyebrow">YOUR SOURCES</p><h2>Recent imports</h2></div></div>
             {imports.length === 0 ? <p className="empty-state">Your import history will appear here.</p> : imports.map((item) => <div className="import-history-row" key={item.id}>
