@@ -57,7 +57,7 @@ export const auth = betterAuth({
             "WHERE user_id = orbit.current_user_id() AND status = 'pending_auth_delete' " +
             "RETURNING id",
           ),
-        , { ensureOwner: false });
+        { ensureOwner: false });
         const deletionId = jobs.rows[0]?.id;
         if (deletionId) {
           try {
