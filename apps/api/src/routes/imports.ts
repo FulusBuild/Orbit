@@ -379,4 +379,26 @@ export async function registerImportRoutes(app: FastifyInstance): Promise<void> 
     return reply.code(202).send({ message: "The source was deleted. Memories supported only by it were removed." });
   });
 
+  app.get<{ Params: { id: string }; Querystring: { passageId?: string } }>("/v1/sources/:id/passages/:passageId", async (request, reply) => {
+    const session = await requireSession(request, reply);
+    if (!session) return;
+    const sourceId = z.string().uuid().safeParse(request.params.id);
+    const passageId = z.string().uuid().safeParse(request.params.passageId);
+    if (!sourceId.success || !passageId.success) {
+      return reply.code(400).send({ error: "Source reference is invalid." });
+    }
+
+    const result = await withUser(appPool, session.user.id, async (db) =>
+      db.query<{ title: string; text_excerpt: string; locator: unknown }>(
+        "SELECT s.title, p.text_excerpt, p.locator " +
+        "FROM orbit.sources s JOIN orbit.source_passages p " +
+        "ON p.source_id = s.id AND p.user_id = s.user_id " +
+        "WHERE s.id = $1::uuid AND p.id = $2::uuid LIMIT 1",
+        [sourceId.data, passageId.data],
+      ),
+    );
+    if (result.rowCount !== 1) return reply.code(404).send({ error: "Source passage not found." });
+    return reply.send({ source: result.rows[0] });
+  });
+
 }
