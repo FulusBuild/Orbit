@@ -6,6 +6,8 @@ import { auth, authPool } from "./auth.js";
 import { appPool } from "./database.js";
 import { env } from "./env.js";
 import { registerMemoryRoutes } from "./routes/memories.js";
+import { registerImportRoutes } from "./routes/imports.js";
+import { startQueue, stopQueue } from "./queue.js";
 
 const app = Fastify({
   bodyLimit: 1_048_576,
@@ -72,6 +74,13 @@ app.get("/v1/me", async (request, reply) => {
 });
 
 await registerMemoryRoutes(app);
+await registerImportRoutes(app);
+
+try {
+  await startQueue();
+} catch {
+  app.log.warn({ code: "QUEUE_UNAVAILABLE" }, "Background queue is not ready. Import jobs remain recoverable in PostgreSQL.");
+}
 
 app.setNotFoundHandler((_request, reply) => {
   return reply.code(404).send({ error: "This ORBIT endpoint does not exist." });
@@ -93,6 +102,7 @@ app.log.info({ address }, "ORBIT API started");
 async function shutdown(signal: string): Promise<void> {
   app.log.info({ signal }, "ORBIT API shutting down");
   await app.close();
+  await stopQueue();
   await Promise.all([appPool.end(), authPool.end()]);
 }
 process.once("SIGINT", () => void shutdown("SIGINT").then(() => process.exit(0)));
