@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useState, type FormEvent } from "react";
 import { authClient } from "./lib/auth-client";
 
 type Section = "Home" | "Memories" | "Import" | "Settings";
@@ -69,7 +69,7 @@ export default function HomePage() {
   const savedCount = useMemo(() => memories.filter((item) => item.status === "confirmed").length, [memories]);
   const reviewCount = useMemo(() => memories.filter((item) => item.status === "candidate").length, [memories]);
 
-  async function createMemory(event: React.FormEvent<HTMLFormElement>) {
+  async function createMemory(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (!draft.trim()) return;
     setSaving(true);
@@ -194,16 +194,14 @@ export default function HomePage() {
             <button className="action-card" onClick={() => setSection("Import")}><span className="action-icon">＋</span><strong>Create a memory</strong><small>Save something important in your own words.</small><b>↗</b></button>
           </div>
           <div className="section-heading recent-heading"><div><p className="eyebrow">RECENTLY SAVED</p><h2>Your memories</h2></div></div>
-          {loadingMemories ? <p className="empty-state">Loading your memories...</p> : <MemoryList memories={memories.slice(0, 3)} onEdit={(memory) => { setEditingId(memory.id); setEditingContent(memory.content); setSection("Memories"); }} onUpdate={updateMemory} onDelete={removeMemory}/>}
-          {!loadingMemories && memories.length === 0 && <p className="empty-state">Your space is ready. Add a thought, document or conversation to begin.</p>}
+          {loadingMemories ? <p className="empty-state">Loading your memories...</p> : memories.length > 0 ? <MemoryList memories={memories.slice(0, 3)} onEdit={(memory) => { setEditingId(memory.id); setEditingContent(memory.content); setSection("Memories"); }} onUpdate={updateMemory} onDelete={removeMemory}/> : <p className="empty-state">Your space is ready. Add a thought, document or conversation to begin.</p>}
         </>}
 
         {section === "Memories" && <>
           <div className="page-intro"><p className="eyebrow">YOUR INFORMATION</p><h1>Memories</h1><p className="intro">The details, ideas and decisions you choose to keep.</p></div>
           <label className="search-wrap"><span aria-hidden="true">⌕</span><input value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Search memories..." aria-label="Search memories"/></label>
           <div className="memory-toolbar"><span>{memories.length} {memories.length === 1 ? "memory" : "memories"}</span><button className="text-button" onClick={() => setSection("Import")}>＋ Add memory</button></div>
-          {loadingMemories ? <p className="empty-state">Loading your memories...</p> : <MemoryList memories={memories} onEdit={(memory) => { setEditingId(memory.id); setEditingContent(memory.content); }} onUpdate={updateMemory} onDelete={removeMemory} editingId={editingId} editingContent={editingContent} setEditingContent={setEditingContent}/>}
-          {!loadingMemories && memories.length === 0 && <p className="empty-state">Nothing here yet. Add your first memory or bring in some information.</p>}
+          {loadingMemories ? <p className="empty-state">Loading your memories...</p> : memories.length > 0 ? <MemoryList memories={memories} onEdit={(memory) => { setEditingId(memory.id); setEditingContent(memory.content); }} onUpdate={updateMemory} onDelete={removeMemory} onCancelEdit={() => setEditingId(null)} editingId={editingId} editingContent={editingContent} setEditingContent={setEditingContent}/> : <p className="empty-state">Nothing here yet. Add your first memory or bring in some information.</p>}
         </>}
 
         {section === "Import" && <>
@@ -243,6 +241,7 @@ function MemoryList(props: {
   onEdit: (memory: Memory) => void;
   onUpdate: (id: string, changes: Partial<Pick<Memory, "content" | "status">>) => Promise<void>;
   onDelete: (id: string) => Promise<void>;
+  onCancelEdit?: () => void;
   editingId?: string | null;
   editingContent?: string;
   setEditingContent?: (value: string) => void;
@@ -256,7 +255,7 @@ function MemoryList(props: {
           <div className="memory-copy">
             {props.editingId === memory.id ? <>
               <textarea value={props.editingContent ?? memory.content} onChange={(event) => props.setEditingContent?.(event.target.value)} rows={3}/>
-              <div className="memory-actions"><button onClick={() => void props.onUpdate(memory.id, { content: props.editingContent ?? memory.content })}>Save edit</button><button className="quiet-action" onClick={() => props.onEdit(memory)}>Cancel</button></div>
+              <div className="memory-actions"><button onClick={() => void props.onUpdate(memory.id, { content: props.editingContent ?? memory.content })}>Save edit</button><button className="quiet-action" onClick={() => props.onCancelEdit?.()}>Cancel</button></div>
             </> : <>
               <p>{memory.content}</p>
               <small>{memory.origin === "user_written" ? "Written by you" : "Suggested from your information"} · {new Date(memory.created_at).toLocaleDateString()}</small>
@@ -267,7 +266,7 @@ function MemoryList(props: {
             <div className="memory-actions">
               {memory.status !== "confirmed" && <button onClick={() => void props.onUpdate(memory.id, { status: "confirmed" })}>Confirm</button>}
               {memory.status !== "rejected" && <button className="quiet-action" onClick={() => void props.onUpdate(memory.id, { status: "rejected" })}>Reject</button>}
-              <button className="quiet-action" onClick={() => { props.onEdit(memory); }}>Edit</button>
+              {props.editingId !== memory.id && <button className="quiet-action" onClick={() => { props.onEdit(memory); }}>Edit</button>}
               <button className="quiet-action danger-action" onClick={() => void props.onDelete(memory.id)}>Delete</button>
             </div>
           </div>
