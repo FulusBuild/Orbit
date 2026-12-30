@@ -22,6 +22,9 @@ INSERT INTO orbit.memories(user_id,content,origin,status,dedupe_key)
 INSERT INTO orbit.ai_processing_consents(user_id,consent_version)
   VALUES (orbit.current_user_id(),'test-consent-v1');
 
+INSERT INTO orbit.account_deletion_jobs(user_id,status)
+  VALUES (orbit.current_user_id(),'pending_auth_delete');
+
 INSERT INTO orbit.imports(id,user_id,idempotency_key,status,request_hash)
   VALUES ('10000000-0000-4000-8000-000000000001',orbit.current_user_id(),'test-import-a','processing',decode('aa','hex'));
 
@@ -128,6 +131,8 @@ BEGIN
   ASSERT n = 0, 'worker saw consent without owner context';
   SELECT count(*) INTO n FROM orbit.file_purges;
   ASSERT n = 1, 'worker cannot recover file purge metadata without owner context';
+  SELECT count(*) INTO n FROM orbit.account_deletion_jobs;
+  ASSERT n = 1, 'worker cannot recover account deletion jobs without owner context';
 END $$;
 
 SELECT set_config('orbit.user_id','00000000-0000-4000-8000-00000000000a',true);
@@ -159,6 +164,8 @@ BEGIN
   -- Queue recovery remains visible by design, but only its non-content metadata.
   SELECT count(*) INTO n FROM orbit.processing_attempts;
   ASSERT n = 1, 'worker lost global task-recovery visibility';
+  SELECT count(*) INTO n FROM orbit.account_deletion_jobs;
+  ASSERT n = 1, 'worker cannot recover global account deletion job';
 END $$;
 
 RESET ROLE;
