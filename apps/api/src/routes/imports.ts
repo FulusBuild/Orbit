@@ -72,6 +72,21 @@ function readIdempotencyKey(request: FastifyRequest): string | null {
   return parsed.success ? parsed.data : null;
 }
 
+async function queuePrivateFilePurge(userId: string, storageKey: string): Promise<void> {
+  const result = await withUser(appPool, userId, async (db) =>
+    db.query<{ id: string }>(
+      "INSERT INTO orbit.file_purges (user_id, storage_key, reason) " +
+      "VALUES (orbit.current_user_id(), $1, 'source_deleted') RETURNING id",
+      [storageKey],
+    ),
+  );
+  if (result.rowCount !== 1) throw new Error("SOURCE_PURGE_RECORD_FAILED");
+  try {
+    await enqueueSourcePurge({ purgeId: result.rows[0].id, userId });
+  } catch {
+    // The durable file_purges row is recovered by the worker.
+  }
+}
 export async function registerImportRoutes(app: FastifyInstance): Promise<void> {
 
   app.post("/v1/imports/file", async (request, reply) => {
@@ -114,6 +129,7 @@ export async function registerImportRoutes(app: FastifyInstance): Promise<void> 
       return reply.code(400).send({ error: "Choose one supported document to import." });
     }
     if (!part) return reply.code(400).send({ error: "Choose a file to import." });
+    if (part.fieldname !== "file") return reply.code(400).send({ error: "Upload the document using the file field." });
 
     const originalName = (part.filename || "Imported file").split(/[\\/]/u).pop() ?? "Imported file";
     const extension = originalName.split(".").pop()?.toLowerCase() ?? "";
@@ -252,11 +268,11 @@ export async function registerImportRoutes(app: FastifyInstance): Promise<void> 
       });
 
       if (outcome.kind === "key_conflict") {
-        await sourceStorage.delete(storageKey);
+        await queuePrivateFilePurge(session.user.id, storageKey).catch(() => undefined);
         return reply.code(409).send({ error: "This idempotency key was already used for a different file." });
       }
       if (outcome.kind === "existing") {
-        await sourceStorage.delete(storageKey).catch(() => undefined);
+        await queuePrivateFilePurge(session.user.id, storageKey).catch(() => undefined);
         if (outcome.attemptId && outcome.existingSourceId) {
           try {
             await enqueueExtraction({
