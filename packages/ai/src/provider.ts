@@ -138,7 +138,7 @@ export function createOpenAICompatibleExtractor(
           usage: z.object({
             prompt_tokens: z.number().int().nonnegative(),
             completion_tokens: z.number().int().nonnegative(),
-          }).optional(),
+          }),
         }).safeParse(payload);
 
         if (!completion.success) throw new ExtractionError("invalid_response");
