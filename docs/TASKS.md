@@ -18,6 +18,7 @@ Work in order. Do not mark a verification task complete without recording the ex
 - [x] G. Private local export storage, confirmed-only Markdown/JSON generation, idempotency, authenticated downloads and export purge flow.
 - [x] H. Per-user AI request/token limits, global request/input-token ceilings, operator kill switch, database circuit breaker and model-price-based global daily spend ceiling.
 - [x] I. User control for revoking hosted AI processing consent; service and worker check that consent before processing.
+- [x] J. Single-file uploads for TXT, Markdown, text-based PDF, DOCX and JSON; private source storage, parser child, passage persistence, upload consent, durable source purge queue and UI progress.
 
 These implementation markers record that code has been added to the development branch. They do not record successful execution.
 
@@ -27,8 +28,8 @@ These implementation markers record that code has been added to the development 
 - [ ] 3. Run `npm run test:db`, `npm run test:ai`, `npm run test:storage`, and the full API/worker/web builds. Review all TypeScript errors and test failures. Commit a lockfile after a successful dependency installation.
 - [ ] 4. Verify Better Auth schema migration and `check schema` with separate migration/runtime roles. Test signup, email verification, sign-in, sign-out, password recovery, session expiry and rate limits end to end.
 - [ ] 5. Verify actual API route behavior, CSRF/origin protection, session ownership, full-text search, duplicate suppression and pooled RLS isolation with two real users.
-- [ ] 6. Implement file uploads for TXT, Markdown, text-based PDF, DOCX and JSON conversation exports. Add private source-file storage, content-type/size validation and cleanup.
-- [ ] 7. Implement a sandboxed parser child process with CPU, memory and wall-clock limits, restricted filesystem/network access and no database credentials. ZIP remains out of scope.
+- [ ] 6. Run upload integration tests for type/magic validation, size boundaries, duplicate idempotency keys, failed storage writes and cleanup. Confirm source purge recovery after worker restarts.
+- [ ] 7. Harden the parser child with an OS/container sandbox that enforces filesystem and network restrictions and real CPU/memory limits. Current Node heap limit and timeout are defense-in-depth, not a complete sandbox. ZIP remains out of scope.
 - [ ] 8. Verify queue migrations and pg-boss grants with live PostgreSQL. Test retries, duplicate delivery, worker restart recovery, cancellation races and deletion while provider calls are in flight.
 - [ ] 9. Review near-duplicate suggestions and manually managed memory conflicts in the product UI. Do not auto-merge or decide which conflicting fact is true.
 - [ ] 10. Add service-level tests proving confirmed-only export eligibility, request-hash idempotency, deletion-safe file generation, private download access and purge recovery.
@@ -41,7 +42,7 @@ These implementation markers record that code has been added to the development 
 - The current editing environment has Node.js/npm but no PostgreSQL client/server or Docker executable, so database migration/RLS execution cannot be claimed here.
 - GitHub Actions was present, but recent runs observed during implementation were queued. No CI success is recorded yet.
 - A provider has not been selected or configured. Hosted AI remains disabled until the operator supplies the model endpoint, provider identity and policies, model token rates and a global spend cap.
-- File upload/parsing, full account deletion and backup/restore deletion reconciliation remain unimplemented.
+- File upload and basic parsing code are present but remain unverified; full OS-level parser sandboxing, full account deletion and backup/restore deletion reconciliation remain unimplemented.
 - The branch is not merged into `main`, deployed or connected to production data.
 
 ## Required sequence
