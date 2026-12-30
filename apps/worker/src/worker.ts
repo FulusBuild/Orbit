@@ -279,6 +279,20 @@ async function markFailure(input: ProcessInput, errorCode: string, usageId: stri
   }, { ensureOwner: false });
 }
 
+async function markUnavailable(input: ProcessInput): Promise<void> {
+  await withUser(workerPool, input.userId, async (db) => {
+    await db.query(
+      "UPDATE orbit.processing_attempts SET status = 'failed', error_code = 'AI_NOT_CONFIGURED', updated_at = now() " +
+      "WHERE id = $1::uuid AND status <> 'cancelled'",
+      [input.attemptId],
+    );
+    await db.query(
+      "UPDATE orbit.imports SET status = 'failed', error_code = 'AI_NOT_CONFIGURED', updated_at = now() WHERE id = $1::uuid",
+      [input.importId],
+    );
+  }, { ensureOwner: false });
+}
+
 async function persistCandidates(
   input: ProcessInput,
   candidates: MemoryCandidate[],
@@ -318,6 +332,13 @@ async function persistCandidates(
       await db.query(
         "UPDATE orbit.ai_usage SET input_tokens = $2, output_tokens = $3, outcome = 'failed' WHERE id = $1::uuid",
         [usageId, usage.inputTokens, usage.outputTokens],
+      );
+      await db.query(
+        "UPDATE orbit.ai_global_usage " +
+        "SET input_tokens = GREATEST(0, input_tokens + $1 - $2), " +
+        "output_tokens = output_tokens + $3, updated_at = now() " +
+        "WHERE singleton = true AND usage_day = $4::date",
+        [usage.inputTokens, estimatedInputTokens, usage.outputTokens, reservationDay],
       );
       await db.query(
         "UPDATE orbit.processing_attempts SET status = 'cancelled', error_code = 'SOURCE_DELETED', updated_at = now() WHERE id = $1::uuid",
@@ -407,13 +428,13 @@ async function handleJob(rawData: unknown): Promise<void> {
   const input = await readTrustedAttempt(parsed.data);
   if (!input) return;
 
-  const prepared = await prepareAttempt(input);
-  if (prepared.kind !== "ready") return;
-
   if (!extractor) {
-    await markFailure(input, "AI_NOT_CONFIGURED", prepared.usageId);
+    await markUnavailable(input);
     return;
   }
+
+  const prepared = await prepareAttempt(input);
+  if (prepared.kind !== "ready") return;
 
   try {
     const stillAllowed = await withUser(workerPool, input.userId, async (db) => {
