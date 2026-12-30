@@ -38,7 +38,7 @@ app.get("/v1/public-config", async () => {
   return {
     aiProcessing: {
       ...aiDisclosure,
-      enabled: aiDisclosure.enabled && globalState.rows[0]?.circuit_open !== true,
+      enabled: aiDisclosure.enabled && globalState.rowCount === 1 && globalState.rows[0].circuit_open !== true,
     },
   };
 });
