@@ -284,6 +284,8 @@ async function persistCandidates(
   candidates: MemoryCandidate[],
   usage: { inputTokens: number; outputTokens: number },
   usageId: string,
+  estimatedInputTokens: number,
+  reservationDay: string,
 ): Promise<boolean> {
   return withUser(workerPool, input.userId, async (db) => {
     const attempt = await db.query<{ status: string }>(
@@ -294,6 +296,13 @@ async function persistCandidates(
       await db.query(
         "UPDATE orbit.ai_usage SET input_tokens = $2, output_tokens = $3, outcome = 'failed' WHERE id = $1::uuid",
         [usageId, usage.inputTokens, usage.outputTokens],
+      );
+      await db.query(
+        "UPDATE orbit.ai_global_usage " +
+        "SET input_tokens = GREATEST(0, input_tokens + $1 - $2), " +
+        "output_tokens = output_tokens + $3, updated_at = now() " +
+        "WHERE singleton = true AND usage_day = $4::date",
+        [usage.inputTokens, estimatedInputTokens, usage.outputTokens, reservationDay],
       );
       return false;
     }
@@ -364,6 +373,13 @@ async function persistCandidates(
       "WHERE id = $1::uuid AND user_id = orbit.current_user_id()",
       [usageId, usage.inputTokens, usage.outputTokens],
     );
+    await db.query(
+      "UPDATE orbit.ai_global_usage " +
+      "SET input_tokens = GREATEST(0, input_tokens + $1 - $2), " +
+      "output_tokens = output_tokens + $3, updated_at = now() " +
+      "WHERE singleton = true AND usage_day = $4::date",
+      [usage.inputTokens, estimatedInputTokens, usage.outputTokens, reservationDay],
+    );
 
     await db.query(
       "UPDATE orbit.processing_attempts SET status = 'completed', error_code = NULL, updated_at = now() WHERE id = $1::uuid",
@@ -418,7 +434,7 @@ async function handleJob(rawData: unknown): Promise<void> {
     const result = await extractor.extract(
       prepared.passages.map((passage) => ({ id: passage.id, text: passage.text_excerpt })),
     );
-    await persistCandidates(input, result.candidates, result.usage, prepared.usageId);
+    await persistCandidates(input, result.candidates, result.usage, prepared.usageId, prepared.estimatedInputTokens, prepared.reservationDay);
   } catch (error) {
     const errorCode = error instanceof ExtractionError
       ? `AI_${error.code.toUpperCase()}`
