@@ -50,6 +50,7 @@ type AttemptRecord = {
   import_id: string;
   extractor_version: string;
   status: "queued" | "running" | "completed" | "failed" | "cancelled";
+  updated_at?: string;
   payload: {
     sourceId?: string;
     passageIds?: string[];
@@ -82,7 +83,7 @@ const parserOutputSchema = z.object({
 async function readTrustedAttempt(input: z.infer<typeof jobSchema>): Promise<ProcessInput | null> {
   // Jobs contain identifiers only; passages and storage metadata are read under owner context.
   const result = await workerPool.query<AttemptRecord>(
-    "SELECT id, user_id, import_id, extractor_version, status, payload " +
+    "SELECT id, user_id, import_id, extractor_version, status, payload, updated_at::text AS updated_at " +
     "FROM orbit.processing_attempts WHERE id = $1::uuid LIMIT 1",
     [input.attemptId],
   );
@@ -90,7 +91,7 @@ async function readTrustedAttempt(input: z.infer<typeof jobSchema>): Promise<Pro
   if (result.rowCount !== 1) return null;
   const attempt = result.rows[0];
   if (attempt.user_id !== input.userId || attempt.import_id !== input.importId) throw new Error("JOB_OWNER_MISMATCH");
-  if (attempt.status === "completed" || attempt.status === "cancelled") return null;
+  if (attempt.status === "completed" || attempt.status === "cancelled" || attempt.status === "running") return null;
 
   const sourceId = z.string().uuid().safeParse(attempt.payload?.sourceId);
   const passageIds = attempt.payload?.passageIds === undefined
@@ -231,7 +232,7 @@ async function ensurePassages(input: ProcessInput): Promise<ProcessInput | null>
       "SELECT status FROM orbit.processing_attempts WHERE id = $1::uuid FOR UPDATE",
       [input.attemptId],
     );
-    if (attempt.rowCount !== 1 || attempt.rows[0].status === "cancelled" || attempt.rows[0].status === "completed") {
+    if (attempt.rowCount !== 1 || !["queued", "failed"].includes(attempt.rows[0].status)) {
       return false;
     }
 
@@ -250,6 +251,11 @@ async function ensurePassages(input: ProcessInput): Promise<ProcessInput | null>
       );
       return false;
     }
+    await db.query(
+      "UPDATE orbit.processing_attempts SET status = 'running', error_code = 'SOURCE_PARSING', " +
+      "attempt_count = attempt_count + 1, updated_at = now() WHERE id = $1::uuid",
+      [input.attemptId],
+    );
     return true;
   }, { ensureOwner: false });
 
@@ -261,11 +267,11 @@ async function ensurePassages(input: ProcessInput): Promise<ProcessInput | null>
   const passages = splitSourceText(parsed.text);
 
   return withUser(workerPool, input.userId, async (db) => {
-    const attempt = await db.query<{ status: string }>(
-      "SELECT status, payload FROM orbit.processing_attempts WHERE id = $1::uuid FOR UPDATE",
+    const attempt = await db.query<{ status: string; error_code: string | null }>(
+      "SELECT status, error_code FROM orbit.processing_attempts WHERE id = $1::uuid FOR UPDATE",
       [input.attemptId],
     );
-    if (attempt.rowCount !== 1 || attempt.rows[0].status === "cancelled" || attempt.rows[0].status === "completed") {
+    if (attempt.rowCount !== 1 || attempt.rows[0].status !== "running" || attempt.rows[0].error_code !== "SOURCE_PARSING") {
       return null;
     }
 
@@ -303,7 +309,8 @@ async function ensurePassages(input: ProcessInput): Promise<ProcessInput | null>
 
     await db.query(
       "UPDATE orbit.processing_attempts " +
-      "SET payload = jsonb_set(payload, '{passageIds}', $2::jsonb, true), updated_at = now() " +
+      "SET payload = jsonb_set(payload, '{passageIds}', $2::jsonb, true), " +
+      "status = 'queued', error_code = NULL, updated_at = now() " +
       "WHERE id = $1::uuid",
       [input.attemptId, JSON.stringify(passageIds)],
     );
@@ -412,7 +419,7 @@ async function prepareAttempt(input: ProcessInput): Promise<
 
     await db.query(
       "UPDATE orbit.ai_global_usage SET usage_day = current_date, request_count = 0, " +
-      "input_tokens = 0, output_tokens = 0, updated_at = now() " +
+      "input_tokens = 0, output_tokens = 0, estimated_cost_microusd = 0, updated_at = now() " +
       "WHERE singleton = true AND usage_day < current_date",
     );
     const globalUsage = await db.query<{
