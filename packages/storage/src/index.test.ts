@@ -45,3 +45,23 @@ test("uses opaque deterministic owner/export key names", async () => {
     await rm(root, { recursive: true, force: true });
   }
 });
+
+test("stores and reads original sources using private opaque keys", async () => {
+  const root = await mkdtemp(join(tmpdir(), "orbit-source-storage-"));
+  const storage = createLocalFileStorage(root);
+  const userId = "10000000-0000-4000-8000-000000000001";
+  const sourceId = "30000000-0000-4000-8000-000000000001";
+  const content = Buffer.from("A private source file", "utf8");
+  try {
+    const key = await storage.putSource({
+      userId,
+      sourceId,
+      extension: "txt",
+      content,
+    });
+    assert.equal(key, `${userId}/${sourceId}.txt`);
+    assert.deepEqual(await storage.get(key), content);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
