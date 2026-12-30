@@ -15,11 +15,11 @@ fi
 : "${QUEUE_MIGRATION_URL:?Set QUEUE_MIGRATION_URL in the shell or root .env file}"
 : "${DATABASE_URL:?Set DATABASE_URL to the database administrator connection}"
 
+psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -c "GRANT CREATE ON DATABASE orbit TO orbit_migrator"
 npx --no-install pg-boss migrate --connection-string "$QUEUE_MIGRATION_URL"
 
 # Revoke database-level schema creation after pg-boss has created/updated its
 # dedicated schema. Runtime instances never receive database CREATE privileges.
-psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -c \
-  "DO \$\$ BEGIN EXECUTE format('REVOKE CREATE ON DATABASE %I FROM orbit_migrator', current_database()); END \$\$;"
+psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -c "REVOKE CREATE ON DATABASE orbit FROM orbit_migrator"
 
 psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f scripts/queue-runtime-grants.sql
