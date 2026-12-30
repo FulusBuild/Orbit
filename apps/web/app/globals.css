@@ -78,3 +78,20 @@
 .export-history-row small{font-size:10px;color:#99a39d}
 .export-history-row .memory-actions{flex-wrap:nowrap}
 @media(max-width:650px){.export-controls{align-items:stretch}.export-options{width:100%}.export-options select{width:100%}.export-controls>button{flex:1}.export-history-row{grid-template-columns:1fr auto;gap:8px}.export-history-row .memory-actions{grid-column:1/-1;justify-content:flex-start}}
+
+
+.bulk-review-toolbar{display:flex;align-items:center;justify-content:space-between;gap:14px;padding:13px 15px;margin:12px 0 16px;border:1px solid var(--line);border-radius:8px;background:#fff;color:#77847c;font-size:10px}
+.bulk-review-toolbar strong{color:var(--ink);font-size:12px}.bulk-review-toolbar .memory-actions{justify-content:flex-end}
+.memory-source-links{display:flex;align-items:center;gap:6px;flex-wrap:wrap;margin-top:8px;color:#8b978f;font-size:10px}
+.memory-source-links button{border:0;background:#edf4ef;border-radius:4px;padding:4px 7px;color:var(--green);font-size:9px}
+.import-history{margin-top:18px}.import-history .section-heading{margin-bottom:10px}
+.import-history-row{display:grid;grid-template-columns:minmax(0,1fr) auto auto;align-items:center;gap:12px;padding:13px 3px;border-bottom:1px solid var(--line)}
+.import-history-row>div:first-child{display:grid;gap:5px}.import-history-row strong{font-size:11px;font-weight:600}
+.import-history-row small{color:#98a39c;font-size:9px}
+.import-history-row>button{border:0;background:transparent;color:#a45a50;font-size:10px}
+.source-backdrop{position:fixed;inset:0;z-index:50;display:grid;place-items:center;padding:20px;background:rgba(22,36,28,.38)}
+.source-dialog{position:relative;width:min(100%,620px);max-height:min(82vh,700px);overflow:auto;padding:28px;background:#fff;border-radius:12px;box-shadow:0 22px 70px rgba(15,35,22,.22)}
+.source-dialog h2{font:600 20px Manrope,sans-serif;margin:9px 0 18px}
+.source-excerpt{white-space:pre-wrap;overflow-wrap:anywhere;color:#435148;font-size:13px;line-height:1.8;padding:17px;border-radius:8px;background:#f6f8f6;margin:0 0 18px}
+.source-close{position:absolute;right:15px;top:10px;border:0;background:transparent;font-size:24px;color:#7b887f}
+@media(max-width:650px){.bulk-review-toolbar{align-items:flex-start;flex-direction:column}.bulk-review-toolbar .memory-actions{justify-content:flex-start}.import-history-row{grid-template-columns:1fr auto}.import-history-row>button{grid-column:1/-1;justify-self:start}.source-dialog{padding:23px 18px}}
