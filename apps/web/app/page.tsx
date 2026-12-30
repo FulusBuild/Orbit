@@ -320,6 +320,7 @@ export default function HomePage() {
       setImportTitle("");
       setAiConsent(false);
       setNotice(result.message ?? "Your text was received.");
+      setImportRefreshKey((value) => value + 1);
     } catch (error) {
       setNotice(error instanceof Error ? error.message : "We couldn't import this text.");
     } finally {
@@ -343,6 +344,59 @@ export default function HomePage() {
       setRefreshKey((value) => value + 1);
     } catch (error) {
       setNotice(error instanceof Error ? error.message : "We couldn't update that memory.");
+    }
+  }
+
+  function toggleCandidateSelection(id: string) {
+    setSelectedCandidateIds((current) => current.includes(id)
+      ? current.filter((item) => item !== id)
+      : [...current, id]);
+  }
+
+  async function reviewCandidates(action: "confirm" | "reject") {
+    if (selectedCandidateIds.length === 0) return;
+    try {
+      const response = await fetch(API_URL + "/v1/memories/bulk", {
+        method: "POST",
+        credentials: "include",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ ids: selectedCandidateIds, action }),
+      });
+      const result = await response.json() as { error?: string; updatedCount?: number };
+      if (!response.ok) throw new Error(result.error ?? "Unable to update these suggestions.");
+      setSelectedCandidateIds([]);
+      setNotice((result.updatedCount ?? 0) + " suggestions " + (action === "confirm" ? "saved." : "rejected."));
+      setRefreshKey((value) => value + 1);
+    } catch (error) {
+      setNotice(error instanceof Error ? error.message : "Unable to update these suggestions.");
+    }
+  }
+
+  async function deleteImport(id: string) {
+    if (!window.confirm("Delete this import and its source text? Memories supported only by this import will also be removed.")) return;
+    try {
+      const response = await fetch(API_URL + "/v1/imports/" + id, { method: "DELETE", credentials: "include" });
+      const result = await response.json() as { error?: string; message?: string };
+      if (!response.ok) throw new Error(result.error ?? "Unable to delete this import.");
+      setNotice(result.message ?? "Import deleted.");
+      if (activeImportId === id) { setActiveImportId(null); setImportStatus(null); }
+      setImportRefreshKey((value) => value + 1);
+      setRefreshKey((value) => value + 1);
+    } catch (error) {
+      setNotice(error instanceof Error ? error.message : "Unable to delete this import.");
+    }
+  }
+
+  async function viewSource(source: MemorySource) {
+    try {
+      const response = await fetch(API_URL + "/v1/sources/" + source.sourceId + "/passages/" + source.passageId, {
+        credentials: "include", cache: "no-store",
+      });
+      const result = await response.json() as { source?: SourcePreview; error?: string };
+      if (!response.ok || !result.source) throw new Error(result.error ?? "Unable to open this source.");
+      setSourcePreview(result.source);
+    } catch (error) {
+      setNotice(error instanceof Error ? error.message : "Unable to open this source.");
     }
   }
 
