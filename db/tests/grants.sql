@@ -1,0 +1,50 @@
+\set ON_ERROR_STOP on
+DO $$
+BEGIN
+  ASSERT has_schema_privilege('orbit_auth','authn','USAGE'),
+    'auth runtime role must be able to use authn schema';
+  ASSERT NOT has_schema_privilege('orbit_auth','authn','CREATE'),
+    'auth runtime role must not create auth tables';
+  ASSERT has_schema_privilege('orbit_migrator','authn','CREATE'),
+    'auth migrator must be able to create auth tables';
+
+  ASSERT NOT has_database_privilege('orbit_api',current_database(),'CREATE'),
+    'API role must not create schemas';
+  ASSERT NOT has_database_privilege('orbit_worker',current_database(),'CREATE'),
+    'worker role must not create schemas';
+  ASSERT NOT has_database_privilege('orbit_queue',current_database(),'CREATE'),
+    'queue runtime role must not create schemas';
+  ASSERT NOT has_database_privilege('orbit_migrator',current_database(),'CREATE'),
+    'migration role must relinquish database CREATE after provisioning queues';
+
+  ASSERT has_schema_privilege('orbit_queue','pgboss','USAGE'),
+    'queue role must use its dedicated schema';
+  ASSERT NOT has_schema_privilege('orbit_queue','pgboss','CREATE'),
+    'queue role must not create or migrate queue objects';
+
+  ASSERT has_table_privilege('orbit_queue','pgboss.bam','SELECT'),
+    'queue role must read pg-boss migration version information';
+  ASSERT NOT has_table_privilege('orbit_queue','pgboss.bam','INSERT'),
+    'queue role must not write migration records';
+  ASSERT NOT has_table_privilege('orbit_queue','pgboss.bam','UPDATE'),
+    'queue role must not alter migration records';
+  ASSERT NOT has_table_privilege('orbit_queue','pgboss.bam','DELETE'),
+    'queue role must not delete migration records';
+
+  ASSERT has_column_privilege('orbit_queue','pgboss.version','cron_on','UPDATE'),
+    'queue role must update pg-boss cron heartbeat';
+  ASSERT NOT has_table_privilege('orbit_queue','pgboss.version','UPDATE'),
+    'queue role must not update every pg-boss version column';
+
+  ASSERT NOT has_table_privilege('orbit_worker','orbit.processing_attempts','INSERT'),
+    'worker must not create or forge processing attempts';
+  ASSERT has_table_privilege('orbit_worker','orbit.processing_attempts','UPDATE'),
+    'worker must update its owner-scoped processing attempts';
+  ASSERT NOT has_table_privilege('orbit_api','orbit.ai_usage','INSERT'),
+    'API must not write provider usage accounting directly';
+  ASSERT has_table_privilege('orbit_worker','orbit.ai_usage','INSERT'),
+    'worker must write provider usage accounting';
+  ASSERT NOT has_table_privilege('orbit_api','orbit.memory_tombstones','DELETE'),
+    'API must not delete suppression tombstones';
+END $$;
+\echo Database privilege tests passed
