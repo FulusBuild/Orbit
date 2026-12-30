@@ -37,6 +37,7 @@ try {
   await boss.createQueue("orbit-extract-memories", commonOptions);
   await boss.createQueue("orbit-export-context", commonOptions);
   await boss.createQueue("orbit-purge-export", commonOptions);
+  await boss.createQueue("orbit-purge-source", commonOptions);
 } finally {
   if (started) await boss.stop();
 }
