@@ -9,6 +9,7 @@ loadDotEnv({ path: repoEnvPath, override: false });
 const schema = z.object({
   NODE_ENV: z.enum(["development", "test", "production"]).default("development"),
   APP_DATABASE_URL: z.string().url(),
+  ORBIT_STORAGE_DIR: z.string().min(1).optional(),
   AUTH_DATABASE_URL: z.string().url(),
   QUEUE_DATABASE_URL: z.string().url().optional(),
   AUTH_SECRET: z.string().min(32).refine((value) => !value.startsWith("replace-with-"), "Replace the example AUTH_SECRET before starting the API"),
