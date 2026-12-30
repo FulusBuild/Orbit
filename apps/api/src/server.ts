@@ -31,9 +31,17 @@ await app.register(cors, {
 app.get("/healthz", async () => ({ status: "ok" }));
 
 // Safe public settings only. Never return provider credentials or endpoint URLs.
-app.get("/v1/public-config", async () => ({
-  aiProcessing: aiDisclosure,
-}));
+app.get("/v1/public-config", async () => {
+  const globalState = await appPool.query<{ circuit_open: boolean }>(
+    "SELECT circuit_open FROM orbit.ai_global_usage WHERE singleton = true LIMIT 1",
+  );
+  return {
+    aiProcessing: {
+      ...aiDisclosure,
+      enabled: aiDisclosure.enabled && globalState.rows[0]?.circuit_open !== true,
+    },
+  };
+});
 
 app.route({
   method: ["GET", "POST"],
