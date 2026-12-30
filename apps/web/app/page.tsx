@@ -7,6 +7,12 @@ import { authClient } from "./lib/auth-client";
 type Section = "Home" | "Memories" | "Import" | "Settings";
 type MemoryStatus = "candidate" | "confirmed" | "rejected";
 type ImportStatus = "uploaded" | "processing" | "ready_for_review" | "partially_completed" | "failed";
+type AiDisclosure = {
+  enabled: boolean;
+  providerName: string | null;
+  privacyUrl: string | null;
+  dataTermsUrl: string | null;
+};
 type Memory = {
   id: string;
   content: string;
@@ -36,6 +42,12 @@ export default function HomePage() {
   const [editingContent, setEditingContent] = useState("");
   const [saving, setSaving] = useState(false);
   const [refreshKey, setRefreshKey] = useState(0);
+  const [aiDisclosure, setAiDisclosure] = useState<AiDisclosure>({
+    enabled: false,
+    providerName: null,
+    privacyUrl: null,
+    dataTermsUrl: null,
+  });
   const [importTitle, setImportTitle] = useState("");
   const [importText, setImportText] = useState("");
   const [aiConsent, setAiConsent] = useState(false);
@@ -43,6 +55,20 @@ export default function HomePage() {
   const [activeImportId, setActiveImportId] = useState<string | null>(null);
   const [importStatus, setImportStatus] = useState<ImportStatus | null>(null);
   const [importStatusMessage, setImportStatusMessage] = useState("");
+
+  useEffect(() => {
+    const loadPublicConfig = async () => {
+      try {
+        const response = await fetch(API_URL + "/v1/public-config", { cache: "no-store" });
+        if (!response.ok) return;
+        const config = await response.json() as { aiProcessing?: AiDisclosure };
+        if (config.aiProcessing) setAiDisclosure(config.aiProcessing);
+      } catch {
+        setAiDisclosure({ enabled: false, providerName: null, privacyUrl: null, dataTermsUrl: null });
+      }
+    };
+    void loadPublicConfig();
+  }, []);
 
   useEffect(() => {
     if (!user?.id) {
@@ -150,7 +176,7 @@ export default function HomePage() {
 
   async function submitTextImport(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (!importText.trim() || !aiConsent) return;
+    if (!importText.trim() || !aiConsent || !aiDisclosure.enabled) return;
     setImportSaving(true);
     setNotice("");
     setImportStatusMessage("");
@@ -313,9 +339,15 @@ export default function HomePage() {
               <textarea id="import-text" value={importText} onChange={(event) => setImportText(event.target.value)} placeholder="Paste something you want ORBIT to organise..." rows={8} maxLength={24000} required/>
               <label className="consent-row">
                 <input type="checkbox" checked={aiConsent} onChange={(event) => setAiConsent(event.target.checked)}/>
-                <span>I understand that ORBIT will send this text to its external AI provider to suggest memories. ORBIT is not end-to-end encrypted. I have reviewed the <a href="/privacy" target="_blank" rel="noreferrer">privacy explanation</a>.</span>
+                <span>
+                  I agree to send this text to <strong>{aiDisclosure.providerName ?? "ORBIT's external AI provider"}</strong> to suggest memories. ORBIT is not end-to-end encrypted.
+                  {aiDisclosure.privacyUrl && <> Read the <a href={aiDisclosure.privacyUrl} target="_blank" rel="noreferrer">provider privacy policy</a>.</>}
+                  {aiDisclosure.dataTermsUrl && <> Review its <a href={aiDisclosure.dataTermsUrl} target="_blank" rel="noreferrer">data-use and retention terms</a>.</>}
+                  {" "}<a href="/privacy" target="_blank" rel="noreferrer">ORBIT privacy details</a>.
+                </span>
               </label>
-              <button className="primary-button" disabled={importSaving || !importText.trim() || !aiConsent}>{importSaving ? "Sending..." : "Organise this text"}</button>
+              {!aiDisclosure.enabled && <p className="inline-notice">Automatic organisation is not configured yet. You can still create memories manually.</p>}
+              <button className="primary-button" disabled={importSaving || !aiDisclosure.enabled || !importText.trim() || !aiConsent}>{importSaving ? "Sending..." : "Organise this text"}</button>
               {importStatus && <div className="import-status" role="status"><strong>{importStatus === "ready_for_review" ? "Ready for review" : importStatus === "failed" ? "Import needs attention" : "Organising your information"}</strong><span>{importStatusMessage || (importStatus === "ready_for_review" ? "Your suggestions are ready in Memories." : "You can leave this screen while ORBIT works.")}</span></div>}
             </form>
             <form className="panel" onSubmit={createMemory}>
