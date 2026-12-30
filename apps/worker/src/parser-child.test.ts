@@ -8,7 +8,7 @@ import test from "node:test";
 
 const parserPath = fileURLToPath(new URL("./parser-child.ts", import.meta.url));
 
-async function runParser(extension: string, content: string) {
+async function runParser(extension: string, content: string | Buffer) {
   const directory = await mkdtemp(join(tmpdir(), "orbit-parser-test-"));
   try {
     const filePath = join(directory, "fixture." + extension);
@@ -95,6 +95,39 @@ test("parser child rejects JSON that contains no user messages", async () => {
   }));
   assert.notEqual(result.status, 0);
   assert.match(result.stderr, /JSON_NOT_RECOGNISED_AS_CONVERSATION/u);
+});
+
+
+test("parser child rejects malformed DOCX containers", async () => {
+  const result = await runParser("docx", Buffer.from("PK\\x03\\x04not-a-complete-zip"));
+  assert.notEqual(result.status, 0);
+  assert.match(result.stderr, /DOCX_INVALID_CONTAINER/u);
+});
+
+test("parser child rejects DOCX entries with extreme expansion ratios", async () => {
+  const name = Buffer.from("word/document.xml", "utf8");
+  const central = Buffer.alloc(46 + name.length);
+  central.writeUInt32LE(0x02014b50, 0);
+  central.writeUInt16LE(20, 4);
+  central.writeUInt16LE(20, 6);
+  central.writeUInt16LE(0, 8);
+  central.writeUInt16LE(8, 10);
+  central.writeUInt32LE(1, 20);
+  central.writeUInt32LE(10_000, 24);
+  central.writeUInt16LE(name.length, 28);
+  name.copy(central, 46);
+
+  const end = Buffer.alloc(22);
+  end.writeUInt32LE(0x06054b50, 0);
+  end.writeUInt16LE(1, 8);
+  end.writeUInt16LE(1, 10);
+  end.writeUInt32LE(central.length, 12);
+  end.writeUInt32LE(0, 16);
+
+  const fixture = Buffer.concat([central, end]);
+  const result = await runParser("docx", fixture);
+  assert.notEqual(result.status, 0);
+  assert.match(result.stderr, /DOCX_EXPANSION_RATIO_EXCEEDED/u);
 });
 
 test("parser child enforces a recognised file extension", async () => {
