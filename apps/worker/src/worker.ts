@@ -293,6 +293,33 @@ async function markUnavailable(input: ProcessInput): Promise<void> {
   }, { ensureOwner: false });
 }
 
+async function releaseUnsentReservation(
+  input: ProcessInput,
+  usageId: string,
+  estimatedInputTokens: number,
+  reservationDay: string,
+): Promise<void> {
+  await withUser(workerPool, input.userId, async (db) => {
+    await db.query(
+      "UPDATE orbit.ai_usage SET input_tokens = 0, output_tokens = 0, outcome = 'failed' " +
+      "WHERE id = $1::uuid AND user_id = orbit.current_user_id()",
+      [usageId],
+    );
+    await db.query(
+      "UPDATE orbit.ai_global_usage " +
+      "SET request_count = GREATEST(0, request_count - 1), " +
+      "input_tokens = GREATEST(0, input_tokens - $1), updated_at = now() " +
+      "WHERE singleton = true AND usage_day = $2::date",
+      [estimatedInputTokens, reservationDay],
+    );
+    await db.query(
+      "UPDATE orbit.processing_attempts SET status = 'cancelled', error_code = 'SOURCE_OR_CONSENT_REVOKED', updated_at = now() " +
+      "WHERE id = $1::uuid AND status <> 'cancelled'",
+      [input.attemptId],
+    );
+  }, { ensureOwner: false });
+}
+
 async function persistCandidates(
   input: ProcessInput,
   candidates: MemoryCandidate[],
@@ -450,7 +477,12 @@ async function handleJob(rawData: unknown): Promise<void> {
       return result.rowCount === 1;
     }, { ensureOwner: false });
     if (!stillAllowed) {
-      await markFailure(input, "SOURCE_OR_CONSENT_REVOKED", prepared.usageId);
+      await releaseUnsentReservation(
+        input,
+        prepared.usageId,
+        prepared.estimatedInputTokens,
+        prepared.reservationDay,
+      );
       return;
     }
 
