@@ -379,7 +379,7 @@ async function recoverQueuedAttempts(): Promise<void> {
 
 async function main(): Promise<void> {
   await boss.start();
-  await boss.work(QUEUE_NAME, async ([job]) => {
+  await boss.work(QUEUE_NAME, { localConcurrency: env.WORKER_CONCURRENCY }, async ([job]) => {
     await handleJob(job.data);
   });
 
