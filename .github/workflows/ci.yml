@@ -52,7 +52,7 @@ jobs:
 
       - name: Provision auth migration test roles
         run: |
-          psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -c "ALTER ROLE orbit_migrator WITH LOGIN PASSWORD 'migrator-test'; ALTER ROLE orbit_auth WITH LOGIN PASSWORD 'auth-test';"
+          psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -c "ALTER ROLE orbit_migrator WITH LOGIN PASSWORD 'migrator-test'; ALTER ROLE orbit_auth WITH LOGIN PASSWORD 'auth-test'; ALTER ROLE orbit_api WITH LOGIN PASSWORD 'api-test'; ALTER ROLE orbit_worker WITH LOGIN PASSWORD 'worker-test'; ALTER ROLE orbit_queue WITH LOGIN PASSWORD 'queue-test';"
 
       - name: Apply Better Auth schema with restricted migrator
         env:
@@ -70,11 +70,30 @@ jobs:
           SMTP_FROM: "ORBIT <no-reply@example.com>"
         run: npm run auth:migrate
 
+      - name: Migrate pg-boss schema with restricted migrator
+        env:
+          QUEUE_MIGRATION_URL: postgresql://orbit_migrator:migrator-test@localhost:5432/orbit
+        run: npm run queue:migrate
+
+      - name: Provision extraction queue with restricted migrator
+        env:
+          QUEUE_MIGRATION_URL: postgresql://orbit_migrator:migrator-test@localhost:5432/orbit
+        run: npm run queue:provision
+
+      - name: Grant least-privilege queue runtime access
+        run: psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f scripts/queue-runtime-grants.sql
+
       - name: Test shared database package
         run: npm run test:db
 
+      - name: Test hosted AI adapter
+        run: npm run test:ai
+
       - name: Build API
         run: npm run build:api
+
+      - name: Build worker
+        run: npm run build:worker
 
       - name: Build web application
         run: npm run build:web
