@@ -81,6 +81,14 @@ export async function registerImportRoutes(app: FastifyInstance): Promise<void> 
         error: "Automatic organisation is not available yet. You can still create memories yourself.",
       });
     }
+    const globalState = await appPool.query<{ circuit_open: boolean }>(
+      "SELECT circuit_open FROM orbit.ai_global_usage WHERE singleton = true LIMIT 1",
+    );
+    if (globalState.rowCount !== 1 || globalState.rows[0].circuit_open) {
+      return reply.code(503).send({
+        error: "Automatic organisation is temporarily paused. You can still create memories yourself.",
+      });
+    }
 
     const idempotencyKey = readIdempotencyKey(request);
     if (!idempotencyKey) {
@@ -254,11 +262,13 @@ export async function registerImportRoutes(app: FastifyInstance): Promise<void> 
     if (result.rowCount !== 1) return reply.code(404).send({ error: "Import not found." });
 
     const record = result.rows[0];
-    const message = record.error_code === "AI_DAILY_LIMIT"
-      ? "Your daily automatic organisation limit has been reached. You can try again tomorrow."
-      : record.error_code
-        ? "ORBIT couldn't finish organising this import. You can retry it or create memories manually."
-        : null;
+    const message = record.error_code === "AI_DAILY_LIMIT" || record.error_code === "AI_GLOBAL_DAILY_LIMIT"
+      ? "An automatic organisation usage limit has been reached. Please try again later."
+      : record.error_code === "AI_GLOBAL_CIRCUIT_OPEN"
+        ? "Automatic organisation is temporarily paused. You can still create memories manually."
+        : record.error_code
+          ? "ORBIT couldn't finish organising this import. You can retry it or create memories manually."
+          : null;
     return reply.send({
       import: { id: record.id, status: record.status, message, createdAt: record.created_at, updatedAt: record.updated_at },
     });
