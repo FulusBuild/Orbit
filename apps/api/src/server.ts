@@ -4,7 +4,7 @@ import { fromNodeHeaders } from "better-auth/node";
 import { withUser } from "@orbit/db";
 import { auth, authPool } from "./auth.js";
 import { appPool } from "./database.js";
-import { env } from "./env.js";
+import { aiDisclosure, env } from "./env.js";
 import { registerMemoryRoutes } from "./routes/memories.js";
 import { registerImportRoutes } from "./routes/imports.js";
 import { startQueue, stopQueue } from "./queue.js";
@@ -28,6 +28,11 @@ await app.register(cors, {
 });
 
 app.get("/healthz", async () => ({ status: "ok" }));
+
+// Safe public settings only. Never return provider credentials or endpoint URLs.
+app.get("/v1/public-config", async () => ({
+  aiProcessing: aiDisclosure,
+}));
 
 app.route({
   method: ["GET", "POST"],
