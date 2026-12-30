@@ -1,6 +1,7 @@
 import { createHash, randomUUID } from "node:crypto";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { fromNodeHeaders } from "better-auth/node";
+import { createLocalFileStorage, StorageError } from "@orbit/storage";
 import { z } from "zod";
 import { withUser } from "@orbit/db";
 import { auth } from "../auth.js";
@@ -11,6 +12,7 @@ import { enqueueExtraction, type ExtractionJob } from "../queue.js";
 const CONSENT_VERSION = "ai-processing-v1";
 const EXTRACTOR_VERSION = "hosted-extraction-v1";
 const passageLimit = 5_000;
+const sourceStorage = createLocalFileStorage(env.ORBIT_STORAGE_DIR);
 
 const importTextSchema = z.object({
   title: z.string().trim().min(1).max(160).optional(),
@@ -71,6 +73,215 @@ function readIdempotencyKey(request: FastifyRequest): string | null {
 }
 
 export async function registerImportRoutes(app: FastifyInstance): Promise<void> {
+
+  app.post("/v1/imports/file", async (request, reply) => {
+    if (!requireTrustedOrigin(request, reply)) return;
+    const session = await requireSession(request, reply);
+    if (!session) return;
+
+    if (!aiConfigured || !env.QUEUE_DATABASE_URL) {
+      return reply.code(503).send({
+        error: "Automatic organisation is not available yet. You can still create memories yourself.",
+      });
+    }
+    const globalState = await appPool.query<{ circuit_open: boolean }>(
+      "SELECT circuit_open FROM orbit.ai_global_usage WHERE singleton = true LIMIT 1",
+    );
+    if (globalState.rowCount !== 1 || globalState.rows[0].circuit_open) {
+      return reply.code(503).send({
+        error: "Automatic organisation is temporarily paused. You can still create memories yourself.",
+      });
+    }
+
+    const key = readIdempotencyKey(request);
+    if (!key) return reply.code(400).send({ error: "A valid Idempotency-Key header is required." });
+
+    let part;
+    try {
+      part = await request.file({
+        limits: {
+          fileSize: env.IMPORT_MAX_FILE_BYTES,
+          files: 1,
+          fields: 0,
+          parts: 1,
+        },
+      });
+    } catch {
+      return reply.code(400).send({ error: "Choose one supported document to import." });
+    }
+    if (!part) return reply.code(400).send({ error: "Choose a file to import." });
+
+    const originalName = (part.filename || "Imported file").split(/[\\/]/u).pop() ?? "Imported file";
+    const extension = originalName.split(".").pop()?.toLowerCase() ?? "";
+    const allowedExtensions = ["txt", "md", "pdf", "docx", "json"] as const;
+    if (!allowedExtensions.includes(extension as (typeof allowedExtensions)[number])) {
+      return reply.code(415).send({ error: "ORBIT supports TXT, Markdown, PDF, DOCX and JSON conversation files." });
+    }
+
+    let fileBytes: Buffer;
+    try {
+      fileBytes = await part.toBuffer();
+    } catch {
+      return reply.code(413).send({ error: "This file is too large. Choose a file under the upload limit." });
+    }
+    if (fileBytes.length === 0) return reply.code(400).send({ error: "This file is empty." });
+
+    try {
+      if (extension === "pdf" && fileBytes.subarray(0, 5).toString("ascii") !== "%PDF-") {
+        return reply.code(415).send({ error: "This file does not appear to be a valid PDF." });
+      }
+      if (extension === "docx" && fileBytes.subarray(0, 4).toString("hex") !== "504b0304") {
+        return reply.code(415).send({ error: "This file does not appear to be a valid DOCX document." });
+      }
+      if (extension === "txt" || extension === "md" || extension === "json") {
+        const decoded = new TextDecoder("utf-8", { fatal: true }).decode(fileBytes);
+        if (decoded.includes("\u0000")) {
+          return reply.code(415).send({ error: "This text file contains unsupported binary data." });
+        }
+      }
+    } catch {
+      return reply.code(415).send({ error: "This file is not valid UTF-8 text." });
+    }
+
+    const title = originalName.replace(/[\u0000-\u001f\u007f]/gu, "").slice(0, 160) || "Imported file";
+    const sourceId = randomUUID();
+    const importIdempotencyHash = createHash("sha256")
+      .update("orbit-file-import:v1\n", "utf8")
+      .update(title, "utf8")
+      .update("\n")
+      .update(extension, "utf8")
+      .update("\n")
+      .update(fileBytes)
+      .digest();
+    const contentHash = createHash("sha256").update(fileBytes).digest();
+
+    let storageKey: string;
+    try {
+      storageKey = await sourceStorage.putSource({
+        userId: session.user.id,
+        sourceId,
+        extension: extension as "txt" | "md" | "pdf" | "docx" | "json",
+        content: fileBytes,
+      });
+    } catch {
+      return reply.code(500).send({ error: "ORBIT couldn't store this file securely. Please try again." });
+    }
+
+    try {
+      const outcome = await withUser(appPool, session.user.id, async (db) => {
+        await db.query(
+          "INSERT INTO orbit.ai_processing_consents (user_id, consent_version, accepted_at, revoked_at) " +
+          "VALUES (orbit.current_user_id(), $1, now(), NULL) " +
+          "ON CONFLICT (user_id, consent_version) DO UPDATE SET accepted_at = EXCLUDED.accepted_at, revoked_at = NULL",
+          [CONSENT_VERSION],
+        );
+
+        const inserted = await db.query<{ id: string; status: string }>(
+          "INSERT INTO orbit.imports (user_id, idempotency_key, request_hash, status) " +
+          "VALUES (orbit.current_user_id(), $1, $2, 'processing') " +
+          "ON CONFLICT (user_id, idempotency_key) DO NOTHING RETURNING id, status",
+          [key, importIdempotencyHash],
+        );
+
+        if (inserted.rowCount === 1) {
+          await db.query(
+            "INSERT INTO orbit.sources (id, user_id, import_id, title, mime_type, storage_key, content_hash) " +
+            "VALUES ($1, orbit.current_user_id(), $2, $3, $4, $5, $6)",
+            [
+              sourceId,
+              inserted.rows[0].id,
+              title,
+              part.mimetype || "application/octet-stream",
+              storageKey,
+              contentHash,
+            ],
+          );
+
+          const attemptId = randomUUID();
+          await db.query(
+            "INSERT INTO orbit.processing_attempts " +
+            "(id, user_id, import_id, stage, extractor_version, payload, status) " +
+            "VALUES ($1, orbit.current_user_id(), $2, 'extract:0', $3, $4::jsonb, 'queued')",
+            [attemptId, inserted.rows[0].id, EXTRACTOR_VERSION, JSON.stringify({ sourceId })],
+          );
+
+          return {
+            kind: "created" as const,
+            importId: inserted.rows[0].id,
+            status: inserted.rows[0].status,
+            job: {
+              attemptId,
+              userId: session.user.id,
+              importId: inserted.rows[0].id,
+              sourceId,
+              passageIds: [],
+              extractorVersion: EXTRACTOR_VERSION,
+            } satisfies ExtractionJob,
+          };
+        }
+
+        const existing = await db.query<{ id: string; status: string; request_hash: Buffer | null }>(
+          "SELECT id, status, request_hash FROM orbit.imports " +
+          "WHERE user_id = orbit.current_user_id() AND idempotency_key = $1 LIMIT 1",
+          [key],
+        );
+        if (existing.rowCount !== 1) throw new Error("FILE_IMPORT_IDEMPOTENCY_LOOKUP_FAILED");
+        if (!existing.rows[0].request_hash?.equals(importIdempotencyHash)) {
+          return { kind: "key_conflict" as const };
+        }
+        const attempt = await db.query<{ id: string }>(
+          "SELECT id FROM orbit.processing_attempts " +
+          "WHERE import_id = $1 AND user_id = orbit.current_user_id() " +
+          "AND extractor_version = $2 AND stage = 'extract:0' LIMIT 1",
+          [existing.rows[0].id, EXTRACTOR_VERSION],
+        );
+        return {
+          kind: "existing" as const,
+          importId: existing.rows[0].id,
+          status: existing.rows[0].status,
+          attemptId: attempt.rows[0]?.id ?? null,
+        };
+      });
+
+      if (outcome.kind === "key_conflict") {
+        await sourceStorage.delete(storageKey);
+        return reply.code(409).send({ error: "This idempotency key was already used for a different file." });
+      }
+      if (outcome.kind === "existing") {
+        await sourceStorage.delete(storageKey);
+        if (outcome.attemptId) {
+          try {
+            await enqueueExtraction({
+              attemptId: outcome.attemptId,
+              userId: session.user.id,
+              importId: outcome.importId,
+              sourceId,
+              passageIds: [],
+              extractorVersion: EXTRACTOR_VERSION,
+            });
+          } catch {
+            request.log.warn({ code: "FILE_EXTRACTION_ENQUEUE_PENDING" }, "The existing file import remains recoverable.");
+          }
+        }
+        return reply.send({ import: { id: outcome.importId, status: outcome.status } });
+      }
+
+      try {
+        await enqueueExtraction(outcome.job);
+      } catch {
+        request.log.warn({ code: "FILE_EXTRACTION_ENQUEUE_PENDING" }, "The file was stored; its processing task will be recovered.");
+      }
+      return reply.code(202).send({
+        import: { id: outcome.importId, status: outcome.status },
+        message: "Your file was stored securely and is being organised. You can continue using ORBIT.",
+      });
+    } catch {
+      await sourceStorage.delete(storageKey).catch(() => undefined);
+      request.log.error({ code: "FILE_IMPORT_FAILED" }, "A file import could not be recorded.");
+      return reply.code(500).send({ error: "ORBIT couldn't save this file import. Please try again." });
+    }
+  });
+
   app.post<{ Body: unknown }>("/v1/imports/text", async (request, reply) => {
     if (!requireTrustedOrigin(request, reply)) return;
     const session = await requireSession(request, reply);
