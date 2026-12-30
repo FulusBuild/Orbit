@@ -327,7 +327,7 @@ export async function registerImportRoutes(app: FastifyInstance): Promise<void> 
         " SELECT 1 FROM orbit.memory_sources other_ms " +
         " JOIN orbit.source_passages other_p ON other_p.id = other_ms.source_passage_id AND other_p.user_id = other_ms.user_id " +
         " JOIN orbit.sources other_s ON other_s.id = other_p.source_id AND other_s.user_id = other_p.user_id " +
-        " WHERE other_ms.memory_id = m.id AND other_ms.user_id = m.user_id AND other_s.id <> s.id" +
+        " WHERE other_ms.memory_id = m.id AND other_ms.user_id = m.user_id AND other_s.id <> s.id AND other_s.import_id <> $1::uuid" +
         ")",
         [id.data],
       );
