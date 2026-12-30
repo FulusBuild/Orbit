@@ -62,3 +62,19 @@
 .privacy-content h2{font:600 19px Manrope,sans-serif;margin:34px 0 12px}
 .privacy-content a{color:var(--green);font-weight:600}
 .field-label span{color:#8f9a93;font-weight:400}
+
+
+.export-controls{display:flex;align-items:end;gap:10px;flex-wrap:wrap;padding:16px;margin:18px 0 17px;border:1px solid var(--line);border-radius:9px;background:#fff}
+.export-options{display:grid;gap:6px;margin-right:auto}
+.export-options label{font-size:10px;color:#78857e;font-weight:600}
+.export-options select{height:36px;min-width:130px;border:1px solid #e1e8e2;border-radius:6px;padding:0 9px;background:#fff;color:var(--ink);font-size:11px}
+.memory-category-wrap{display:flex;align-items:center;gap:8px;min-width:0}
+.memory-select{width:16px;height:16px;accent-color:var(--green);flex:0 0 auto}
+.export-history{margin-top:42px}
+.export-history .section-heading{margin:0 0 15px}
+.export-history-row{display:grid;grid-template-columns:minmax(0,1fr) auto auto;align-items:center;gap:16px;border-bottom:1px solid var(--line);padding:14px 4px}
+.export-history-row>div:first-child{display:grid;gap:5px}
+.export-history-row strong{font-size:11px;font-weight:600}
+.export-history-row small{font-size:10px;color:#99a39d}
+.export-history-row .memory-actions{flex-wrap:nowrap}
+@media(max-width:650px){.export-controls{align-items:stretch}.export-options{width:100%}.export-options select{width:100%}.export-controls>button{flex:1}.export-history-row{grid-template-columns:1fr auto;gap:8px}.export-history-row .memory-actions{grid-column:1/-1;justify-content:flex-start}}
