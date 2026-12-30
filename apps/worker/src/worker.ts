@@ -844,6 +844,87 @@ async function handleSourcePurgeJob(rawData: unknown): Promise<void> {
   }
 }
 
+
+const accountDeletionJobSchema = z.object({
+  deletionId: z.string().uuid(),
+  userId: z.string().uuid(),
+}).strict();
+
+async function handleAccountDeletionJob(rawData: unknown): Promise<void> {
+  const parsed = accountDeletionJobSchema.safeParse(rawData);
+  if (!parsed.success) throw new Error("INVALID_ACCOUNT_DELETION_JOB");
+  const { deletionId, userId } = parsed.data;
+
+  // Claim the durable job atomically. This global metadata table is restricted
+  // to the API insert path and worker read/update path.
+  const claimed = await workerPool.query<{ user_id: string }>(
+    "UPDATE orbit.account_deletion_jobs SET status = 'running', attempt_count = attempt_count + 1, " +
+    "error_code = NULL, updated_at = now() " +
+    "WHERE id = $1::uuid AND user_id = $2::uuid " +
+    "AND (status IN ('queued','failed') OR (status = 'running' AND updated_at < now() - interval '15 minutes')) " +
+    "RETURNING user_id",
+    [deletionId, userId],
+  );
+  if (claimed.rowCount !== 1) return;
+
+  try {
+    const keys = await withUser(workerPool, userId, async (db) => {
+      const result = await db.query<{ storage_key: string }>(
+        "SELECT storage_key FROM orbit.sources " +
+        "WHERE storage_key NOT LIKE 'inline-text:%' " +
+        "UNION SELECT storage_key FROM orbit.exports WHERE storage_key IS NOT NULL " +
+        "UNION SELECT storage_key FROM orbit.file_purges " +
+        "WHERE user_id = orbit.current_user_id() AND status <> 'completed'",
+      );
+      return [...new Set(result.rows.map((row) => row.storage_key))];
+    }, { ensureOwner: false });
+
+    for (const key of keys) {
+      if (!key.startsWith(userId + "/")) {
+        throw new Error("ACCOUNT_STORAGE_OWNER_MISMATCH");
+      }
+      await storage.delete(key);
+    }
+
+    await withUser(workerPool, userId, async (db) => {
+      // ON DELETE CASCADE removes all tenant memories, source passages, imports,
+      // exports, tombstones, usage records, sessions linked through app data,
+      // and pending per-user purge records after their files are gone.
+      await db.query(
+        "DELETE FROM orbit.users WHERE id = orbit.current_user_id()",
+      );
+    }, { ensureOwner: false });
+
+    await workerPool.query(
+      "UPDATE orbit.account_deletion_jobs SET status = 'completed', error_code = NULL, updated_at = now() " +
+      "WHERE id = $1::uuid AND user_id = $2::uuid",
+      [deletionId, userId],
+    );
+  } catch {
+    await workerPool.query(
+      "UPDATE orbit.account_deletion_jobs SET status = 'failed', error_code = 'ACCOUNT_PURGE_FAILED', updated_at = now() " +
+      "WHERE id = $1::uuid AND user_id = $2::uuid",
+      [deletionId, userId],
+    ).catch(() => undefined);
+    throw new Error("ACCOUNT_PURGE_FAILED");
+  }
+}
+
+async function recoverAccountDeletionJobs(): Promise<void> {
+  const pending = await workerPool.query<{ id: string; user_id: string }>(
+    "SELECT id, user_id FROM orbit.account_deletion_jobs " +
+    "WHERE status IN ('queued','failed') OR (status = 'running' AND updated_at < now() - interval '15 minutes') " +
+    "ORDER BY created_at ASC LIMIT 100",
+  );
+  for (const job of pending.rows) {
+    await boss.send("orbit-delete-account", { deletionId: job.id, userId: job.user_id }, {
+      retryLimit: 12,
+      retryDelay: 60,
+      retryBackoff: true,
+    });
+  }
+}
+
 async function recoverSourcePurgeJobs(): Promise<void> {
   const pending = await workerPool.query<{ id: string; user_id: string }>(
     "SELECT id, user_id FROM orbit.file_purges " +
@@ -934,10 +1015,14 @@ async function main(): Promise<void> {
   await boss.work("orbit-purge-source", { localConcurrency: 1 }, async ([job]) => {
     await handleSourcePurgeJob(job.data);
   });
+  await boss.work("orbit-delete-account", { localConcurrency: 1 }, async ([job]) => {
+    await handleAccountDeletionJob(job.data);
+  });
 
   await recoverQueuedAttempts();
   await recoverExportJobs(boss);
   await recoverSourcePurgeJobs();
+  await recoverAccountDeletionJobs();
   const recoveryTimer = setInterval(() => {
     void Promise.all([recoverQueuedAttempts(), recoverExportJobs(boss), recoverSourcePurgeJobs()]).catch(() => {
       process.stderr.write("ORBIT could not recover pending background tasks.\n");
