@@ -227,6 +227,7 @@ export async function handleExportJob(rawData: unknown): Promise<void> {
     return {
       kind: "ready" as const,
       record,
+      selection: selection.data,
       memories: memories.rows,
       sources: sourceRows.rows,
     };
@@ -269,8 +270,8 @@ export async function handleExportJob(rawData: unknown): Promise<void> {
            AND ($1::boolean = true OR id = ANY($2::uuid[]))
          ORDER BY category ASC, created_at ASC, id ASC
          FOR SHARE`,
-        [snapshot.record.selection && (snapshot.record.selection as { mode?: string }).mode === "all_confirmed",
-         ((snapshot.record.selection as { memoryIds?: string[] }).memoryIds ?? [])],
+        [snapshot.selection.mode === "all_confirmed",
+         snapshot.selection.mode === "selected" ? snapshot.selection.memoryIds : []],
       );
 
       const currentIds = currentMemories.rows.map((memory) => memory.id);
