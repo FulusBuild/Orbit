@@ -1,3 +1,4 @@
+import { createHash, randomUUID } from "node:crypto";
 import { createOpenAICompatibleExtractor, estimateTokenCostMicroUsd, ExtractionError, type MemoryCandidate } from "@orbit/ai";
 import { createMemoryDedupeKey, normalizeMemoryContent, withUser } from "@orbit/db";
 import { PgBoss } from "pg-boss";
@@ -237,6 +238,10 @@ async function ensurePassages(input: ProcessInput): Promise<ProcessInput | null>
       "SELECT 1 FROM orbit.ai_processing_consents " +
       "WHERE consent_version = 'ai-processing-v1' AND revoked_at IS NULL LIMIT 1",
     );
+    const globalControl = await db.query<{ circuit_open: boolean }>(
+      "SELECT circuit_open FROM orbit.ai_global_usage WHERE singleton = true LIMIT 1",
+    );
+    if (globalControl.rowCount !== 1 || globalControl.rows[0].circuit_open) return false;
     if (consent.rowCount !== 1) {
       await db.query(
         "UPDATE orbit.processing_attempts SET status = 'failed', error_code = 'AI_CONSENT_MISSING', updated_at = now() WHERE id = $1::uuid",
