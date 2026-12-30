@@ -208,12 +208,14 @@ async function prepareAttempt(input: ProcessInput): Promise<
 
 async function markFailure(input: ProcessInput, errorCode: string): Promise<void> {
   await withUser(workerPool, input.userId, async (db) => {
-    await db.query(
-      `INSERT INTO orbit.ai_usage
-         (user_id, provider_key, model_key, outcome, input_tokens, output_tokens)
-       VALUES (orbit.current_user_id(), 'openai_compatible', $1, 'failed', 0, 0)`,
-      [env.AI_MODEL],
-    );
+    if (aiConfigured) {
+      await db.query(
+        `INSERT INTO orbit.ai_usage
+           (user_id, provider_key, model_key, outcome, input_tokens, output_tokens)
+         VALUES (orbit.current_user_id(), 'openai_compatible', $1, 'failed', 0, 0)`,
+        [env.AI_MODEL ?? "unconfigured"],
+      );
+    }
     await db.query(
       `UPDATE orbit.processing_attempts
        SET status = 'failed', error_code = $2, updated_at = now()
