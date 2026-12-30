@@ -6,6 +6,7 @@ import { authClient } from "./lib/auth-client";
 
 type Section = "Home" | "Memories" | "Import" | "Settings";
 type MemoryStatus = "candidate" | "confirmed" | "rejected";
+type ImportStatus = "uploaded" | "processing" | "ready_for_review" | "partially_completed" | "failed";
 type Memory = {
   id: string;
   content: string;
@@ -35,6 +36,13 @@ export default function HomePage() {
   const [editingContent, setEditingContent] = useState("");
   const [saving, setSaving] = useState(false);
   const [refreshKey, setRefreshKey] = useState(0);
+  const [importTitle, setImportTitle] = useState("");
+  const [importText, setImportText] = useState("");
+  const [aiConsent, setAiConsent] = useState(false);
+  const [importSaving, setImportSaving] = useState(false);
+  const [activeImportId, setActiveImportId] = useState<string | null>(null);
+  const [importStatus, setImportStatus] = useState<ImportStatus | null>(null);
+  const [importStatusMessage, setImportStatusMessage] = useState("");
 
   useEffect(() => {
     if (!user?.id) {
@@ -66,6 +74,51 @@ export default function HomePage() {
     return () => controller.abort();
   }, [user?.id, query, refreshKey]);
 
+  useEffect(() => {
+    if (!user?.id || !activeImportId) return;
+
+    let cancelled = false;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+
+    const poll = async () => {
+      try {
+        const response = await fetch(API_URL + "/v1/imports/" + activeImportId, {
+          credentials: "include",
+          cache: "no-store",
+        });
+        if (!response.ok) throw new Error("We couldn't check the import status.");
+        const result = await response.json() as {
+          import: { status: ImportStatus; message: string | null };
+        };
+        if (cancelled) return;
+
+        setImportStatus(result.import.status);
+        setImportStatusMessage(result.import.message ?? "");
+        if (result.import.status === "ready_for_review") {
+          setRefreshKey((value) => value + 1);
+          setNotice("Your information is organised. Review the suggestions before saving them.");
+          return;
+        }
+        if (result.import.status === "failed") {
+          setNotice(result.import.message ?? "ORBIT couldn't finish this import.");
+          return;
+        }
+        timer = setTimeout(() => void poll(), 3_000);
+      } catch (error) {
+        if (!cancelled) {
+          setImportStatusMessage(error instanceof Error ? error.message : "Import status is unavailable.");
+          timer = setTimeout(() => void poll(), 5_000);
+        }
+      }
+    };
+
+    void poll();
+    return () => {
+      cancelled = true;
+      if (timer) clearTimeout(timer);
+    };
+  }, [user?.id, activeImportId]);
+
   const savedCount = useMemo(() => memories.filter((item) => item.status === "confirmed").length, [memories]);
   const reviewCount = useMemo(() => memories.filter((item) => item.status === "candidate").length, [memories]);
 
@@ -92,6 +145,50 @@ export default function HomePage() {
       setNotice(error instanceof Error ? error.message : "We couldn't save that memory.");
     } finally {
       setSaving(false);
+    }
+  }
+
+  async function submitTextImport(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!importText.trim() || !aiConsent) return;
+    setImportSaving(true);
+    setNotice("");
+    setImportStatusMessage("");
+    setImportStatus(null);
+    setActiveImportId(null);
+
+    try {
+      const response = await fetch(API_URL + "/v1/imports/text", {
+        method: "POST",
+        credentials: "include",
+        headers: {
+          "Content-Type": "application/json",
+          "Idempotency-Key": crypto.randomUUID(),
+        },
+        body: JSON.stringify({
+          title: importTitle.trim() || undefined,
+          text: importText,
+          confirmAiProcessing: true,
+        }),
+      });
+      const result = await response.json() as {
+        error?: string;
+        import?: { id: string; status: ImportStatus };
+        message?: string;
+      };
+      if (!response.ok) throw new Error(result.error ?? "We couldn't import this text.");
+      if (!result.import) throw new Error("The import was accepted but no status was returned.");
+
+      setActiveImportId(result.import.id);
+      setImportStatus(result.import.status);
+      setImportText("");
+      setImportTitle("");
+      setAiConsent(false);
+      setNotice(result.message ?? "Your text was received.");
+    } catch (error) {
+      setNotice(error instanceof Error ? error.message : "We couldn't import this text.");
+    } finally {
+      setImportSaving(false);
     }
   }
 
@@ -207,21 +304,34 @@ export default function HomePage() {
         {section === "Import" && <>
           <div className="page-intro"><p className="eyebrow">BRING IT TOGETHER</p><h1>Bring something in.</h1><p className="intro">Start with a thought, a passage or something you want to remember.</p></div>
           <div className="import-grid">
-            <div className="panel">
-              <div className="action-icon">↥</div><h2>Upload a file</h2>
-              <p>Document and conversation imports are being built. You will be able to bring supported files here.</p>
-              <button className="primary-button" disabled>Document import · Coming next</button>
-            </div>
+            <form className="panel" onSubmit={submitTextImport}>
+              <div className="action-icon">✎</div><h2>Paste text</h2>
+              <p>Bring in a passage or conversation. ORBIT will suggest useful memories for you to review.</p>
+              <label className="field-label" htmlFor="import-title">Give it a name <span>(optional)</span></label>
+              <input className="plain-input" id="import-title" value={importTitle} onChange={(event) => setImportTitle(event.target.value)} placeholder="For example, Planning notes" maxLength={160}/>
+              <label className="field-label" htmlFor="import-text">Your text</label>
+              <textarea id="import-text" value={importText} onChange={(event) => setImportText(event.target.value)} placeholder="Paste something you want ORBIT to organise..." rows={8} maxLength={24000} required/>
+              <label className="consent-row">
+                <input type="checkbox" checked={aiConsent} onChange={(event) => setAiConsent(event.target.checked)}/>
+                <span>I understand that ORBIT will send this text to its external AI provider to suggest memories. ORBIT is not end-to-end encrypted. I have reviewed the <a href="/privacy" target="_blank" rel="noreferrer">privacy explanation</a>.</span>
+              </label>
+              <button className="primary-button" disabled={importSaving || !importText.trim() || !aiConsent}>{importSaving ? "Sending..." : "Organise this text"}</button>
+              {importStatus && <div className="import-status" role="status"><strong>{importStatus === "ready_for_review" ? "Ready for review" : importStatus === "failed" ? "Import needs attention" : "Organising your information"}</strong><span>{importStatusMessage || (importStatus === "ready_for_review" ? "Your suggestions are ready in Memories." : "You can leave this screen while ORBIT works.")}</span></div>}
+            </form>
             <form className="panel" onSubmit={createMemory}>
-              <div className="action-icon">✎</div><h2>Create a memory</h2>
-              <p>Write down something you want ORBIT to keep. You can edit or delete it later.</p>
+              <div className="action-icon">＋</div><h2>Create a memory</h2>
+              <p>Save a useful detail directly, in your own words. You stay in control of what is kept.</p>
               <textarea value={draft} onChange={(event) => setDraft(event.target.value)} placeholder="Write something important to you..." rows={6} maxLength={10000} required/>
               <label className="field-label" htmlFor="memory-category">Category</label>
               <select id="memory-category" value={category} onChange={(event) => setCategory(event.target.value)}>{CATEGORIES.map((item) => <option key={item}>{item}</option>)}</select>
               <button className="primary-button" disabled={saving || !draft.trim()}>{saving ? "Saving..." : "Save memory"}</button>
             </form>
           </div>
-          <p className="privacy-explainer">Manual memories are saved to your ORBIT account. Automatic document extraction using an external AI provider has not been enabled yet.</p>
+          <div className="panel">
+            <div className="action-icon">↥</div><h2>Document imports</h2>
+            <p>Uploading PDF, DOCX, Markdown and conversation export files is the next import capability. Pasted text and manual memories are available now when the hosted AI service is configured.</p>
+            <button className="primary-button" disabled>File upload · Coming next</button>
+          </div>
         </>}
 
         {section === "Settings" && <>
