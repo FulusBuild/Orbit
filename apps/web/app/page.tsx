@@ -648,6 +648,14 @@ export default function HomePage() {
             <p>Uploading PDF, DOCX, Markdown and conversation export files is the next import capability. Pasted text and manual memories are available now when the hosted AI service is configured.</p>
             <button className="primary-button" disabled>File upload · Coming next</button>
           </div>
+          <div className="panel import-history">
+            <div className="section-heading"><div><p className="eyebrow">YOUR SOURCES</p><h2>Recent imports</h2></div></div>
+            {imports.length === 0 ? <p className="empty-state">Your import history will appear here.</p> : imports.map((item) => <div className="import-history-row" key={item.id}>
+              <div><strong>{item.title}</strong><small>{new Date(item.createdAt).toLocaleString()} · {item.sourceCount} source{item.sourceCount === 1 ? "" : "s"}</small></div>
+              <span className={"status-pill " + (item.status === "ready_for_review" ? "status-confirmed" : item.status === "failed" ? "status-rejected" : "status-candidate")}>{item.status === "ready_for_review" ? "Ready for review" : item.status === "failed" ? "Failed" : item.status === "processing" ? "Processing" : item.status}</span>
+              <button className="quiet-action danger-action" onClick={() => void deleteImport(item.id)}>Delete</button>
+            </div>)}
+          </div>
         </>}
 
         {section === "Settings" && <>
@@ -674,6 +682,10 @@ function MemoryList(props: {
   selectable?: boolean;
   selectedIds?: string[];
   onToggleSelection?: (id: string) => void;
+  reviewSelectable?: boolean;
+  selectedReviewIds?: string[];
+  onToggleReviewSelection?: (id: string) => void;
+  onViewSource?: (source: MemorySource) => void;
 }) {
   if (props.memories.length === 0) return <div className="empty-state">No memories found.</div>;
   return (
@@ -682,6 +694,7 @@ function MemoryList(props: {
         <article className="memory-row" key={memory.id}>
           <div className="memory-category-wrap">
             {props.selectable && memory.status === "confirmed" && <input type="checkbox" className="memory-select" checked={props.selectedIds?.includes(memory.id) ?? false} onChange={() => props.onToggleSelection?.(memory.id)} aria-label={"Select memory: " + memory.content.slice(0, 80)}/>}
+            {props.reviewSelectable && memory.status === "candidate" && <input type="checkbox" className="memory-select" checked={props.selectedReviewIds?.includes(memory.id) ?? false} onChange={() => props.onToggleReviewSelection?.(memory.id)} aria-label={"Select suggestion: " + memory.content.slice(0, 80)}/>}
             <span className="memory-category">{memory.category}</span>
           </div>
           <div className="memory-copy">
@@ -691,6 +704,7 @@ function MemoryList(props: {
             </> : <>
               <p>{memory.content}</p>
               <small>{memory.origin === "user_written" ? "Written by you" : "Suggested from your information"} · {new Date(memory.created_at).toLocaleDateString()}</small>
+              {memory.sources && memory.sources.length > 0 && <div className="memory-source-links"><span>From</span>{memory.sources.map((source) => <button key={source.passageId} onClick={() => props.onViewSource?.(source)}>{source.title}</button>)}</div>}
             </>}
           </div>
           <div className="memory-side">
