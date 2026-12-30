@@ -38,6 +38,23 @@ test("extracts schema-valid candidates and returns token usage", async () => {
   assert.equal(result.provider, "openai_compatible");
 });
 
+
+test("rejects provider responses without token accounting", async () => {
+  const extractor = createOpenAICompatibleExtractor({
+    baseUrl: "https://api.example.test/v1",
+    apiKey: "secret-test-key",
+    model: "test-model",
+    production: true,
+  }, mockResponse({
+    choices: [{ message: { content: JSON.stringify({ candidates: [candidate] }) }, finish_reason: "stop" }],
+  }));
+
+  await assert.rejects(
+    extractor.extract([{ id: passageId, text: "I prefer simple tools." }]),
+    (error: unknown) => error instanceof ExtractionError && error.code === "invalid_response",
+  );
+});
+
 test("rejects provenance IDs that were not in the input", async () => {
   const extractor = createOpenAICompatibleExtractor({
     baseUrl: "https://api.example.test/v1",
