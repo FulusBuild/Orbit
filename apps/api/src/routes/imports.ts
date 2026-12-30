@@ -443,9 +443,6 @@ export async function registerImportRoutes(app: FastifyInstance): Promise<void> 
           attemptId: attempt.rows[0].id,
           userId: session.user.id,
           importId,
-          sourceId: attempt.rows[0].payload.sourceId,
-          passageIds: attempt.rows[0].payload.passageIds,
-          extractorVersion: EXTRACTOR_VERSION,
         } satisfies ExtractionJob,
       };
     });
