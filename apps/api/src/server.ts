@@ -7,6 +7,7 @@ import { appPool } from "./database.js";
 import { aiDisclosure, env } from "./env.js";
 import { registerMemoryRoutes } from "./routes/memories.js";
 import { registerImportRoutes } from "./routes/imports.js";
+import { registerExportRoutes } from "./routes/exports.js";
 import { startQueue, stopQueue } from "./queue.js";
 
 const app = Fastify({
@@ -80,6 +81,7 @@ app.get("/v1/me", async (request, reply) => {
 
 await registerMemoryRoutes(app);
 await registerImportRoutes(app);
+await registerExportRoutes(app);
 
 try {
   await startQueue();
