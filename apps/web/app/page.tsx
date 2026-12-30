@@ -346,7 +346,7 @@ export default function HomePage() {
       const response = await fetch(API_URL + "/v1/imports/file", {
         method: "POST",
         credentials: "include",
-        headers: { "Idempotency-Key": crypto.randomUUID() },
+        headers: { "Idempotency-Key": crypto.randomUUID(), "X-ORBIT-AI-Consent": "true" },
         body: form,
       });
       const result = await response.json() as {
