@@ -48,6 +48,8 @@ BEGIN
     'worker must write provider usage accounting';
   ASSERT has_column_privilege('orbit_worker','orbit.ai_usage','outcome','UPDATE'),
     'worker must finalise AI usage reservations';
+  ASSERT has_column_privilege('orbit_worker','orbit.ai_usage','estimated_cost_microusd','UPDATE'),
+    'worker must reconcile actual AI cost';
   ASSERT NOT has_column_privilege('orbit_api','orbit.ai_usage','outcome','UPDATE'),
     'API must not alter AI usage accounting';
   ASSERT has_table_privilege('orbit_api','orbit.ai_global_usage','SELECT'),
