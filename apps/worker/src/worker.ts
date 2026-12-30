@@ -212,9 +212,12 @@ async function prepareAttempt(input: ProcessInput): Promise<
     );
     if (globalUsage.rowCount !== 1) throw new Error("AI_GLOBAL_LIMIT_ROW_MISSING");
 
+    const estimatedCostMicroUsd = estimateCostMicroUsd(estimatedInputTokens, env.AI_MAX_OUTPUT_TOKENS);
     const globalLimitReached =
       globalUsage.rows[0].request_count >= env.AI_GLOBAL_MAX_DAILY_REQUESTS ||
-      globalUsage.rows[0].input_tokens + estimatedInputTokens > env.AI_GLOBAL_MAX_DAILY_INPUT_TOKENS;
+      globalUsage.rows[0].input_tokens + estimatedInputTokens > env.AI_GLOBAL_MAX_DAILY_INPUT_TOKENS ||
+      BigInt(globalUsage.rows[0].estimated_cost_microusd) + estimatedCostMicroUsd >
+        BigInt(env.AI_GLOBAL_MAX_DAILY_COST_MICROUSD ?? 0);
     if (globalUsage.rows[0].circuit_open || globalLimitReached) {
       const errorCode = globalUsage.rows[0].circuit_open
         ? "AI_GLOBAL_CIRCUIT_OPEN"
