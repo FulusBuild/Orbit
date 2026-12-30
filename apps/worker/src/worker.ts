@@ -546,6 +546,20 @@ async function releaseUnsentReservation(
   }, { ensureOwner: false });
 }
 
+async function markParseFailure(input: ProcessInput, errorCode: string): Promise<void> {
+  await withUser(workerPool, input.userId, async (db) => {
+    await db.query(
+      "UPDATE orbit.processing_attempts SET status = 'failed', error_code = $2, updated_at = now() " +
+      "WHERE id = $1::uuid AND status <> 'cancelled'",
+      [input.attemptId, errorCode],
+    );
+    await db.query(
+      "UPDATE orbit.imports SET status = 'failed', error_code = $2, updated_at = now() WHERE id = $1::uuid",
+      [input.importId, errorCode],
+    );
+  }, { ensureOwner: false });
+}
+
 async function persistCandidates(
   input: ProcessInput,
   candidates: MemoryCandidate[],
@@ -692,11 +706,24 @@ async function handleJob(rawData: unknown): Promise<void> {
     return;
   }
 
-  const prepared = await prepareAttempt(input);
+  let preparedInput: ProcessInput | null;
+  try {
+    preparedInput = await ensurePassages(input);
+  } catch {
+    try {
+      await markParseFailure(input, "DOCUMENT_PARSE_FAILED");
+    } catch {
+      // A source may have been deleted while parsing. Preserve queue safety.
+    }
+    throw new Error("SOURCE_PARSING_FAILED");
+  }
+  if (!preparedInput) return;
+
+  const prepared = await prepareAttempt(preparedInput);
   if (prepared.kind !== "ready") return;
 
   try {
-    const stillAllowed = await withUser(workerPool, input.userId, async (db) => {
+    const stillAllowed = await withUser(workerPool, preparedInput.userId, async (db) => {
       const result = await db.query(
         "SELECT 1 FROM orbit.processing_attempts a " +
         "JOIN orbit.ai_processing_consents c ON c.user_id = a.user_id " +
@@ -704,13 +731,13 @@ async function handleJob(rawData: unknown): Promise<void> {
         "WHERE a.id = $1::uuid AND a.status = 'running' AND c.revoked_at IS NULL " +
         "AND NOT EXISTS (SELECT 1 FROM orbit.ai_global_usage WHERE singleton = true AND circuit_open = true) " +
         "LIMIT 1",
-        [input.attemptId],
+        [preparedInput.attemptId],
       );
       return result.rowCount === 1;
     }, { ensureOwner: false });
     if (!stillAllowed) {
       await releaseUnsentReservation(
-        input,
+        preparedInput,
         prepared.usageId,
         prepared.estimatedInputTokens,
         prepared.estimatedCostMicroUsd,
@@ -722,13 +749,21 @@ async function handleJob(rawData: unknown): Promise<void> {
     const result = await extractor.extract(
       prepared.passages.map((passage) => ({ id: passage.id, text: passage.text_excerpt })),
     );
-    await persistCandidates(input, result.candidates, result.usage, prepared.usageId, prepared.estimatedInputTokens, prepared.estimatedCostMicroUsd, prepared.reservationDay);
+    await persistCandidates(
+      preparedInput,
+      result.candidates,
+      result.usage,
+      prepared.usageId,
+      prepared.estimatedInputTokens,
+      prepared.estimatedCostMicroUsd,
+      prepared.reservationDay,
+    );
   } catch (error) {
     const errorCode = error instanceof ExtractionError
-      ? `AI_${error.code.toUpperCase()}`
+      ? "AI_" + error.code.toUpperCase()
       : "AI_PROCESSING_FAILED";
     try {
-      await markFailure(input, errorCode, prepared.usageId);
+      await markFailure(preparedInput, errorCode, prepared.usageId);
     } catch {
       // Preserve the queue retry if recording the attempt failure also fails.
     }
