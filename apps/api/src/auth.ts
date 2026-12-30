@@ -1,6 +1,9 @@
 import { betterAuth } from "better-auth";
 import { PostgresDialect } from "kysely";
 import { Pool } from "pg";
+import { withUser } from "@orbit/db";
+import { appPool } from "./database.js";
+import { enqueueAccountDeletion } from "./queue.js";
 import { env } from "./env.js";
 import { sendAuthEmail } from "./email.js";
 
@@ -30,6 +33,41 @@ export const auth = betterAuth({
       "/sign-in/email": { window: 60, max: 5 },
       "/sign-up/email": { window: 3600, max: 5 },
       "/request-password-reset": { window: 3600, max: 3 },
+    },
+  },
+  user: {
+    deleteUser: {
+      enabled: true,
+      beforeDelete: async (user) => {
+        // Record intent durably before Better Auth removes the identity.
+        // The worker will not act until afterDelete marks the job queued.
+        await withUser(appPool, user.id, async (db) => {
+          await db.query(
+            "INSERT INTO orbit.account_deletion_jobs (user_id, status) " +
+            "VALUES (orbit.current_user_id(), 'pending_auth_delete') " +
+            "ON CONFLICT (user_id) WHERE status <> 'completed' " +
+            "DO UPDATE SET updated_at = now()",
+          );
+        });
+      },
+      afterDelete: async (user) => {
+        const jobs = await withUser(appPool, user.id, async (db) =>
+          db.query<{ id: string }>(
+            "UPDATE orbit.account_deletion_jobs SET status = 'queued', error_code = NULL, updated_at = now() " +
+            "WHERE user_id = orbit.current_user_id() AND status = 'pending_auth_delete' " +
+            "RETURNING id",
+          ),
+        );
+        const deletionId = jobs.rows[0]?.id;
+        if (deletionId) {
+          try {
+            await enqueueAccountDeletion({ deletionId, userId: user.id });
+          } catch {
+            // The durable account_deletion_jobs row is recovered by the worker.
+            process.stderr.write("ORBIT account deletion dispatch is pending.\\n");
+          }
+        }
+      },
     },
   },
   emailAndPassword: {
