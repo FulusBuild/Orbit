@@ -246,6 +246,20 @@ async function ensurePassages(input: ProcessInput): Promise<ProcessInput | null>
       "SELECT 1 FROM orbit.ai_processing_consents " +
       "WHERE consent_version = 'ai-processing-v1' AND revoked_at IS NULL LIMIT 1",
     );
+    const globalControl = await db.query<{ circuit_open: boolean }>(
+      "SELECT circuit_open FROM orbit.ai_global_usage WHERE singleton = true LIMIT 1",
+    );
+    if (globalControl.rowCount !== 1 || globalControl.rows[0].circuit_open) {
+      await db.query(
+        "UPDATE orbit.processing_attempts SET status = 'failed', error_code = 'AI_GLOBAL_CIRCUIT_OPEN', updated_at = now() WHERE id = $1::uuid",
+        [input.attemptId],
+      );
+      await db.query(
+        "UPDATE orbit.imports SET status = 'failed', error_code = 'AI_GLOBAL_CIRCUIT_OPEN', updated_at = now() WHERE id = $1::uuid",
+        [input.importId],
+      );
+      return false;
+    }
     if (consent.rowCount !== 1) {
       await db.query(
         "UPDATE orbit.processing_attempts SET status = 'failed', error_code = 'AI_CONSENT_MISSING', updated_at = now() WHERE id = $1::uuid",
@@ -285,13 +299,29 @@ async function ensurePassages(input: ProcessInput): Promise<ProcessInput | null>
       "SELECT 1 FROM orbit.ai_processing_consents " +
       "WHERE consent_version = 'ai-processing-v1' AND revoked_at IS NULL LIMIT 1",
     );
-    if (consent.rowCount !== 1) return null;
+    if (consent.rowCount !== 1) {
+      await db.query(
+        "UPDATE orbit.processing_attempts SET status = 'cancelled', error_code = 'AI_CONSENT_REVOKED', updated_at = now() WHERE id = $1::uuid",
+        [input.attemptId],
+      );
+      await db.query(
+        "UPDATE orbit.imports SET status = 'failed', error_code = 'AI_CONSENT_REVOKED', updated_at = now() WHERE id = $1::uuid",
+        [input.importId],
+      );
+      return null;
+    }
 
     const source = await db.query(
       "SELECT 1 FROM orbit.sources WHERE id = $1::uuid AND import_id = $2::uuid LIMIT 1",
       [input.sourceId, input.importId],
     );
-    if (source.rowCount !== 1) return null;
+    if (source.rowCount !== 1) {
+      await db.query(
+        "UPDATE orbit.processing_attempts SET status = 'cancelled', error_code = 'SOURCE_DELETED', updated_at = now() WHERE id = $1::uuid",
+        [input.attemptId],
+      );
+      return null;
+    }
 
     const passageIds: string[] = [];
     for (const passage of passages) {
