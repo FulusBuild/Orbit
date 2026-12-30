@@ -99,9 +99,8 @@ export function createOpenAICompatibleExtractor(
 
       const controller = new AbortController();
       const timeout = setTimeout(() => controller.abort(), timeoutMs);
-      let response: Response;
       try {
-        response = await fetchImplementation(new URL("chat/completions", baseUrl), {
+        const response = await fetchImplementation(new URL("chat/completions", baseUrl), {
           method: "POST",
           headers: {
             authorization: `Bearer ${config.apiKey}`,
@@ -137,21 +136,32 @@ export function createOpenAICompatibleExtractor(
             ],
           }),
         });
-      } catch {
+
+        if (response.status === 429) throw new ExtractionError("rate_limited");
+        if (!response.ok) throw new ExtractionError("provider_error");
+
+        let payload: unknown;
+        try {
+          payload = await response.json();
+        } catch {
+          throw new ExtractionError("invalid_response");
+        }
+
+        return {
+          candidates: validated.data.candidates,
+          usage: {
+            inputTokens: completion.data.usage?.prompt_tokens ?? 0,
+            outputTokens: completion.data.usage?.completion_tokens ?? 0,
+          },
+          provider: "openai_compatible",
+          model: config.model,
+        };
+      } catch (error) {
         if (controller.signal.aborted) throw new ExtractionError("timeout");
+        if (error instanceof ExtractionError) throw error;
         throw new ExtractionError("provider_error");
       } finally {
         clearTimeout(timeout);
-      }
-
-      if (response.status === 429) throw new ExtractionError("rate_limited");
-      if (!response.ok) throw new ExtractionError("provider_error");
-
-      let payload: unknown;
-      try {
-        payload = await response.json();
-      } catch {
-        throw new ExtractionError("invalid_response");
       }
 
       const completion = z.object({
