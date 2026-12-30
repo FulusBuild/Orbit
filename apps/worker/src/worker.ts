@@ -1,4 +1,4 @@
-import { createOpenAICompatibleExtractor, ExtractionError, type MemoryCandidate } from "@orbit/ai";
+import { createOpenAICompatibleExtractor, estimateTokenCostMicroUsd, ExtractionError, type MemoryCandidate } from "@orbit/ai";
 import { createMemoryDedupeKey, withUser } from "@orbit/db";
 import { PgBoss } from "pg-boss";
 import { z } from "zod";
@@ -97,10 +97,10 @@ async function readTrustedAttempt(input: z.infer<typeof jobSchema>): Promise<Pro
 }
 
 function estimateCostMicroUsd(inputTokens: number, outputTokens: number): bigint {
-  const inputRate = BigInt(env.AI_INPUT_COST_MICROUSD_PER_MILLION_TOKENS ?? 0);
-  const outputRate = BigInt(env.AI_OUTPUT_COST_MICROUSD_PER_MILLION_TOKENS ?? 0);
-  const numerator = BigInt(inputTokens) * inputRate + BigInt(outputTokens) * outputRate;
-  return (numerator + 999_999n) / 1_000_000n;
+  return estimateTokenCostMicroUsd(inputTokens, outputTokens, {
+    inputMicroUsdPerMillionTokens: env.AI_INPUT_COST_MICROUSD_PER_MILLION_TOKENS ?? 0,
+    outputMicroUsdPerMillionTokens: env.AI_OUTPUT_COST_MICROUSD_PER_MILLION_TOKENS ?? 0,
+  });
 }
 async function prepareAttempt(input: ProcessInput): Promise<
   | { kind: "ready"; passages: PassageRecord[]; estimatedInputTokens: number; usageId: string; reservationDay: string; estimatedCostMicroUsd: string }
