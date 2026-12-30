@@ -1,9 +1,10 @@
-import { createOpenAICompatibleExtractor, ExtractionError } from "@orbit/ai";
+import { createOpenAICompatibleExtractor, ExtractionError, type MemoryCandidate } from "@orbit/ai";
 import { createMemoryDedupeKey, withUser } from "@orbit/db";
 import { PgBoss } from "pg-boss";
 import { z } from "zod";
 import { workerPool } from "./database.js";
-import { env } from "./env.js";
+import { aiConfigured, env } from "./env.js";
+import { handleExportJob, handleExportPurgeJob, recoverExportJobs } from "./exports.js";
 
 const QUEUE_NAME = "orbit-extract-memories";
 const jobSchema = z.object({
@@ -12,15 +13,17 @@ const jobSchema = z.object({
   importId: z.string().uuid(),
 }).strict();
 
-const extractor = createOpenAICompatibleExtractor({
-  baseUrl: env.AI_API_BASE_URL,
-  apiKey: env.AI_API_KEY,
-  model: env.AI_MODEL,
-  timeoutMs: env.AI_TIMEOUT_MS,
-  maxOutputTokens: env.AI_MAX_OUTPUT_TOKENS,
-  maxInputCharacters: env.AI_MAX_INPUT_CHARACTERS,
-  production: env.NODE_ENV === "production",
-});
+const extractor = aiConfigured
+  ? createOpenAICompatibleExtractor({
+      baseUrl: env.AI_API_BASE_URL!,
+      apiKey: env.AI_API_KEY!,
+      model: env.AI_MODEL!,
+      timeoutMs: env.AI_TIMEOUT_MS,
+      maxOutputTokens: env.AI_MAX_OUTPUT_TOKENS,
+      maxInputCharacters: env.AI_MAX_INPUT_CHARACTERS,
+      production: env.NODE_ENV === "production",
+    })
+  : null;
 
 const boss = new PgBoss({
   connectionString: env.QUEUE_DATABASE_URL,
@@ -95,16 +98,20 @@ async function readTrustedAttempt(input: z.infer<typeof jobSchema>): Promise<Pro
 
 async function prepareAttempt(input: ProcessInput): Promise<
   | { kind: "ready"; passages: PassageRecord[]; estimatedInputTokens: number }
-  | { kind: "already_done" | "consent_missing" | "daily_limit" }
+  | { kind: "already_done" | "busy" | "consent_missing" | "daily_limit" }
 > {
   return withUser(workerPool, input.userId, async (db) => {
     const attempt = await db.query<{ status: string }>(
       `SELECT status FROM orbit.processing_attempts
-       WHERE id = $1::uuid AND import_id = $2::uuid`,
+       WHERE id = $1::uuid AND import_id = $2::uuid
+       FOR UPDATE`,
       [input.attemptId, input.importId],
     );
     if (attempt.rowCount !== 1 || attempt.rows[0].status === "completed") {
       return { kind: "already_done" as const };
+    }
+    if (attempt.rows[0].status === "running") {
+      return { kind: "busy" as const };
     }
 
     const consent = await db.query(
@@ -164,7 +171,7 @@ async function prepareAttempt(input: ProcessInput): Promise<
         `INSERT INTO orbit.ai_usage
            (user_id, provider_key, model_key, outcome, input_tokens, output_tokens)
          VALUES (orbit.current_user_id(), 'openai_compatible', $1, 'limited', 0, 0)`,
-        [env.AI_MODEL],
+        [env.AI_MODEL ?? "unconfigured"],
       );
       await db.query(
         `UPDATE orbit.processing_attempts
@@ -224,7 +231,7 @@ async function markFailure(input: ProcessInput, errorCode: string): Promise<void
 
 async function persistCandidates(
   input: ProcessInput,
-  candidates: Awaited<ReturnType<typeof extractor.extract>>["candidates"],
+  candidates: MemoryCandidate[],
   usage: { inputTokens: number; outputTokens: number },
 ): Promise<void> {
   await withUser(workerPool, input.userId, async (db) => {
@@ -313,6 +320,11 @@ async function handleJob(rawData: unknown): Promise<void> {
   const input = await readTrustedAttempt(parsed.data);
   if (!input) return;
 
+  if (!extractor) {
+    await markFailure(input, "AI_NOT_CONFIGURED");
+    return;
+  }
+
   const prepared = await prepareAttempt(input);
   if (prepared.kind !== "ready") return;
 
@@ -339,6 +351,7 @@ async function recoverQueuedAttempts(): Promise<void> {
     `SELECT id, user_id, import_id, extractor_version, status, payload
      FROM orbit.processing_attempts
      WHERE status = 'queued'
+        OR (status = 'running' AND updated_at < now() - interval '15 minutes')
      ORDER BY created_at ASC
      LIMIT 100`,
   );
@@ -364,16 +377,30 @@ async function recoverQueuedAttempts(): Promise<void> {
       continue;
     }
 
-    await boss.send(QUEUE_NAME, {
-      attemptId: attempt.id,
-      userId: attempt.user_id,
-      importId: attempt.import_id,
-    }, {
-      id: attempt.id,
-      retryLimit: 4,
-      retryDelay: 30,
-      retryBackoff: true,
-    });
+    const canRequeue = await withUser(workerPool, attempt.user_id, async (db) => {
+      const result = await db.query(
+        `UPDATE orbit.processing_attempts
+         SET status = 'queued', updated_at = now()
+         WHERE id = $1::uuid
+           AND (status = 'queued' OR (status = 'running' AND updated_at < now() - interval '15 minutes'))
+         RETURNING id`,
+        [attempt.id],
+      );
+      return result.rowCount === 1;
+    }, { ensureOwner: false });
+
+    if (canRequeue) {
+      await boss.send(QUEUE_NAME, {
+        attemptId: attempt.id,
+        userId: attempt.user_id,
+        importId: attempt.import_id,
+      }, {
+        id: attempt.id,
+        retryLimit: 4,
+        retryDelay: 30,
+        retryBackoff: true,
+      });
+    }
   }
 }
 
@@ -383,10 +410,18 @@ async function main(): Promise<void> {
     await handleJob(job.data);
   });
 
+  await boss.work("orbit-export-context", { localConcurrency: 1 }, async ([job]) => {
+    await handleExportJob(job.data);
+  });
+  await boss.work("orbit-purge-export", { localConcurrency: 1 }, async ([job]) => {
+    await handleExportPurgeJob(job.data);
+  });
+
   await recoverQueuedAttempts();
+  await recoverExportJobs(boss);
   const recoveryTimer = setInterval(() => {
-    void recoverQueuedAttempts().catch(() => {
-      process.stderr.write("ORBIT could not recover pending import tasks.\n");
+    void Promise.all([recoverQueuedAttempts(), recoverExportJobs(boss)]).catch(() => {
+      process.stderr.write("ORBIT could not recover pending background tasks.\n");
     });
   }, 30_000);
   recoveryTimer.unref();
