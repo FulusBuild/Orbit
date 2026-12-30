@@ -28,6 +28,7 @@ GRANT UPDATE (cron_on, flow_on, reindex_on, monitor_backoff_on)
   ON pgboss.version TO orbit_queue;
 
 GRANT EXECUTE ON ALL FUNCTIONS IN SCHEMA pgboss TO orbit_queue;
+GRANT USAGE ON ALL TYPES IN SCHEMA pgboss TO orbit_queue;
 GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA pgboss TO orbit_queue;
 
 COMMIT;
