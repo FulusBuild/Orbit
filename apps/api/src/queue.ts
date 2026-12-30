@@ -5,9 +5,6 @@ export type ExtractionJob = {
   attemptId: string;
   userId: string;
   importId: string;
-  sourceId: string;
-  passageIds: string[];
-  extractorVersion: string;
 };
 
 export type ExportJob = {
