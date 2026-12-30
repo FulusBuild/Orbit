@@ -22,6 +22,9 @@ const schema = z.object({
   AI_MAX_DAILY_INPUT_TOKENS: z.coerce.number().int().min(1_000).max(10_000_000).default(100_000),
   AI_GLOBAL_MAX_DAILY_REQUESTS: z.coerce.number().int().min(1).max(1_000_000).default(1_000),
   AI_GLOBAL_MAX_DAILY_INPUT_TOKENS: z.coerce.number().int().min(10_000).max(100_000_000).default(1_000_000),
+  AI_INPUT_COST_MICROUSD_PER_MILLION_TOKENS: z.coerce.number().int().min(1).max(1_000_000_000).optional(),
+  AI_OUTPUT_COST_MICROUSD_PER_MILLION_TOKENS: z.coerce.number().int().min(1).max(1_000_000_000).optional(),
+  AI_GLOBAL_MAX_DAILY_COST_MICROUSD: z.coerce.number().int().min(1).max(1_000_000_000_000).optional(),
   WORKER_CONCURRENCY: z.coerce.number().int().min(1).max(8).default(2),
 }).superRefine((value, context) => {
   const aiFields = [value.AI_API_BASE_URL, value.AI_API_KEY, value.AI_MODEL];
@@ -31,6 +34,17 @@ const schema = z.object({
       code: "custom",
       path: ["AI_API_KEY"],
       message: "AI_API_BASE_URL, AI_API_KEY and AI_MODEL must be configured together.",
+    });
+  }
+  if (configured === aiFields.length && (
+    !value.AI_INPUT_COST_MICROUSD_PER_MILLION_TOKENS ||
+    !value.AI_OUTPUT_COST_MICROUSD_PER_MILLION_TOKENS ||
+    !value.AI_GLOBAL_MAX_DAILY_COST_MICROUSD
+  )) {
+    context.addIssue({
+      code: "custom",
+      path: ["AI_GLOBAL_MAX_DAILY_COST_MICROUSD"],
+      message: "Input/output token pricing and a global daily spend ceiling are required before hosted AI can be enabled.",
     });
   }
   if (value.NODE_ENV === "production" && value.AI_API_BASE_URL && new URL(value.AI_API_BASE_URL).protocol !== "https:") {
