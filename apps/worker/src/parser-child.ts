@@ -71,7 +71,7 @@ function validateDocxArchive(buffer: Buffer): void {
     }
 
     const fileName = buffer.toString("utf8", cursor + 46, cursor + 46 + fileNameLength);
-    const normalizedName = fileName.replaceAll("\\\\", "/");
+    const normalizedName = fileName.replaceAll("\\", "/");
     if (normalizedName.startsWith("/") || normalizedName.split("/").includes("..")) {
       throw new Error("DOCX_INVALID_CONTAINER");
     }
