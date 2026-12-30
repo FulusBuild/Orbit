@@ -1,6 +1,7 @@
 import { createOpenAICompatibleExtractor, estimateTokenCostMicroUsd, ExtractionError, type MemoryCandidate } from "@orbit/ai";
 import { createMemoryDedupeKey, normalizeMemoryContent, withUser } from "@orbit/db";
 import { PgBoss } from "pg-boss";
+import { spawn } from "node:child_process";
 import { z } from "zod";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -784,7 +785,10 @@ async function recoverQueuedAttempts(): Promise<void> {
   for (const attempt of pending.rows) {
     const sourceId = attempt.payload?.sourceId;
     const passageIds = attempt.payload?.passageIds;
-    if (!z.string().uuid().safeParse(sourceId).success || !z.array(z.string().uuid()).min(1).max(12).safeParse(passageIds).success) {
+    const validPassages = passageIds === undefined || (Array.isArray(passageIds) && passageIds.length === 0)
+      ? true
+      : z.array(z.string().uuid()).min(1).max(12).safeParse(passageIds).success;
+    if (!z.string().uuid().safeParse(sourceId).success || !validPassages) {
       await withUser(workerPool, attempt.user_id, async (db) => {
         await db.query(
           `UPDATE orbit.processing_attempts
