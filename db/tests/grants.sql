@@ -68,6 +68,16 @@ BEGIN
     'API must not alter purge execution status';
   ASSERT NOT has_table_privilege('orbit_worker','orbit.file_purges','INSERT'),
     'worker must not forge file purge jobs';
+  ASSERT has_table_privilege('orbit_api','orbit.account_deletion_jobs','INSERT'),
+    'API must create durable account deletion jobs';
+  ASSERT has_table_privilege('orbit_worker','orbit.account_deletion_jobs','SELECT'),
+    'worker must recover account deletion jobs';
+  ASSERT has_table_privilege('orbit_worker','orbit.account_deletion_jobs','UPDATE'),
+    'worker must complete or retry account deletion jobs';
+  ASSERT NOT has_table_privilege('orbit_api','orbit.account_deletion_jobs','SELECT'),
+    'API must not inspect global account deletion queue metadata';
+  ASSERT has_table_privilege('orbit_worker','orbit.users','DELETE'),
+    'worker must cascade-delete the user's application data after file purge';
   ASSERT NOT has_table_privilege('orbit_api','orbit.memory_tombstones','DELETE'),
     'API must not delete suppression tombstones';
 END $$;
