@@ -11,6 +11,7 @@ const schema = z.object({
   WORKER_DATABASE_URL: z.string().url(),
   QUEUE_DATABASE_URL: z.string().url(),
   ORBIT_STORAGE_DIR: z.string().min(1).optional(),
+  AI_PROCESSING_ENABLED: z.enum(["true", "false"]).default("true").transform((value) => value === "true"),
   AI_API_BASE_URL: z.string().url().optional(),
   AI_API_KEY: z.string().min(1).optional(),
   AI_MODEL: z.string().min(1).optional(),
@@ -19,6 +20,8 @@ const schema = z.object({
   AI_MAX_INPUT_CHARACTERS: z.coerce.number().int().min(1_000).max(100_000).default(24_000),
   AI_MAX_DAILY_REQUESTS: z.coerce.number().int().min(1).max(10_000).default(50),
   AI_MAX_DAILY_INPUT_TOKENS: z.coerce.number().int().min(1_000).max(10_000_000).default(100_000),
+  AI_GLOBAL_MAX_DAILY_REQUESTS: z.coerce.number().int().min(1).max(1_000_000).default(1_000),
+  AI_GLOBAL_MAX_DAILY_INPUT_TOKENS: z.coerce.number().int().min(10_000).max(100_000_000).default(1_000_000),
   WORKER_CONCURRENCY: z.coerce.number().int().min(1).max(8).default(2),
 }).superRefine((value, context) => {
   const aiFields = [value.AI_API_BASE_URL, value.AI_API_KEY, value.AI_MODEL];
@@ -46,4 +49,4 @@ if (!parsed.success) {
 }
 
 export const env = parsed.data;
-export const aiConfigured = Boolean(env.AI_API_BASE_URL && env.AI_API_KEY && env.AI_MODEL);
+export const aiConfigured = env.AI_PROCESSING_ENABLED && Boolean(env.AI_API_BASE_URL && env.AI_API_KEY && env.AI_MODEL);
