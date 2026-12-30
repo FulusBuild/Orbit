@@ -29,6 +29,8 @@ CREATE POLICY worker_queue_update ON orbit.account_deletion_jobs
   WITH CHECK (true);
 CREATE INDEX account_deletion_jobs_status_created_idx
   ON orbit.account_deletion_jobs (status, created_at);
+CREATE UNIQUE INDEX account_deletion_jobs_one_active_per_user_uq
+  ON orbit.account_deletion_jobs (user_id) WHERE status <> 'completed';
 RESET ROLE;
 
 GRANT INSERT, UPDATE ON orbit.account_deletion_jobs TO orbit_api;
