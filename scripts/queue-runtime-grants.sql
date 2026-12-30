@@ -9,7 +9,7 @@ BEGIN
     SELECT tablename
     FROM pg_tables
     WHERE schemaname = 'pgboss'
-      AND tablename <> 'bam'
+      AND tablename NOT IN ('bam', 'version')
   LOOP
     EXECUTE format(
       'GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE pgboss.%I TO orbit_queue',
@@ -27,19 +27,7 @@ GRANT SELECT ON pgboss.version TO orbit_queue;
 GRANT UPDATE (cron_on, flow_on, reindex_on, monitor_backoff_on)
   ON pgboss.version TO orbit_queue;
 
-DO $$
-DECLARE item record;
-BEGIN
-  FOR item IN
-    SELECT routine_schema, routine_name, specific_name
-    FROM information_schema.routines
-    WHERE routine_schema = 'pgboss'
-  LOOP
-    EXECUTE format(
-      'GRANT EXECUTE ON ROUTINE pgboss.%I TO orbit_queue',
-      item.routine_name
-    );
-  END LOOP;
-END $$;
+GRANT EXECUTE ON ALL FUNCTIONS IN SCHEMA pgboss TO orbit_queue;
+GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA pgboss TO orbit_queue;
 
 COMMIT;
