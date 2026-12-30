@@ -8,3 +8,6 @@ export type {
   MemoryCandidate,
   SourcePassageInput,
 } from "./provider.js";
+
+export { estimateTokenCostMicroUsd } from "./cost.js";
+export type { TokenPricing } from "./cost.js";
