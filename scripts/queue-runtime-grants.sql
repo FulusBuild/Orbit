@@ -28,7 +28,19 @@ GRANT UPDATE (cron_on, flow_on, reindex_on, monitor_backoff_on)
   ON pgboss.version TO orbit_queue;
 
 GRANT EXECUTE ON ALL FUNCTIONS IN SCHEMA pgboss TO orbit_queue;
-GRANT USAGE ON ALL TYPES IN SCHEMA pgboss TO orbit_queue;
+DO $
+DECLARE item record;
+BEGIN
+  FOR item IN
+    SELECT typname
+    FROM pg_type t
+    JOIN pg_namespace n ON n.oid = t.typnamespace
+    WHERE n.nspname = 'pgboss'
+      AND t.typtype IN ('d','e')
+  LOOP
+    EXECUTE format('GRANT USAGE ON TYPE pgboss.%I TO orbit_queue', item.typname);
+  END LOOP;
+END $;
 GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA pgboss TO orbit_queue;
 
 COMMIT;
