@@ -10,6 +10,9 @@ type ImportStatus = "uploaded" | "processing" | "ready_for_review" | "partially_
 type ExportFormat = "markdown" | "json";
 type ExportStatus = "queued" | "processing" | "completed" | "failed";
 type ExportRecord = { id: string; format: ExportFormat; status: ExportStatus; message: string | null; createdAt: string; updatedAt: string };
+type ImportRecord = { id: string; title: string; status: ImportStatus; sourceCount: number; createdAt: string; updatedAt: string | null; message: string | null };
+type MemorySource = { sourceId: string; title: string; passageId: string; locator: unknown };
+type SourcePreview = { title: string; text_excerpt: string; locator: unknown };
 type AiDisclosure = {
   enabled: boolean;
   providerName: string | null;
@@ -25,6 +28,7 @@ type Memory = {
   confidence: number | null;
   created_at: string;
   updated_at: string;
+  sources?: MemorySource[];
 };
 
 const API_URL = process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:4000";
@@ -47,6 +51,10 @@ export default function HomePage() {
   const [refreshKey, setRefreshKey] = useState(0);
   const [exportRefreshKey, setExportRefreshKey] = useState(0);
   const [exports, setExports] = useState<ExportRecord[]>([]);
+  const [imports, setImports] = useState<ImportRecord[]>([]);
+  const [importRefreshKey, setImportRefreshKey] = useState(0);
+  const [selectedCandidateIds, setSelectedCandidateIds] = useState<string[]>([]);
+  const [sourcePreview, setSourcePreview] = useState<SourcePreview | null>(null);
   const [selectedMemoryIds, setSelectedMemoryIds] = useState<string[]>([]);
   const [exportFormat, setExportFormat] = useState<ExportFormat>("markdown");
   const [exportBusy, setExportBusy] = useState(false);
@@ -111,6 +119,22 @@ export default function HomePage() {
     return () => controller.abort();
   }, [user?.id, query, refreshKey]);
 
+  useEffect(() => {
+    if (!user?.id) { setImports([]); return; }
+    const controller = new AbortController();
+    const load = async () => {
+      try {
+        const response = await fetch(API_URL + "/v1/imports", { credentials: "include", cache: "no-store", signal: controller.signal });
+        if (!response.ok) throw new Error("Unable to load import history.");
+        const result = await response.json() as { imports: ImportRecord[] };
+        setImports(result.imports);
+      } catch (error) {
+        if (error instanceof Error && error.name !== "AbortError") setNotice(error.message);
+      }
+    };
+    void load();
+    return () => controller.abort();
+  }, [user?.id, importRefreshKey]);
   useEffect(() => {
     if (!user?.id || !activeImportId) return;
 
@@ -226,6 +250,10 @@ export default function HomePage() {
     setSelectedMemoryIds((current) => current.filter((id) => confirmedIds.has(id)));
   }, [memories]);
 
+  useEffect(() => {
+    const candidateIds = new Set(memories.filter((item) => item.status === "candidate").map((item) => item.id));
+    setSelectedCandidateIds((current) => current.filter((id) => candidateIds.has(id)));
+  }, [memories]);
   const savedCount = useMemo(() => memories.filter((item) => item.status === "confirmed").length, [memories]);
   const reviewCount = useMemo(() => memories.filter((item) => item.status === "candidate").length, [memories]);
 
