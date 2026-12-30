@@ -9,7 +9,6 @@ export const authPool = new Pool({
   max: 5,
   idleTimeoutMillis: 30_000,
   connectionTimeoutMillis: 5_000,
-  application_name: "orbit-auth",
 });
 
 export const auth = betterAuth({
