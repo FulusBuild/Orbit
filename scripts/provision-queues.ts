@@ -38,6 +38,7 @@ try {
   await boss.createQueue("orbit-export-context", commonOptions);
   await boss.createQueue("orbit-purge-export", commonOptions);
   await boss.createQueue("orbit-purge-source", commonOptions);
+  await boss.createQueue("orbit-delete-account", commonOptions);
 } finally {
   if (started) await boss.stop();
 }
