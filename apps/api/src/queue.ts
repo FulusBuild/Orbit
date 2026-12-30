@@ -20,6 +20,11 @@ export type ExportPurgeJob = {
   userId: string;
 };
 
+export type SourcePurgeJob = {
+  purgeId: string;
+  userId: string;
+};
+
 export const queueBoss = env.QUEUE_DATABASE_URL
   ? new PgBoss({
       connectionString: env.QUEUE_DATABASE_URL,
@@ -55,6 +60,16 @@ export async function enqueueExport(job: ExportJob): Promise<string | null> {
   return queueBoss.send("orbit-export-context", job, {
     id: job.exportId,
     retryLimit: 4,
+    retryDelay: 30,
+    retryBackoff: true,
+  });
+}
+
+export async function enqueueSourcePurge(job: SourcePurgeJob): Promise<string | null> {
+  if (!queueBoss || !queueStarted) throw new Error("QUEUE_UNAVAILABLE");
+  return queueBoss.send("orbit-purge-source", job, {
+    id: job.purgeId,
+    retryLimit: 8,
     retryDelay: 30,
     retryBackoff: true,
   });
