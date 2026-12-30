@@ -1,7 +1,10 @@
 {
   "name": "orbit",
   "private": true,
-  "workspaces": ["apps/*", "packages/*"],
+  "workspaces": [
+    "apps/*",
+    "packages/*"
+  ],
   "scripts": {
     "db": "sh scripts/db.sh",
     "auth:migrate": "sh scripts/auth-schema.sh",
@@ -14,6 +17,7 @@
     "build:api": "npm run build --workspace @orbit/db && npm run build --workspace @orbit/ai && npm run build --workspace @orbit/api",
     "build:worker": "npm run build --workspace @orbit/db && npm run build --workspace @orbit/ai && npm run build --workspace @orbit/worker",
     "test:db": "npm run test --workspace @orbit/db",
-    "test:ai": "npm run test --workspace @orbit/ai"
+    "test:ai": "npm run test --workspace @orbit/ai",
+    "queue:smoke": "tsx scripts/check-queue-runtime.ts"
   }
 }
