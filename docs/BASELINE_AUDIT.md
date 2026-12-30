@@ -7,10 +7,10 @@ Date: 2026-12-30
 - Node.js: v22.16.0 available.
 - npm: 10.9.2 available.
 - Python 3 available.
-- `psql`, `postgres`, `initdb` and `docker` are not available in the current execution environment.
+- `psql`, `postgres`, `initdb` and `docker` are not available in the hosted execution environment.
 - Therefore `scripts/db.sh` could not be run. No claim is made that migration `001_init.sql` or `db/tests/rls.sql` passes.
-- No local model runtime (`ollama`, `llama-cli`, `llama-server` or `llamafile`) is installed in this environment.
-- Execution environment reports 3 CPU cores and approximately 5.8 GiB RAM. This is a hosted tool environment, not evidence about the user's target device.
+- No local model runtime (`ollama`, `llama-cli`, `llama-server` or `llamafile`) is installed in the hosted execution environment.
+- Hosted execution environment reports 3 CPU cores and approximately 5.8 GiB RAM. This is not evidence about the user's target device.
 
 ## Static schema mismatches against current decisions
 
@@ -32,14 +32,16 @@ Do not patch these into an already-applied migration. First establish whether mi
 
 ## Work completed in this starter pass
 
-- Added the extraction benchmark protocol and a deterministic human-adjudicated scorer.
+- Added the extraction benchmark protocol and deterministic human-adjudicated scorer.
 - Added synthetic JSONL examples only; no real user data was added.
-- Updated current product decisions and task order.
-- Marked the old architecture document as a legacy draft so its pgvector/OAuth material is not mistaken for current V1 scope.
-- Verified the scorer against the synthetic example and compiled it with Python.
+- Added a constrained candidate schema, a provenance-aware extraction prompt, local llama.cpp HTTP runner and Android/Termux setup notes.
+- Verified the runner against a local mocked HTTP server, including candidate formatting, source-passage attribution, metadata output and processing-success reporting. **This was a harness test only; no LLM inference was performed.**
+- Compiled the runner with Python.
+- Updated the build task list to distinguish harness preparation from the still-pending real-device pilot and held-out benchmark.
 
 ## Remaining blockers
 
 - A disposable PostgreSQL 17 instance is required to execute the migration and RLS tests.
-- Real, permissioned conversation exports/documents and human-labelled expected memories are required for the extraction benchmark.
-- The actual low-cost target hardware must be identified and measured before choosing a local model.
+- A real, permissioned corpus and human-labelled expected memories are required for extraction evaluation.
+- The Android pilot must be run on the actual phone. The hosted environment cannot run the device workload, and the model has not yet been downloaded or evaluated.
+- Production model choice remains open pending measured accuracy, latency, memory, thermal behavior and license review.
