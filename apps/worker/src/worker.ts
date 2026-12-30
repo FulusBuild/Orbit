@@ -160,6 +160,12 @@ async function parseFileInChild(
         child.kill("SIGKILL");
       }, env.IMPORT_PARSER_TIMEOUT_MS);
 
+      if (!child.stdout) {
+        clearTimeout(timer);
+        child.kill("SIGKILL");
+        rejectExit(new Error("PARSER_STDOUT_UNAVAILABLE"));
+        return;
+      }
       child.stdout.setEncoding("utf8");
       child.stdout.on("data", (chunk: string) => {
         stdout += chunk;
