@@ -4,14 +4,7 @@ import { dirname, isAbsolute, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const packageRoot = resolve(dirname(fileURLToPath(import.meta.url)), "../../..");
-const uuidV4 = "[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}";
-const safeKeyPattern = new RegExp(`^${uuidV4}/${uuidV4}\\.(?:md|json)import { randomUUID } from "node:crypto";
-import { mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
-import { dirname, isAbsolute, relative, resolve } from "node:path";
-import { fileURLToPath } from "node:url";
-
-const packageRoot = resolve(dirname(fileURLToPath(import.meta.url)), "../../..");
-, "i");
+const safeKeyPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}\/[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}\.(?:md|json)$/i;
 
 export class StorageError extends Error {
   constructor(readonly code: "invalid_key" | "not_found" | "io_error") {
@@ -51,9 +44,9 @@ export function createLocalFileStorage(rootDirectory?: string): PrivateFileStora
   return {
     async put({ userId, exportId, format, content }) {
       const extension = format === "markdown" ? "md" : "json";
-      const key = `${userId}/${exportId}.${extension}`;
+      const key = userId + "/" + exportId + "." + extension;
       const destination = pathFor(key);
-      const temporary = `${destination}.${randomUUID()}.tmp`;
+      const temporary = destination + "." + randomUUID() + ".tmp";
       try {
         await mkdir(dirname(destination), { recursive: true, mode: 0o700 });
         await writeFile(temporary, content, { encoding: "utf8", mode: 0o600, flag: "wx" });
