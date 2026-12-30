@@ -24,6 +24,7 @@ export async function withUser<T>(
   pool: Pool,
   userId: string,
   work: (db: PoolClient) => Promise<T>,
+  options: { ensureOwner?: boolean } = {},
 ): Promise<T> {
   if (!UUID_PATTERN.test(userId)) throw new TypeError("A verified UUID user ID is required");
 
@@ -35,10 +36,12 @@ export async function withUser<T>(
     await db.query("BEGIN");
     transactionStarted = true;
     await db.query("SELECT set_config('orbit.user_id', $1, true)", [userId]);
-    await db.query(
-      "INSERT INTO orbit.users (id) VALUES ($1::uuid) ON CONFLICT (id) DO NOTHING",
-      [userId],
-    );
+    if (options.ensureOwner !== false) {
+      await db.query(
+        "INSERT INTO orbit.users (id) VALUES ($1::uuid) ON CONFLICT (id) DO NOTHING",
+        [userId],
+      );
+    }
     const result = await work(db);
     await db.query("COMMIT");
     transactionStarted = false;
