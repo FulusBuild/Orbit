@@ -442,7 +442,9 @@ async function handleJob(rawData: unknown): Promise<void> {
         "SELECT 1 FROM orbit.processing_attempts a " +
         "JOIN orbit.ai_processing_consents c ON c.user_id = a.user_id " +
         "AND c.consent_version = 'ai-processing-v1' " +
-        "WHERE a.id = $1::uuid AND a.status = 'running' AND c.revoked_at IS NULL LIMIT 1",
+        "WHERE a.id = $1::uuid AND a.status = 'running' AND c.revoked_at IS NULL " +
+        "AND NOT EXISTS (SELECT 1 FROM orbit.ai_global_usage WHERE singleton = true AND circuit_open = true) " +
+        "LIMIT 1",
         [input.attemptId],
       );
       return result.rowCount === 1;
