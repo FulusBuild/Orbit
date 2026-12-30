@@ -53,13 +53,12 @@ CREATE POLICY owner_only ON orbit.processing_attempts
 -- The worker can scan metadata-only pending tasks to recover jobs after an API
 -- process exits between committing the import and enqueueing it in pg-boss.
 CREATE POLICY worker_queue_access ON orbit.processing_attempts
-  TO orbit_worker
-  USING (true)
-  WITH CHECK (true);
+  FOR SELECT TO orbit_worker
+  USING (true);
 RESET ROLE;
 
 GRANT SELECT, INSERT ON orbit.processing_attempts TO orbit_api;
-GRANT SELECT, INSERT, UPDATE ON orbit.processing_attempts TO orbit_worker;
+GRANT SELECT, UPDATE ON orbit.processing_attempts TO orbit_worker;
 GRANT UPDATE (status, error_code, updated_at) ON orbit.imports TO orbit_worker;
 
 -- Shared queue-runtime role is separate from app data and schema migration.
