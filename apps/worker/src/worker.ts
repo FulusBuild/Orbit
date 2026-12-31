@@ -1108,6 +1108,8 @@ async function recoverStorageDeletionFences(): Promise<void> {
   // completed after the first prefix purge, and crashed before postflight.
   // The durable job receipt bounds this work to newly completed deletions;
   // never enumerate every permanent owner marker on the periodic timer.
+  // Failed prefixes persist a five-minute retry timestamp so a large failing
+  // batch cannot starve later completed deletions.
   const skippedIds: string[] = [];
   let failed = false;
 
@@ -1121,9 +1123,10 @@ async function recoverStorageDeletionFences(): Promise<void> {
       const pending = await client.query<{ id: string; user_id: string }>(
         "SELECT id, user_id FROM orbit.account_deletion_jobs " +
         "WHERE status = 'completed' AND storage_fence_verified_at IS NULL " +
-        "AND updated_at <= now() - interval '5 minutes' " +
+        "AND COALESCE(storage_fence_last_attempt_at, updated_at) <= now() - interval '5 minutes' " +
         "AND id <> ALL($1::uuid[]) " +
-        "ORDER BY updated_at ASC LIMIT 1 FOR UPDATE SKIP LOCKED",
+        "ORDER BY COALESCE(storage_fence_last_attempt_at, updated_at) ASC, id ASC " +
+        "LIMIT 1 FOR UPDATE SKIP LOCKED",
         [skippedIds],
       );
       if (pending.rowCount !== 1) {
@@ -1149,12 +1152,26 @@ async function recoverStorageDeletionFences(): Promise<void> {
       await client.query("COMMIT");
       transactionStarted = false;
     } catch {
-      if (transactionStarted) await client.query("ROLLBACK").catch(() => undefined);
+      if (transactionStarted) {
+        await client.query("ROLLBACK");
+        transactionStarted = false;
+      }
       if (!selectedId) {
         throw new Error("STORAGE_DELETION_FENCE_RECOVERY_QUERY_FAILED");
       }
-      // One broken prefix must not starve unrelated completed deletions in
-      // this pass. Its receipt stays null and it is retried next interval.
+      // Persist the retry timestamp outside the failed purge transaction.
+      // This moves a broken owner behind other eligible jobs until the next
+      // five-minute retry window instead of starving later jobs.
+      const scheduled = await client.query(
+        "UPDATE orbit.account_deletion_jobs " +
+        "SET storage_fence_last_attempt_at = now() " +
+        "WHERE id = $1::uuid AND status = 'completed' " +
+        "AND storage_fence_verified_at IS NULL RETURNING id",
+        [selectedId],
+      );
+      if (scheduled.rowCount !== 1) {
+        throw new Error("STORAGE_DELETION_FENCE_RETRY_SCHEDULE_FAILED");
+      }
       skippedIds.push(selectedId);
       failed = true;
     } finally {

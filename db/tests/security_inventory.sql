@@ -345,6 +345,9 @@ BEGIN
   ASSERT has_column_privilege('orbit_worker','orbit.account_deletion_jobs','storage_fence_verified_at','UPDATE')
      AND NOT has_column_privilege('orbit_api','orbit.account_deletion_jobs','storage_fence_verified_at','UPDATE'),
     'Only the worker may mark the delayed final deletion-fence purge as verified';
+  ASSERT has_column_privilege('orbit_worker','orbit.account_deletion_jobs','storage_fence_last_attempt_at','UPDATE')
+     AND NOT has_column_privilege('orbit_api','orbit.account_deletion_jobs','storage_fence_last_attempt_at','UPDATE'),
+    'Only the worker may schedule retries for failed final deletion-fence purges';
   ASSERT EXISTS (
     SELECT 1 FROM pg_index idx
     JOIN pg_class index_relation ON index_relation.oid = idx.indexrelid
@@ -352,6 +355,7 @@ BEGIN
       AND index_relation.relname = 'account_deletion_jobs_fence_recheck_idx'
       AND idx.indisvalid
       AND pg_get_expr(idx.indpred, idx.indrelid) LIKE '%storage_fence_verified_at IS NULL%'
+      AND pg_get_expr(idx.indexprs, idx.indrelid) LIKE '%storage_fence_last_attempt_at%'
   ), 'Unverified final deletion-fence purges must have a valid partial work index';
 
   ASSERT has_schema_privilege('orbit_api', 'orbit', 'USAGE'),

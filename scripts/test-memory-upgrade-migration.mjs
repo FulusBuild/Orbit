@@ -248,7 +248,7 @@ try {
     join(migrationDirectory, "022_deletion_fence_final_purge.sql"),
   ], { cwd: root, stdio: "inherit" });
   const fenceReceipts = await testClient.query(
-    "SELECT id, storage_fence_verified_at, updated_at FROM orbit.account_deletion_jobs " +
+    "SELECT id, storage_fence_verified_at, storage_fence_last_attempt_at, updated_at FROM orbit.account_deletion_jobs " +
     "WHERE id = ANY($1::uuid[]) ORDER BY id",
     [[legacyDeletionJobId, recentDeletionJobId]],
   );
@@ -258,6 +258,13 @@ try {
       row.storage_fence_verified_at,
       null,
       "Migration 022 must leave completed jobs unacknowledged because earlier sweeps did not persist a receipt.",
+    );
+  }
+  for (const row of fenceReceipts.rows) {
+    assert.equal(
+      row.storage_fence_last_attempt_at,
+      null,
+      "Migration 022 must not make any completed job appear to have a final-purge retry attempt.",
     );
   }
   const oldJob = fenceReceipts.rows.find((row) => row.id === legacyDeletionJobId);
@@ -287,7 +294,44 @@ try {
   assert.equal(fenceIndex.rows[0].indisvalid, true);
   assert.match(fenceIndex.rows[0].predicate, /completed/u);
   assert.match(fenceIndex.rows[0].predicate, /storage_fence_verified_at IS NULL/u);
-  process.stdout.write("Deletion-fence migration regression passed: legacy and recent completed jobs remain eligible for a delayed final purge under forced RLS.\\n");
+  const fenceIndexExpressions = await testClient.query(
+    "SELECT pg_get_expr(indexprs, indrelid) AS expressions " +
+    "FROM pg_index WHERE indexrelid = 'orbit.account_deletion_jobs_fence_recheck_idx'::regclass",
+  );
+  assert.match(fenceIndexExpressions.rows[0]?.expressions ?? "", /storage_fence_last_attempt_at/u);
+  assert.match(fenceIndexExpressions.rows[0]?.expressions ?? "", /updated_at/u);
+
+  // A failed oldest purge backs off, allowing another eligible completed
+  // owner to be selected before the first job becomes retryable again.
+  await testClient.query(
+    "UPDATE orbit.account_deletion_jobs SET storage_fence_last_attempt_at = now() " +
+    "WHERE id = $1::uuid",
+    [legacyDeletionJobId],
+  );
+  const nextEligible = await testClient.query(
+    "SELECT id FROM orbit.account_deletion_jobs " +
+    "WHERE status = 'completed' AND storage_fence_verified_at IS NULL " +
+    "AND COALESCE(storage_fence_last_attempt_at, updated_at) <= now() - interval '5 minutes' " +
+    "ORDER BY COALESCE(storage_fence_last_attempt_at, updated_at), id LIMIT 1",
+  );
+  assert.equal(
+    nextEligible.rows[0]?.id,
+    recentDeletionJobId,
+    "A failed oldest final-purge job must back off so another eligible owner can be processed.",
+  );
+  await testClient.query(
+    "UPDATE orbit.account_deletion_jobs SET storage_fence_last_attempt_at = now() - interval '6 minutes' " +
+    "WHERE id = $1::uuid",
+    [legacyDeletionJobId],
+  );
+  const retryEligible = await testClient.query(
+    "SELECT id FROM orbit.account_deletion_jobs " +
+    "WHERE id = $1::uuid AND status = 'completed' AND storage_fence_verified_at IS NULL " +
+    "AND COALESCE(storage_fence_last_attempt_at, updated_at) <= now() - interval '5 minutes'",
+    [legacyDeletionJobId],
+  );
+  assert.equal(retryEligible.rowCount, 1, "A failed final purge must become retryable after its five-minute backoff.");
+  process.stdout.write("Deletion-fence migration regression passed: legacy and recent completed jobs remain eligible under forced RLS, and failed purges rotate fairly with a five-minute retry backoff.\\n");
 
 } finally {
   if (testClient) await testClient.end().catch(() => undefined);

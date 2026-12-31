@@ -185,5 +185,9 @@ BEGIN
     'worker must record completion of the delayed final object-prefix purge';
   ASSERT NOT has_column_privilege('orbit_api','orbit.account_deletion_jobs','storage_fence_verified_at','UPDATE'),
     'API must not forge the delayed final object-prefix purge receipt';
+  ASSERT has_column_privilege('orbit_worker','orbit.account_deletion_jobs','storage_fence_last_attempt_at','UPDATE'),
+    'worker must schedule a bounded retry after a failed final object-prefix purge';
+  ASSERT NOT has_column_privilege('orbit_api','orbit.account_deletion_jobs','storage_fence_last_attempt_at','UPDATE'),
+    'API must not control final object-prefix purge retry scheduling';
 END $$;
 \echo Database privilege tests passed
