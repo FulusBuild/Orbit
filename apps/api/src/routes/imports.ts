@@ -7,6 +7,7 @@ import { withUser } from "@orbit/db";
 import { auth } from "../auth.js";
 import { appPool } from "../database.js";
 import { aiConfigured, env } from "../env.js";
+import { storage } from "../storage.js";
 import { enqueueExtraction, enqueueSourcePurge, type ExtractionJob } from "../queue.js";
 import { validateUploadFile } from "../upload-validation.js";
 
