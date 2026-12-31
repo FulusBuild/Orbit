@@ -551,7 +551,7 @@ export async function registerImportRoutes(app: FastifyInstance): Promise<void> 
         "AND p.id = ms.source_passage_id AND p.user_id = ms.user_id " +
         "AND s.id = p.source_id AND s.user_id = p.user_id " +
         "AND s.import_id = $1::uuid AND m.origin <> 'user_written' " +
-        "AND m.status <> 'confirmed' AND m.user_edited_at IS NULL " +
+        "AND m.status = 'candidate' AND m.user_edited_at IS NULL " +
         "AND NOT EXISTS (" +
         " SELECT 1 FROM orbit.memory_sources other_ms " +
         " JOIN orbit.source_passages other_p ON other_p.id = other_ms.source_passage_id AND other_p.user_id = other_ms.user_id " +
@@ -573,7 +573,7 @@ export async function registerImportRoutes(app: FastifyInstance): Promise<void> 
         request.log.warn({ code: "SOURCE_PURGE_ENQUEUE_PENDING" }, "A deleted source file remains queued for purge recovery.");
       }
     }
-    return reply.code(202).send({ message: "The import and its source text were deleted. Unreviewed suggestions supported only by it were removed; confirmed or edited context was kept without the deleted source links." });
+    return reply.code(202).send({ message: "The import and its source text were deleted. Unreviewed suggestions supported only by it were removed. Your rejected decisions, confirmed memories and edited context were kept; links to the deleted source were removed." });
   });
 
   app.delete<{ Params: SourceParams }>("/v1/sources/:id", async (request, reply) => {
@@ -612,7 +612,7 @@ export async function registerImportRoutes(app: FastifyInstance): Promise<void> 
         "WHERE ms.memory_id = m.id AND ms.user_id = m.user_id " +
         "AND p.id = ms.source_passage_id AND p.user_id = ms.user_id " +
         "AND p.source_id = $1::uuid AND m.origin <> 'user_written' " +
-        "AND m.status <> 'confirmed' AND m.user_edited_at IS NULL " +
+        "AND m.status = 'candidate' AND m.user_edited_at IS NULL " +
         "AND NOT EXISTS (" +
         " SELECT 1 FROM orbit.memory_sources other_ms " +
         " JOIN orbit.source_passages other_p ON other_p.id = other_ms.source_passage_id AND other_p.user_id = other_ms.user_id " +
@@ -633,7 +633,7 @@ export async function registerImportRoutes(app: FastifyInstance): Promise<void> 
         request.log.warn({ code: "SOURCE_PURGE_ENQUEUE_PENDING" }, "The source file remains queued for purge recovery.");
       }
     }
-    return reply.code(202).send({ message: "The source and its passages were deleted. Unreviewed suggestions supported only by it were removed; confirmed or edited context was kept without the deleted source link." });
+    return reply.code(202).send({ message: "The source and its passages were deleted. Unreviewed suggestions supported only by it were removed. Your rejected decisions, confirmed memories and edited context were kept; links to the deleted source were removed." });
   });
 
   app.get<{ Params: { id: string; passageId: string } }>("/v1/sources/:id/passages/:passageId", async (request, reply) => {
