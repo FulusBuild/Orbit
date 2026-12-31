@@ -9,6 +9,16 @@ ALTER TABLE orbit.memories
 COMMENT ON COLUMN orbit.memories.user_edited_at IS
   'Latest time the user deliberately changed memory content or category; distinct from source origin and verification.';
 
+-- Older releases did not record user edits separately. A still-unreviewed
+-- extracted candidate with updated_at later than created_at can only have
+-- reached that state through the user edit route: confirmation/rejection
+-- changes status away from candidate. Conservatively preserve these records.
+UPDATE orbit.memories
+SET user_edited_at = updated_at
+WHERE origin <> 'user_written'
+  AND status = 'candidate'
+  AND updated_at > created_at;
+
 -- Converge legacy and benchmark-era labels on the V1 category vocabulary.
 -- The statement content remains unchanged; only the broad filing category is
 -- normalised. Unknown legacy labels are placed in Personal rather than lost.
