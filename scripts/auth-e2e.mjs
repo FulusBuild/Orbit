@@ -7,6 +7,7 @@ import { join } from "node:path";
 import net from "node:net";
 import { createServer } from "node:http";
 import { randomUUID } from "node:crypto";
+import { PgBoss } from "pg-boss";
 
 const REQUEST_TIMEOUT_MS = 15_000;
 const apiBase = process.env.AUTH_BASE_URL ?? "http://127.0.0.1:4000";
@@ -170,6 +171,10 @@ async function startAiProviderStub(apiKey) {
   const address = server.address();
   if (!address || typeof address === "string") throw new Error("AI_STUB_ADDRESS_UNAVAILABLE");
 
+  function countPassageRequests(marker) {
+    return requests.filter((item) => item.sourceText.includes(marker)).length;
+  }
+
   async function waitForAbort(providerRequest, timeoutMs = 10_000) {
     const deadline = Date.now() + timeoutMs;
     while (Date.now() < deadline) {
@@ -245,6 +250,7 @@ async function startAiProviderStub(apiKey) {
   return {
     baseUrl: `http://127.0.0.1:${address.port}/v1/`,
     waitForPassage,
+    countPassageRequests,
     waitForAbort,
     respond,
     respondStatus,
@@ -1321,6 +1327,90 @@ try {
   ));
   assert.equal(retriedCandidateCount, 1, "The provider retry did not persist exactly one candidate.");
 
+  // Duplicate queue deliveries for an already-claimed attempt must not
+  // create a second provider request or duplicate a candidate.
+  const duplicateMarker = `ORBIT E2E duplicate queue delivery ${id}: retain the approved archive settings.`;
+  const duplicateImport = await apiRequest("/v1/imports/text", {
+    body: { title: "Duplicate queue delivery", text: duplicateMarker, confirmAiProcessing: true },
+    cookie: secondLogin.cookie,
+    headers: { "Idempotency-Key": `orbit-duplicate-delivery-${id}` },
+  });
+  assert.equal(duplicateImport.status, 202, "Could not create the duplicate-delivery import.");
+  const duplicateImportId = duplicateImport.json?.import?.id;
+  assert.ok(typeof duplicateImportId === "string", "Duplicate-delivery import returned no import ID.");
+  const duplicateAttemptId = runPsql(
+    `SELECT id FROM orbit.processing_attempts WHERE import_id = ${sqlLiteral(duplicateImportId)} LIMIT 1`,
+  );
+  assert.ok(duplicateAttemptId, "Duplicate-delivery import did not create a processing attempt.");
+
+  const activeDuplicateRequest = await aiProvider.waitForPassage(duplicateMarker);
+  const duplicateInitialState = runPsql(
+    `SELECT status || ':' || attempt_count::text
+     FROM orbit.processing_attempts WHERE id = ${sqlLiteral(duplicateAttemptId)}`,
+  );
+  assert.equal(duplicateInitialState, "running:1", "The original queue delivery did not claim the attempt once.");
+
+  assert.ok(process.env.QUEUE_DATABASE_URL, "QUEUE_DATABASE_URL is required for duplicate-delivery E2E.");
+  const duplicatePublisher = new PgBoss({
+    connectionString: process.env.QUEUE_DATABASE_URL,
+    schema: "pgboss",
+    migrate: false,
+    supervise: false,
+    schedule: false,
+  });
+  await duplicatePublisher.start();
+  try {
+    const duplicateJobIds = await Promise.all([
+      duplicatePublisher.send("orbit-extract-memories", {
+        attemptId: duplicateAttemptId,
+        userId: secondMe.json.user.id,
+        importId: duplicateImportId,
+      }),
+      duplicatePublisher.send("orbit-extract-memories", {
+        attemptId: duplicateAttemptId,
+        userId: secondMe.json.user.id,
+        importId: duplicateImportId,
+      }),
+    ]);
+    assert.ok(duplicateJobIds.every((jobId) => typeof jobId === "string" && jobId.length > 0),
+      "The duplicate queue deliveries were not accepted by pg-boss.");
+  } finally {
+    await duplicatePublisher.stop();
+  }
+
+  await delay(1_000);
+  assert.equal(
+    aiProvider.countPassageRequests(duplicateMarker),
+    1,
+    "Duplicate queue deliveries triggered more than one hosted-provider request.",
+  );
+  const duplicateFencedState = runPsql(
+    `SELECT status || ':' || attempt_count::text
+     FROM orbit.processing_attempts WHERE id = ${sqlLiteral(duplicateAttemptId)}`,
+  );
+  assert.equal(duplicateFencedState, "running:1", "Duplicate queue deliveries claimed an already-running attempt.");
+
+  const duplicateCandidateContent = `ORBIT E2E single candidate after duplicate delivery ${id}: retain the approved archive settings.`;
+  aiProvider.respond(activeDuplicateRequest.request, duplicateCandidateContent);
+  const duplicateCompletionDeadline = Date.now() + 15_000;
+  let duplicateCompletedState = "";
+  while (Date.now() < duplicateCompletionDeadline) {
+    duplicateCompletedState = runPsql(
+      `SELECT status || ':' || attempt_count::text
+       FROM orbit.processing_attempts WHERE id = ${sqlLiteral(duplicateAttemptId)}`,
+    );
+    if (duplicateCompletedState === "completed:1") break;
+    await delay(100);
+  }
+  assert.equal(duplicateCompletedState, "completed:1", "The original queue delivery did not complete after duplicate delivery.");
+  const duplicateCandidateCount = Number(runPsql(
+    `SELECT count(*) FROM orbit.memories
+     WHERE user_id = ${sqlLiteral(secondMe.json.user.id)}
+       AND content = ${sqlLiteral(duplicateCandidateContent)}
+       AND status = 'candidate'`,
+  ));
+  assert.equal(duplicateCandidateCount, 1, "Duplicate queue deliveries persisted more than one candidate.");
+
   // Deleting a source while a provider request is pending must abort the
   // outbound request and must not persist a candidate from its late response.
   const cancellationMarker = `ORBIT E2E in-flight source deletion ${id}: remove this source before saving suggestions.`;
@@ -1347,6 +1437,12 @@ try {
   });
   assert.equal(deletePendingSource.status, 202, "Could not delete the source during provider processing.");
   await aiProvider.waitForAbort(pendingProviderRequest.request);
+  const cancelledCandidateContent = `ORBIT E2E cancelled provider result ${id}: this must not be saved after source deletion.`;
+  assert.throws(
+    () => aiProvider.respond(pendingProviderRequest.request, cancelledCandidateContent),
+    /AI_STUB_RESPONSE_NOT_PENDING/u,
+    "The test provider unexpectedly accepted a late response after the worker aborted its request.",
+  );
 
   const cancellationDeadline = Date.now() + 10_000;
   let cancellationUsageOutcome = "";
@@ -1367,7 +1463,7 @@ try {
   const cancelledCandidateCount = Number(runPsql(
     `SELECT count(*) FROM orbit.memories
      WHERE user_id = ${sqlLiteral(secondMe.json.user.id)}
-       AND content LIKE ${sqlLiteral("%in-flight cancellation%" )}
+       AND content = ${sqlLiteral(cancelledCandidateContent)}
        AND status = 'candidate'`,
   ));
   assert.equal(cancelledCandidateCount, 0, "A candidate was saved after its source was deleted.");
