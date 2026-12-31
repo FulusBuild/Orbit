@@ -74,12 +74,20 @@ BEGIN
     'worker must not forge file purge jobs';
   ASSERT has_table_privilege('orbit_api','orbit.account_deletion_jobs','INSERT'),
     'API must create durable account deletion jobs';
+  ASSERT has_column_privilege('orbit_api','orbit.account_deletion_jobs','id','SELECT'),
+    'API must read only the deletion job ID returned by its own lifecycle operation';
+  ASSERT has_column_privilege('orbit_api','orbit.account_deletion_jobs','user_id','SELECT'),
+    'API must match the current user''s durable deletion job';
+  ASSERT has_column_privilege('orbit_api','orbit.account_deletion_jobs','status','SELECT'),
+    'API must match the pending auth-deletion status';
+  ASSERT NOT has_column_privilege('orbit_api','orbit.account_deletion_jobs','error_code','SELECT'),
+    'API must not read global account deletion error metadata';
+  ASSERT NOT has_table_privilege('orbit_api','orbit.account_deletion_jobs','SELECT'),
+    'API must not inspect global account deletion queue metadata';
   ASSERT has_table_privilege('orbit_worker','orbit.account_deletion_jobs','SELECT'),
     'worker must recover account deletion jobs';
   ASSERT has_table_privilege('orbit_worker','orbit.account_deletion_jobs','UPDATE'),
     'worker must complete or retry account deletion jobs';
-  ASSERT NOT has_table_privilege('orbit_api','orbit.account_deletion_jobs','SELECT'),
-    'API must not inspect global account deletion queue metadata';
   ASSERT has_table_privilege('orbit_worker','orbit.users','DELETE'),
     'worker must cascade-delete the user''s application data after file purge';
   ASSERT NOT has_table_privilege('orbit_api','orbit.users','DELETE'),
