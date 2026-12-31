@@ -285,7 +285,20 @@ const server = createServer(async (request, response) => {
       typeof error.syscall === "string" && /^[A-Za-z0-9_]{1,48}$/u.test(error.syscall)
       ? error.syscall
       : "UNKNOWN";
-    const safeDiagnosticCode = diagnosticCode === "UNKNOWN" ? errorName.toUpperCase() : diagnosticCode;
+    const rangeErrorCode = error instanceof RangeError
+      ? error.message === "Invalid string length"
+        ? "INVALID_STRING_LENGTH"
+        : error.message === "Invalid typed array length"
+          ? "INVALID_TYPED_ARRAY_LENGTH"
+          : error.message === "Array buffer allocation failed"
+            ? "ARRAY_BUFFER_ALLOCATION_FAILED"
+            : error.message === "Maximum call stack size exceeded"
+              ? "MAXIMUM_CALL_STACK_SIZE_EXCEEDED"
+              : /^Cannot create a Buffer larger than [0-9]+ bytes$/u.test(error.message)
+                ? "BUFFER_TOO_LARGE"
+                : "RANGEERROR"
+      : errorName.toUpperCase();
+    const safeDiagnosticCode = diagnosticCode === "UNKNOWN" ? rangeErrorCode : diagnosticCode;
     const safeCode = `PARSER_${stage.toUpperCase()}_${safeDiagnosticCode.slice(0, 52)}`.slice(0, 80);
     process.stderr.write(
       `ORBIT parser request failed stage=${stage} name=${errorName} code=${systemCode} errno=${errno} syscall=${syscall}\\n`,
