@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { link, mkdir, readFile, readdir, rm, writeFile } from "node:fs/promises";
+import { link, mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { dirname, isAbsolute, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { createS3FileStorage, type S3FileStorageOptions } from "./s3.js";
@@ -180,18 +180,6 @@ export function createLocalFileStorage(rootDirectory?: string): PrivateFileStora
       void marker;
     },
 
-    async listDeletingUsers() {
-      const markerRoot = resolve(root, ".orbit-deleting");
-      try {
-        const entries = await readdir(markerRoot, { withFileTypes: true });
-        return entries
-          .filter((entry) => entry.isFile() && uuidPattern.test(entry.name))
-          .map((entry) => entry.name);
-      } catch (error) {
-        if (isMissingFile(error)) return [];
-        throw new StorageError("io_error");
-      }
-    },
   };
 }
 
