@@ -126,6 +126,12 @@ test("portable context JSON round-trips through the versioned runtime schema", (
   assert.deepEqual(parsed, context);
 });
 
+test("portable context rejects timestamps that are not ISO date-times", () => {
+  const context = buildPortableContextV1(generatedAt, [memory()], [], []);
+  const invalid = { ...context, generatedAt: "not-a-date" };
+  assert.equal(portableContextV1Schema.safeParse(invalid).success, false);
+});
+
 test("portable context rejects relationships outside the selected context", () => {
   const foreignId = randomUUID();
   assert.throws(() => buildPortableContextV1(
