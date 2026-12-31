@@ -126,6 +126,25 @@ BEGIN
   FROM orbit.account_deletion_jobs
   WHERE user_id = orbit.current_user_id();
   ASSERT job_status = 'queued', 'owner cannot read the queued state of their own deletion row';
+
+  UPDATE orbit.account_deletion_jobs
+    SET updated_at = now()
+    WHERE user_id = orbit.current_user_id() AND status = 'queued';
+  GET DIAGNOSTICS n = ROW_COUNT;
+  ASSERT n = 1, 'owner cannot refresh their own queued account-deletion request';
+
+  BEGIN
+    UPDATE orbit.account_deletion_jobs
+      SET status = 'completed'
+      WHERE user_id = orbit.current_user_id() AND status = 'queued';
+    RAISE EXCEPTION 'API unexpectedly completed a worker-owned account-deletion job';
+  EXCEPTION WHEN insufficient_privilege THEN NULL;
+  END;
+
+  SELECT status INTO job_status
+  FROM orbit.account_deletion_jobs
+  WHERE user_id = orbit.current_user_id();
+  ASSERT job_status = 'queued', 'API changed the worker-owned account-deletion lifecycle state';
 END $rls_guard$;
 
 -- A rejection persists as a decision and suppresses exact re-extraction.
