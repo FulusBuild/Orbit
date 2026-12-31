@@ -4,8 +4,8 @@ import { randomUUID } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { MEMORY_CATEGORIES } from "./categories.js";
 import {
-  MEMORY_CATEGORIES,
   buildPortableContextV1,
   portableContextV1Schema,
   serializePortableContextV1,
