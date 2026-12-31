@@ -833,11 +833,18 @@ export default function HomePage() {
           <label className="search-wrap"><span aria-hidden="true">⌕</span><input value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Search your information..." aria-label="Search your information"/></label>
           <div className="stats-row"><div><strong>{savedCount}</strong><span>{query.trim() ? "Matching saved" : "Saved memories"}</span></div><div><strong>{reviewCount}</strong><span>{query.trim() ? "Matching to review" : "To review"}</span></div></div>
           <div className="section-heading"><div><p className="eyebrow">YOUR SPACE</p><h2>Bring in what matters</h2></div><button className="text-button" onClick={() => setSection("Memories")}>View memories ↗</button></div>
-          <div className="action-grid">
-            <button className="action-card" onClick={() => setSection("Import")}><span className="action-icon">↥</span><strong>Upload a file</strong><small>Bring in a document or conversation export.</small><b>↗</b></button>
-            <button className="action-card" onClick={() => setSection("Import")}><span className="action-icon">✎</span><strong>Paste something</strong><small>Add text you want ORBIT to organise.</small><b>↗</b></button>
-            <button className="action-card" onClick={() => setSection("Import")}><span className="action-icon">＋</span><strong>Create a memory</strong><small>Save something important in your own words.</small><b>↗</b></button>
-          </div>
+          {aiDisclosure.enabled ? (
+            <div className="action-grid">
+              <button className="action-card" onClick={() => setSection("Import")}><span className="action-icon">↥</span><strong>Upload a file</strong><small>Bring in a document or conversation export.</small><b>↗</b></button>
+              <button className="action-card" onClick={() => setSection("Import")}><span className="action-icon">✎</span><strong>Paste something</strong><small>Add text you want ORBIT to organise.</small><b>↗</b></button>
+              <button className="action-card" onClick={() => setSection("Import")}><span className="action-icon">＋</span><strong>Create a memory</strong><small>Save something important in your own words.</small><b>↗</b></button>
+            </div>
+          ) : (
+            <div className="action-grid manual-only">
+              <button className="action-card" onClick={() => setSection("Import")}><span className="action-icon">＋</span><strong>Create a memory</strong><small>Save an important detail in your own words. This does not use AI processing.</small><b>↗</b></button>
+              <p className="manual-only-note">Automatic organisation isn't available on this service yet. You can still save memories yourself. Pasted-text and file organisation will appear when the operator configures it.</p>
+            </div>
+          )}
           <div className="section-heading recent-heading"><div><p className="eyebrow">RECENTLY SAVED</p><h2>Your memories</h2></div></div>
           {loadingMemories ? <p className="empty-state" role="status">Loading your memories...</p> : memories.length > 0 ? <MemoryList memories={memories.slice(0, 3)} onEdit={(memory) => { setEditingId(memory.id); setEditingContent(memory.content); setSection("Memories"); }} onUpdate={updateMemory} onDelete={removeMemory} onViewSource={viewSource}/> : query.trim() ? <div className="empty-state" role="status"><p>No memories match “{query.trim()}”. Try another word or clear your search.</p><button className="text-button" onClick={() => setQuery("")}>Clear search</button></div> : <p className="empty-state">Your space is ready. Add a thought, document or conversation to begin.</p>}
         </>}

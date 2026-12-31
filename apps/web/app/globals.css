@@ -129,3 +129,6 @@
 
 .auth-screen>.offline-banner{width:min(100%,440px);margin:18px auto 0}
 .notice .notice-retry{border:1px solid currentColor;border-radius:6px;padding:7px 10px;font-size:10px;font-weight:600;white-space:nowrap}
+
+.action-grid.manual-only{grid-template-columns:minmax(0,1fr)}
+.manual-only-note{margin:0;padding:16px 18px;border:1px solid var(--line);border-radius:10px;background:#fff;color:#7f8a83;font-size:11px;line-height:1.7}
