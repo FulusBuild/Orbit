@@ -5,6 +5,7 @@ import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import { authClient } from "../lib/auth-client";
 import { userFacingError } from "../lib/error-message";
 import { useOnlineStatus } from "../lib/use-online-status";
+import { MEMORY_CATEGORIES } from "@orbit/context/categories";
 
 type Section = "Home" | "Memories" | "Import" | "Settings";
 type MemoryStatus = "candidate" | "confirmed" | "rejected";
@@ -49,7 +50,7 @@ type MemoryConflict = {
 };
 
 const API_URL = process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:4000";
-const CATEGORIES = ["Personal", "Preferences", "Goals", "Knowledge", "Decisions", "Projects", "Relationships"];
+const CATEGORIES = MEMORY_CATEGORIES;
 
 function importStatusLabel(status: ImportStatus): string {
   switch (status) {
