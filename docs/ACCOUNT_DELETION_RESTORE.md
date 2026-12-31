@@ -1,6 +1,6 @@
 # Account deletion across backup and restore
 
-**Status: partial implementation; no live AWS restore drill yet.** The application branch now contains an S3 version-aware private-file adapter, permanent owner write fences, an append-only S3 deletion-intent ledger with pending-append recovery and SHA-256/HMAC verification, the Better Auth write-before-delete hook, worker ledger-to-job reconciliation and a fenced restore script at `scripts/restore-reconcile.mjs`. The restore script requires explicit staging/traffic-fenced flags, purges all restored S3 object versions for deleted owners, removes restored Better Auth and ORBIT identities/data, removes matching pg-boss messages and writes an operational manifest. The code is still undergoing CI integration; there is no provisioned AWS account/bucket/KMS/IAM configuration, live deletion ledger, backup system or completed pre-deletion restore drill. Online lifecycle tests from CI #579 are historical implementation baseline, not evidence of this new ledger path.
+**Status: implementation and CI-covered; no live AWS restore drill yet.** The application branch contains an S3 version-aware private-file adapter, permanent owner write fences, an append-only S3 deletion-intent ledger with pending-append recovery and SHA-256/HMAC verification, the Better Auth write-before-delete hook, worker ledger-to-job reconciliation and a fenced restore script at `scripts/restore-reconcile.mjs`. The restore script requires explicit staging/traffic-fenced flags, purges all restored S3 object versions for deleted owners, removes restored Better Auth and ORBIT identities/data, removes matching pg-boss messages and writes an operational manifest. These code paths passed ORBIT CI #648 at commit `98cef872`; subsequent scoped IAM corrections are being revalidated. No AWS account resources, live deletion ledger or backup system have been provisioned, and no pre-deletion restore drill has been completed.
 
 ## Restore runner
 
@@ -37,7 +37,7 @@ A database backup and the ordinary private-file backup may also contain objects 
 
 ## Required deletion-ledger contract
 
-The ledger is an append-only external service or object store, operationally separate from PostgreSQL and from the storage snapshots being restored. Suitable implementations may use immutable/versioned object storage with separate IAM roles and retention controls. The provider is not selected yet.
+The selected provider is Amazon S3 in a dedicated security/backup AWS account, operationally separate from PostgreSQL and from the data-bucket/backup restore domain. The implementation uses a versioned append-only sequence, conditional head updates, immutable event keys, SHA-256 chaining and HMAC integrity. The security-account bucket and its IAM/KMS resources still require provisioning and live conformance testing.
 
 For each confirmed account-deletion request, append an idempotent deletion-intent event before Better Auth removes the identity or application data is purged. The write must be durably acknowledged. If it is unavailable, invalid, or cannot be verified, the deletion path must fail closed before destructive deletion proceeds.
 
