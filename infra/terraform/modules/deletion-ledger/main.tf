@@ -196,6 +196,78 @@ data "aws_iam_policy_document" "bucket" {
   }
 
 
+  # Every ledger PUT must be a conditional create or compare-and-swap.
+  # Immutable event/index keys are create-only; head.json may use If-Match
+  # for CAS updates or If-None-Match for its initial creation.
+  statement {
+    sid       = "DenyUnconditionalLedgerWrites"
+    effect    = "Deny"
+    actions   = ["s3:PutObject"]
+    resources = ["${aws_s3_bucket.ledger.arn}/ledger/*"]
+
+    principals {
+      type        = "*"
+      identifiers = ["*"]
+    }
+
+    condition {
+      test     = "Null"
+      variable = "s3:if-none-match"
+      values   = ["true"]
+    }
+
+    condition {
+      test     = "Null"
+      variable = "s3:if-match"
+      values   = ["true"]
+    }
+  }
+
+  statement {
+    sid       = "DenyNonWildcardIfNoneMatch"
+    effect    = "Deny"
+    actions   = ["s3:PutObject"]
+    resources = ["${aws_s3_bucket.ledger.arn}/ledger/*"]
+
+    principals {
+      type        = "*"
+      identifiers = ["*"]
+    }
+
+    condition {
+      test     = "Null"
+      variable = "s3:if-none-match"
+      values   = ["false"]
+    }
+
+    condition {
+      test     = "StringNotEquals"
+      variable = "s3:if-none-match"
+      values   = ["*"]
+    }
+  }
+
+  statement {
+    sid       = "DenyImmutableLedgerWritesWithoutIfNoneMatch"
+    effect    = "Deny"
+    actions   = ["s3:PutObject"]
+    resources = [
+      "${aws_s3_bucket.ledger.arn}/ledger/events/*",
+      "${aws_s3_bucket.ledger.arn}/ledger/by-user/*",
+    ]
+
+    principals {
+      type        = "*"
+      identifiers = ["*"]
+    }
+
+    condition {
+      test     = "Null"
+      variable = "s3:if-none-match"
+      values   = ["true"]
+    }
+  }
+
   statement {
     sid       = "AllowCrossAccountLedgerWriters"
     effect    = "Allow"
