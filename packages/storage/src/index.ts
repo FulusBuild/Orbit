@@ -3,38 +3,14 @@ import { mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { dirname, isAbsolute, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { createS3FileStorage, type S3FileStorageOptions } from "./s3.js";
+import { StorageError } from "./contract.js";
+import type { PrivateFileStorage } from "./contract.js";
+export { StorageError } from "./contract.js";
+export type { PrivateFileStorage } from "./contract.js";
 
 const packageRoot = resolve(dirname(fileURLToPath(import.meta.url)), "../../..");
 const safeKeyPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}\\/[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}\\.(?:md|json|txt|pdf|docx)$/i;
 const uuidPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
-
-export class StorageError extends Error {
-  constructor(readonly code: "invalid_key" | "not_found" | "io_error") {
-    super(code);
-    this.name = "StorageError";
-  }
-}
-
-export type PrivateFileStorage = {
-  putSource(input: {
-    userId: string;
-    sourceId: string;
-    extension: "txt" | "md" | "pdf" | "docx" | "json";
-    content: Buffer;
-  }): Promise<string>;
-  put(input: {
-    userId: string;
-    exportId: string;
-    format: "markdown" | "json";
-    content: string;
-  }): Promise<string>;
-  get(key: string): Promise<Buffer>;
-  delete(key: string): Promise<void>;
-  /** Permanently fences future writes for this account. Idempotent. */
-  markUserDeleting(userId: string): Promise<void>;
-  /** Removes every stored object (including orphaned/unindexed files) for a fenced account. */
-  deleteUserObjects(userId: string): Promise<void>;
-};
 
 export type PrivateFileStorageConfig =
   | { driver: "local"; rootDirectory?: string }
