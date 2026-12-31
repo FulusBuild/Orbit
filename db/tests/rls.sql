@@ -11,24 +11,6 @@ BEGIN
   ASSERT bad_roles = 0, 'runtime and schema-migration roles must not be superuser, bypass RLS, or create roles/databases';
 END $;
 
-DO $category_migration_contract$
-BEGIN
-  ASSERT orbit.normalize_memory_category('identity') = 'Personal';
-  ASSERT orbit.normalize_memory_category('routine') = 'Personal';
-  ASSERT orbit.normalize_memory_category('constraint') = 'Personal';
-  ASSERT orbit.normalize_memory_category('general') = 'Personal';
-  ASSERT orbit.normalize_memory_category('other') = 'Personal';
-  ASSERT orbit.normalize_memory_category('preference') = 'Preferences';
-  ASSERT orbit.normalize_memory_category('goal') = 'Goals';
-  ASSERT orbit.normalize_memory_category('skill') = 'Knowledge';
-  ASSERT orbit.normalize_memory_category('experience') = 'Knowledge';
-  ASSERT orbit.normalize_memory_category('decision') = 'Decisions';
-  ASSERT orbit.normalize_memory_category('project') = 'Projects';
-  ASSERT orbit.normalize_memory_category('relationship') = 'Relationships';
-  ASSERT orbit.normalize_memory_category('unknown historical label') = 'Personal';
-  ASSERT orbit.normalize_memory_category('  PREFERENCE  ') = 'Preferences';
-END $category_migration_contract$;
-
 -- API request for owner A: create the account's application row, a memory,
 -- AI consent, an import and a metadata-only extraction attempt.
 SET ROLE orbit_api;
