@@ -3409,6 +3409,96 @@ try {
     { code: "ENOENT" },
     "The delayed final purge left a late object behind after the account-deletion job completed.",
   );
+
+  // Verify that delayed final-fence recovery is bounded per startup pass.
+  // 101 completed receipts must require two worker passes, not one unbounded scan.
+  const sweepFixtures = Array.from({ length: 101 }, () => ({
+    jobId: randomUUID(),
+    userId: randomUUID(),
+    objectId: randomUUID(),
+  }));
+  const sweepMarkerRoot = join(storageRoot, ".orbit-deleting");
+  await mkdir(sweepMarkerRoot, { recursive: true, mode: 0o700 });
+  for (const fixture of sweepFixtures) {
+    await writeFile(
+      join(sweepMarkerRoot, fixture.userId),
+      new Date().toISOString(),
+      { encoding: "utf8", mode: 0o600, flag: "wx" },
+    );
+    const ownerDirectory = join(storageRoot, fixture.userId);
+    await mkdir(ownerDirectory, { recursive: true, mode: 0o700 });
+    await writeFile(
+      join(ownerDirectory, fixture.objectId + ".txt"),
+      "Bounded delayed-purge fixture.",
+      { encoding: "utf8", mode: 0o600, flag: "wx" },
+    );
+  }
+  const sweepRows = sweepFixtures.map((fixture) =>
+    `(${sqlLiteral(fixture.jobId)}::uuid, ${sqlLiteral(fixture.userId)}::uuid, 'completed', now() - interval '6 minutes')`
+  ).join(", ");
+  runPsql(
+    "INSERT INTO orbit.account_deletion_jobs (id, user_id, status, updated_at) VALUES " + sweepRows,
+  );
+
+  worker = spawn(process.execPath, ["apps/worker/dist/worker.js"], {
+    cwd: process.cwd(),
+    env: {
+      ...process.env,
+      NODE_ENV: "test",
+      ORBIT_STORAGE_DIR: storageRoot,
+      ...aiProviderEnv,
+      ...parserSandboxEnv,
+    },
+    stdio: ["ignore", "pipe", "pipe"],
+  });
+  let firstSweepOutput = "";
+  worker.stdout.setEncoding("utf8").on("data", (chunk) => { workerOutput += chunk; firstSweepOutput += chunk; });
+  worker.stderr.setEncoding("utf8").on("data", (chunk) => { workerOutput += chunk; firstSweepOutput += chunk; });
+  await waitForWorker(worker, () => firstSweepOutput);
+
+  const sweepJobArray = `ARRAY[${sweepFixtures.map((fixture) => sqlLiteral(fixture.jobId) + "::uuid").join(", ")}]`;
+  const firstSweepCount = Number(runPsql(
+    `SELECT count(*) FROM orbit.account_deletion_jobs
+     WHERE id = ANY(${sweepJobArray}) AND storage_fence_verified_at IS NOT NULL`,
+  ));
+  assert.equal(firstSweepCount, 100, "One recovery pass must cap delayed final purges at 100 receipts.");
+  const remainingSweepUserId = runPsql(
+    `SELECT user_id::text FROM orbit.account_deletion_jobs
+     WHERE id = ANY(${sweepJobArray}) AND storage_fence_verified_at IS NULL LIMIT 1`,
+  );
+  assert.ok(remainingSweepUserId, "The bounded first pass must leave one fixture for the next pass.");
+  const remainingSweepFixture = sweepFixtures.find((fixture) => fixture.userId === remainingSweepUserId);
+  assert.ok(remainingSweepFixture, "The remaining sweep receipt must map to its object fixture.");
+  const remainingSweepPath = join(storageRoot, remainingSweepFixture.userId, remainingSweepFixture.objectId + ".txt");
+  await access(remainingSweepPath);
+
+  await stopChild(worker);
+  worker = null;
+  worker = spawn(process.execPath, ["apps/worker/dist/worker.js"], {
+    cwd: process.cwd(),
+    env: {
+      ...process.env,
+      NODE_ENV: "test",
+      ORBIT_STORAGE_DIR: storageRoot,
+      ...aiProviderEnv,
+      ...parserSandboxEnv,
+    },
+    stdio: ["ignore", "pipe", "pipe"],
+  });
+  let secondSweepOutput = "";
+  worker.stdout.setEncoding("utf8").on("data", (chunk) => { workerOutput += chunk; secondSweepOutput += chunk; });
+  worker.stderr.setEncoding("utf8").on("data", (chunk) => { workerOutput += chunk; secondSweepOutput += chunk; });
+  await waitForWorker(worker, () => secondSweepOutput);
+  const finalSweepCount = Number(runPsql(
+    `SELECT count(*) FROM orbit.account_deletion_jobs
+     WHERE id = ANY(${sweepJobArray}) AND storage_fence_verified_at IS NOT NULL`,
+  ));
+  assert.equal(finalSweepCount, 101, "A subsequent recovery pass must finish the bounded purge backlog.");
+  await assert.rejects(
+    access(remainingSweepPath),
+    { code: "ENOENT" },
+    "The second sweep pass left its late object behind.",
+  );
   await stopChild(worker);
   worker = null;
 
