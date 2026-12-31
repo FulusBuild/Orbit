@@ -3369,6 +3369,46 @@ try {
     "Account deletion left a private file behind.",
   );
 
+  // Simulate an object PUT that completed after the first account-prefix
+  // purge but whose process died before the post-upload deletion-fence check.
+  // The delayed, durable final purge must remove it after the five-minute
+  // grace window without enumerating every permanent owner marker.
+  await mkdir(join(storageRoot, deletionUserId), { recursive: true });
+  await writeFile(deletionStoragePath, "Late object written after the first account purge.");
+  runPsql(
+    `UPDATE orbit.account_deletion_jobs
+     SET storage_fence_verified_at = NULL,
+         updated_at = now() - interval '6 minutes'
+     WHERE id = ${sqlLiteral(deletionJobId)}::uuid AND status = 'completed'`,
+  );
+
+  await stopChild(worker);
+  worker = null;
+  let lateFenceRecoveryOutput = "";
+  worker = spawn(process.execPath, ["apps/worker/dist/worker.js"], {
+    cwd: process.cwd(),
+    env: {
+      ...process.env,
+      NODE_ENV: "test",
+      ORBIT_STORAGE_DIR: storageRoot,
+      ...aiProviderEnv,
+      ...parserSandboxEnv,
+    },
+    stdio: ["ignore", "pipe", "pipe"],
+  });
+  worker.stdout.setEncoding("utf8").on("data", (chunk) => { lateFenceRecoveryOutput += chunk; });
+  worker.stderr.setEncoding("utf8").on("data", (chunk) => { lateFenceRecoveryOutput += chunk; });
+  await waitForWorker(worker, () => lateFenceRecoveryOutput);
+  const finalFenceReceipt = runPsql(
+    `SELECT COALESCE(storage_fence_verified_at::text, '')
+     FROM orbit.account_deletion_jobs WHERE id = ${sqlLiteral(deletionJobId)}::uuid`,
+  );
+  assert.ok(finalFenceReceipt, "The worker did not persist the delayed final storage-fence purge receipt.");
+  await assert.rejects(
+    access(deletionStoragePath),
+    { code: "ENOENT" },
+    "The delayed final purge left a late object behind after the account-deletion job completed.",
+  );
   await stopChild(worker);
   worker = null;
 
