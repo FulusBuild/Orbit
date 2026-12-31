@@ -154,7 +154,7 @@ The database security tests require PostgreSQL migrations and role grants to hav
 
 ## Verification status
 
-The latest complete verification is GitHub Actions **ORBIT CI run #253**, on 31 December 2026, for branch `product/core-experience-api-ai` at commit `9a414c359c68ffca6d6f8131ee04b44b4e2b78b9`. The run completed successfully against its disposable PostgreSQL 17 service.
+The latest complete verification is GitHub Actions **ORBIT CI run #256**, on 31 December 2026, for branch `product/core-experience-api-ai` at commit `5ed828362483f16ad829bb95b81b3122fc728357`. The run completed successfully against its disposable PostgreSQL 17 service.
 
 The successful run covered:
 - All numbered database migrations, RLS tests and the database-grant/role-boundary assertions.
