@@ -98,11 +98,11 @@ V1 focuses on building a reliable context foundation:
 - Export confirmed context as Markdown and JSON.
 - Provide user controls for privacy, consent and deletion.
 
-V1 does not include a third-party application connection layer. Current exports are a basic portability mechanism, not the final attach-and-use experience.
+V1 does not include a third-party application connection layer. JSON exports now use the versioned [Portable Context Format V1](PORTABLE_CONTEXT_FORMAT.md), with a published JSON Schema and runtime validation. This makes the data representation application-neutral; it does not by itself create a connector, import/synchronization protocol or live connection. The attach-and-use experience remains future work.
 
 ### Future capabilities requiring separate approval
 
-- A stable portable context schema and compatibility/versioning policy.
+- Portable context import and interoperability testing with independently implemented consumers.
 - Third-party application registration and authentication.
 - Scoped context permissions and user-facing consent.
 - Context retrieval for connected applications.
