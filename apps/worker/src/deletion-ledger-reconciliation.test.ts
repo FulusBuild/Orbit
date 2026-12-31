@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { assertDeletionLedgerJobMatchesIntent, contiguousDeletionLedgerCheckpoint } from "./deletion-ledger-reconciliation.js";
+import { assertDeletionLedgerJobMatchesIntent } from "./deletion-ledger-reconciliation.js";
 
 const intent = {
   userId: "11111111-1111-4111-8111-111111111111",

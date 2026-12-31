@@ -11,7 +11,7 @@ import { fileURLToPath } from "node:url";
 import { createRequire } from "node:module";
 import { storage } from "./storage.js";
 import { deletionLedger } from "./deletion-ledger.js";
-import { assertDeletionLedgerJobMatchesIntent, contiguousDeletionLedgerCheckpoint } from "./deletion-ledger-reconciliation.js";
+import { assertDeletionLedgerJobMatchesIntent } from "./deletion-ledger-reconciliation.js";
 import { workerPool } from "./database.js";
 import { aiConfigured, env } from "./env.js";
 import { handleExportJob, handleExportPurgeJob, recoverExportJobs } from "./exports.js";
