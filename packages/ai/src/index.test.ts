@@ -105,3 +105,38 @@ test("enforces per-passage and total input limits", async () => {
     (error: unknown) => error instanceof ExtractionError && error.code === "input_too_large",
   );
 });
+
+
+test("aborts an in-flight provider request when the caller cancels", async () => {
+  let providerSignal: AbortSignal | null = null;
+  const fetchImplementation = (async (_input: RequestInfo | URL, init?: RequestInit) => {
+    providerSignal = init?.signal ?? null;
+    return await new Promise<Response>((_resolve, reject) => {
+      if (init?.signal?.aborted) {
+        reject(new Error("provider request aborted"));
+        return;
+      }
+      init?.signal?.addEventListener("abort", () => reject(new Error("provider request aborted")), { once: true });
+    });
+  }) as typeof fetch;
+
+  const extractor = createOpenAICompatibleExtractor({
+    baseUrl: "https://api.example.test/v1",
+    apiKey: "secret-test-key",
+    model: "test-model",
+    production: true,
+  }, fetchImplementation);
+  const caller = new AbortController();
+  const pending = extractor.extract(
+    [{ id: passageId, text: "I prefer simple tools that are easy to maintain." }],
+    { signal: caller.signal },
+  );
+
+  assert.ok(providerSignal, "The provider request did not receive an abort signal.");
+  caller.abort();
+  await assert.rejects(
+    pending,
+    (error: unknown) => error instanceof ExtractionError && error.code === "cancelled",
+  );
+  assert.equal(providerSignal?.aborted, true, "Caller cancellation did not abort the provider request.");
+});
