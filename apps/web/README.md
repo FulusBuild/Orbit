@@ -10,4 +10,4 @@ npm run dev:web
 
 See [development setup](../../docs/DEVELOPMENT.md) for the complete environment and service startup instructions.
 
-The interface is still being tested and simplified. The full first-use acceptance journey and usability evaluation have not yet passed. Do not treat the current UI as production-ready.
+The API-level first-use acceptance journey is covered by `scripts/auth-e2e.mjs` and passed in ORBIT CI #450: signup and verification, processing disclosure, pasted-text import, suggestion review, source inspection, confirmation, search, JSON export/download, and source/export/import deletion. This does not yet exercise the journey through a real browser or establish that a first-time user can complete it without help. Moderated novice usability research, mobile/low-bandwidth evaluation and UI simplification remain open. Do not treat the current UI as production-ready.
