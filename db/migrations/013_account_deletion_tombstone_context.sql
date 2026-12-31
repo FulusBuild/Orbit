@@ -5,7 +5,10 @@ CREATE OR REPLACE FUNCTION orbit.suppress_memory_reprocessing() RETURNS trigger
 LANGUAGE plpgsql AS $$
 BEGIN
   IF current_setting('orbit.account_deleting', true) = 'true' THEN
-    RETURN CASE WHEN TG_OP = 'DELETE' THEN OLD ELSE NEW END;
+    IF TG_OP = 'DELETE' THEN
+      RETURN OLD;
+    END IF;
+    RETURN NEW;
   END IF;
 
   IF TG_OP = 'DELETE' THEN
