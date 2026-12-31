@@ -24,10 +24,11 @@ Create a general-purpose bucket such as `orbit-private-data-<environment>` in th
 Required bucket configuration:
 
 - S3 Versioning enabled.
-- S3 Block Public Access enabled at account and bucket levels.
+- S3 Block Public Access enabled at both account and bucket levels. This Terraform module configures the bucket-level block; the account-level setting is a separate account-wide guardrail and must be enabled/verified by the AWS account administrator.
 - Object Ownership set to `BucketOwnerEnforced`; ACLs disabled.
 - Default SSE-KMS encryption with a dedicated customer-managed KMS key.
-- Bucket policy denies requests without TLS and enforces the approved KMS encryption configuration.
+- Bucket policy denies requests without TLS and enforces the exact approved KMS encryption configuration.
+- The bucket and KMS key have Terraform `prevent_destroy` lifecycle protection to reduce accidental loss of retained user objects or their decryption key.
 - No public website hosting, anonymous access, browser-direct uploads or public object ACLs.
 - No lifecycle expiration for current or noncurrent object versions until the retention/backup policy is approved.
 - Backup copies, if enabled, must be managed separately and must be included in the deletion-ledger restore protocol.
@@ -61,7 +62,9 @@ Create a second general-purpose bucket such as `orbit-deletion-ledger-<environme
 Required properties:
 
 - Versioning and S3 Object Lock enabled at bucket creation.
-- Default or per-object Object Lock retention in **COMPLIANCE** mode.
+- Default Object Lock retention in **COMPLIANCE** mode.
+- Default SSE-KMS encryption with a dedicated ledger customer-managed KMS key, with a bucket policy denying writes that omit SSE-KMS or specify a different key.
+- Ledger writer requests explicitly send the configured KMS key ID; API and worker production configuration must set `ORBIT_DELETION_LEDGER_KMS_KEY_ID`.
 - TLS-only bucket policy, Block Public Access and BucketOwnerEnforced ownership.
 - No application/worker permission for `DeleteObject`, `DeleteObjectVersion`, `PutObjectRetention`, `PutObjectLegalHold`, `BypassGovernanceRetention`, bucket policy changes or versioning changes.
 - Separate API and worker workload roles. The worker has narrowly scoped read/write access because it may complete a pending append reserved by the API before a crash; the restore identity is read-only.
