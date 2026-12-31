@@ -750,6 +750,56 @@ async function persistCandidates(
   }, { ensureOwner: false });
 }
 
+async function providerRequestAllowed(input: ProcessInput): Promise<boolean> {
+  const result = await withUser(workerPool, input.userId, async (db) =>
+    db.query(
+      "SELECT 1 FROM orbit.processing_attempts a " +
+      "JOIN orbit.ai_processing_consents c ON c.user_id = a.user_id " +
+      "AND c.consent_version = 'ai-processing-v1' " +
+      "WHERE a.id = $1::uuid AND a.status = 'running' AND a.claim_token = $2::uuid AND c.revoked_at IS NULL " +
+      "AND NOT EXISTS (SELECT 1 FROM orbit.ai_global_usage WHERE singleton = true AND circuit_open = true) " +
+      "LIMIT 1",
+      [input.attemptId, input.claimToken],
+    ),
+  { ensureOwner: false });
+  return result.rowCount === 1;
+}
+
+function monitorProviderRequest(
+  input: ProcessInput,
+  controller: AbortController,
+): { readonly verificationFailed: boolean; stop: () => Promise<void> } {
+  let stopped = false;
+  let verificationFailed = false;
+  const task = (async () => {
+    while (!stopped && !controller.signal.aborted) {
+      await new Promise<void>((resolve) => setTimeout(resolve, 500));
+      if (stopped || controller.signal.aborted) return;
+      try {
+        if (!(await providerRequestAllowed(input))) {
+          controller.abort();
+          return;
+        }
+      } catch {
+        // Fail closed if the worker can no longer prove that this request is authorised.
+        verificationFailed = true;
+        controller.abort();
+        return;
+      }
+    }
+  })();
+
+  return {
+    get verificationFailed() {
+      return verificationFailed;
+    },
+    async stop() {
+      stopped = true;
+      await task;
+    },
+  };
+}
+
 async function handleJob(rawData: unknown): Promise<void> {
   const parsed = jobSchema.safeParse(rawData);
   if (!parsed.success) throw new Error("INVALID_EXTRACTION_JOB");
@@ -780,32 +830,24 @@ async function handleJob(rawData: unknown): Promise<void> {
   const prepared = await prepareAttempt(preparedInput);
   if (prepared.kind !== "ready") return;
 
-  try {
-    const stillAllowed = await withUser(workerPool, preparedInput.userId, async (db) => {
-      const result = await db.query(
-        "SELECT 1 FROM orbit.processing_attempts a " +
-        "JOIN orbit.ai_processing_consents c ON c.user_id = a.user_id " +
-        "AND c.consent_version = 'ai-processing-v1' " +
-        "WHERE a.id = $1::uuid AND a.status = 'running' AND a.claim_token = $2::uuid AND c.revoked_at IS NULL " +
-        "AND NOT EXISTS (SELECT 1 FROM orbit.ai_global_usage WHERE singleton = true AND circuit_open = true) " +
-        "LIMIT 1",
-        [preparedInput.attemptId, preparedInput.claimToken],
-      );
-      return result.rowCount === 1;
-    }, { ensureOwner: false });
-    if (!stillAllowed) {
-      await releaseUnsentReservation(
-        preparedInput,
-        prepared.usageId,
-        prepared.estimatedInputTokens,
-        prepared.estimatedCostMicroUsd,
-        prepared.reservationDay,
-      );
-      return;
-    }
+  const stillAllowed = await providerRequestAllowed(preparedInput);
+  if (!stillAllowed) {
+    await releaseUnsentReservation(
+      preparedInput,
+      prepared.usageId,
+      prepared.estimatedInputTokens,
+      prepared.estimatedCostMicroUsd,
+      prepared.reservationDay,
+    );
+    return;
+  }
 
+  const providerAbort = new AbortController();
+  const cancellationMonitor = monitorProviderRequest(preparedInput, providerAbort);
+  try {
     const result = await extractor.extract(
       prepared.passages.map((passage) => ({ id: passage.id, text: passage.text_excerpt })),
+      { signal: providerAbort.signal },
     );
     await persistCandidates(
       preparedInput,
@@ -817,6 +859,20 @@ async function handleJob(rawData: unknown): Promise<void> {
       prepared.reservationDay,
     );
   } catch (error) {
+    if (error instanceof ExtractionError && error.code === "cancelled") {
+      try {
+        await markFailure(
+          preparedInput,
+          cancellationMonitor.verificationFailed ? "AI_STATE_CHECK_FAILED" : "AI_PROCESSING_CANCELLED",
+          prepared.usageId,
+        );
+      } catch {
+        // The attempt's durable cancellation/state transition remains authoritative.
+      }
+      if (cancellationMonitor.verificationFailed) throw new Error("ATTEMPT_STATE_CHECK_FAILED");
+      return;
+    }
+
     const errorCode = error instanceof ExtractionError
       ? "AI_" + error.code.toUpperCase()
       : "AI_PROCESSING_FAILED";
@@ -826,6 +882,8 @@ async function handleJob(rawData: unknown): Promise<void> {
       // Preserve the queue retry if recording the attempt failure also fails.
     }
     throw new Error("EXTRACTION_ATTEMPT_FAILED");
+  } finally {
+    await cancellationMonitor.stop();
   }
 }
 
