@@ -36,7 +36,7 @@ type StoredJson<T> = {
   etag: string;
 };
 
-export type S3DeletionLedgerOptions = Omit<S3FileStorageOptions, "kmsKeyId"> & {
+export type S3DeletionLedgerOptions = S3FileStorageOptions & {
   integrityKey: Buffer | string;
   namespace?: string;
 };
@@ -173,12 +173,14 @@ function userIndexKey(userId: string): string {
 export class S3DeletionLedger {
   private readonly client: S3RestClient;
   private readonly integrityKey: Buffer;
+  private readonly kmsKeyId?: string;
   private readonly namespace: string;
   private readonly prefix: string;
 
   constructor(options: S3DeletionLedgerOptions) {
     this.client = new S3RestClient(options);
     this.integrityKey = decodeIntegrityKey(options.integrityKey);
+    this.kmsKeyId = options.kmsKeyId;
     this.namespace = options.namespace ?? "orbit-deletion-ledger-v1";
     this.prefix = "ledger/";
   }
@@ -202,6 +204,10 @@ export class S3DeletionLedger {
     condition: { ifMatch?: string; ifNoneMatch?: "*" } = {},
   ): Promise<string | null> {
     const headers: Record<string, string> = { "content-type": "application/json" };
+    if (this.kmsKeyId) {
+      headers["x-amz-server-side-encryption"] = "aws:kms";
+      headers["x-amz-server-side-encryption-aws-kms-key-id"] = this.kmsKeyId;
+    }
     if (condition.ifMatch) headers["if-match"] = condition.ifMatch;
     if (condition.ifNoneMatch) headers["if-none-match"] = condition.ifNoneMatch;
     const response = await this.client.send("PUT", this.key(key), [], jsonBytes(value), headers);
