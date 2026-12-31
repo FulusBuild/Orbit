@@ -80,6 +80,52 @@ assert.ok(token.length >= 32, "Parser container did not receive a sufficiently l
 const [network] = dockerJson(["network", "inspect", networkName]);
 assert.equal(network.Internal, true, "Parser network is not configured as internal.");
 
+// Probe the exact child-process execution path inside the service container.
+// This keeps the failure diagnostic separate from the HTTP wrapper and emits
+// only exit/error metadata and parser-owned safe error codes, never document text.
+const parserProbe = `import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { spawnSync } from "node:child_process";
+const directory = await mkdtemp(join(tmpdir(), "orbit-parser-probe-"));
+try {
+  const sourcePath = join(directory, "source.txt");
+  await writeFile(sourcePath, "A sandboxed note.", { mode: 0o600, flag: "wx" });
+  const result = spawnSync(process.execPath, [
+    "--max-old-space-size=192",
+    "/opt/orbit/parser/parser-child.js",
+    sourcePath,
+    "txt",
+  ], {
+    cwd: directory,
+    encoding: "utf8",
+    timeout: 10000,
+    detached: true,
+    env: { NODE_ENV: "production", PATH: process.env.PATH ?? "/usr/local/bin:/usr/bin:/bin" },
+    stdio: ["ignore", "pipe", "pipe"],
+  });
+  const safeDiagnostic = /ORBIT_PARSER_CHILD_SYSTEM_ERROR errno=(-?[0-9]+|UNKNOWN) syscall=([A-Za-z0-9_]+|UNKNOWN)/u.exec(result.stderr ?? "");
+  const safeCode = (result.stderr ?? "").split(/\\r?\\n/u).find((line) => /^[A-Z][A-Z0-9_]{0,79}$/u.test(line)) ?? "NONE";
+  process.stdout.write(JSON.stringify({
+    status: result.status,
+    signal: result.signal,
+    spawnErrorCode: result.error?.code ?? "NONE",
+    spawnErrno: typeof result.error?.errno === "number" ? result.error.errno : "NONE",
+    spawnSyscall: result.error?.syscall ?? "NONE",
+    parserErrorCode: safeCode,
+    parserErrno: safeDiagnostic?.[1] ?? "NONE",
+    parserSyscall: safeDiagnostic?.[2] ?? "NONE",
+    stderrHasNodeInternalStack: /node:internal\\//u.test(result.stderr ?? ""),
+  }));
+} finally {
+  await rm(directory, { recursive: true, force: true });
+}`;
+const parserProbeOutput = docker([
+  "exec", "--user", "65532:65532", containerName,
+  "node", "--input-type=module", "-e", parserProbe,
+], { timeout: 20_000 });
+process.stdout.write(`Parser direct-child probe: ${parserProbeOutput}\\n`);
+
 // Run the actual worker-side HTTP client from a separate unprivileged container
 // on the parser-only network. The GitHub runner itself cannot address this
 // internal service, and the parser network is not shared with PostgreSQL.
