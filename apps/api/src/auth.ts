@@ -39,9 +39,20 @@ export const auth = betterAuth({
     deleteUser: {
       enabled: true,
       beforeDelete: async (user) => {
-        // Record intent durably before Better Auth removes the identity.
-        // The worker will not act until afterDelete marks the job queued.
+        // Revoke processing authority in the same transaction that records
+        // deletion intent. Active workers poll this state and abort provider
+        // or parser requests before the slower private-file purge completes.
+        // Queued pg-boss messages become harmless because their durable
+        // processing attempts are no longer claimable.
         await withUser(appPool, user.id, async (db) => {
+          await db.query(
+            "UPDATE orbit.ai_processing_consents SET revoked_at = COALESCE(revoked_at, now()) " +
+            "WHERE user_id = orbit.current_user_id() AND revoked_at IS NULL",
+          );
+          await db.query(
+            "UPDATE orbit.processing_attempts SET status = 'cancelled', error_code = 'ACCOUNT_DELETION_REQUESTED', updated_at = now() " +
+            "WHERE user_id = orbit.current_user_id() AND status IN ('queued','running')",
+          );
           await db.query(
             "INSERT INTO orbit.account_deletion_jobs (user_id, status) " +
             "VALUES (orbit.current_user_id(), 'pending_auth_delete') " +
