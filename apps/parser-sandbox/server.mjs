@@ -273,8 +273,22 @@ const server = createServer(async (request, response) => {
     const diagnosticCode = /^[A-Z][A-Z0-9_]{0,79}$/u.test(code)
       ? code
       : systemCode;
+    const errorName = error && typeof error === "object" && "name" in error &&
+      typeof error.name === "string" && /^[A-Za-z]{1,32}$/u.test(error.name)
+      ? error.name
+      : "UNKNOWN";
+    const errno = error && typeof error === "object" && "errno" in error &&
+      typeof error.errno === "number" && Number.isSafeInteger(error.errno)
+      ? String(error.errno)
+      : "UNKNOWN";
+    const syscall = error && typeof error === "object" && "syscall" in error &&
+      typeof error.syscall === "string" && /^[A-Za-z0-9_]{1,48}$/u.test(error.syscall)
+      ? error.syscall
+      : "UNKNOWN";
     const safeCode = `PARSER_${stage.toUpperCase()}_${diagnosticCode.slice(0, 52)}`.slice(0, 80);
-    writeSync(2, `ORBIT parser request failed at ${stage}: ${diagnosticCode}.\\n`);
+    process.stderr.write(
+      `ORBIT parser request failed stage=${stage} name=${errorName} code=${systemCode} errno=${errno} syscall=${syscall}\\n`,
+    );
     send(response, 422, { error: safeCode });
   } finally {
     if (directory) await rm(directory, { recursive: true, force: true }).catch(() => undefined);
