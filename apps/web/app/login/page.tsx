@@ -4,11 +4,13 @@ import Link from "next/link";
 import { FormEvent, useState } from "react";
 import { useRouter } from "next/navigation";
 import { authClient } from "../../lib/auth-client";
+import { useOnlineStatus } from "../../lib/use-online-status";
 
 type Mode = "signin" | "signup" | "forgot";
 
 export default function LoginPage() {
   const router = useRouter();
+  const isOnline = useOnlineStatus();
   const [mode, setMode] = useState<Mode>("signin");
   const [name, setName] = useState("");
   const [email, setEmail] = useState("");
@@ -69,6 +71,7 @@ export default function LoginPage() {
   return (
     <main className="auth-screen">
       <a className="brand auth-brand" href="/"><span className="brand-mark">O</span>ORBIT</a>
+      {isOnline === false && <p className="offline-banner auth-offline-banner" role="status">Your device reports that it is offline. Sign-in, account creation and password recovery need an internet connection.</p>}
       <section className="auth-card">
         <p className="eyebrow">YOUR DIGITAL LIFE, IN YOUR CONTROL</p>
         <h1>{heading}</h1>

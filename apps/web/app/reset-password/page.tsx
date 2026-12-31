@@ -4,9 +4,11 @@ import Link from "next/link";
 import { FormEvent, useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import { authClient } from "../../lib/auth-client";
+import { useOnlineStatus } from "../../lib/use-online-status";
 
 export default function ResetPasswordPage() {
   const router = useRouter();
+  const isOnline = useOnlineStatus();
   const [token, setToken] = useState("");
   const [password, setPassword] = useState("");
   const [busy, setBusy] = useState(false);
@@ -24,18 +26,24 @@ export default function ResetPasswordPage() {
     }
     setBusy(true);
     setMessage("");
-    const result = await authClient.resetPassword({ newPassword: password, token });
-    setBusy(false);
-    if (result.error) {
-      setMessage(result.error.message ?? "This reset link could not be used. Request a new one.");
-      return;
+    try {
+      const result = await authClient.resetPassword({ newPassword: password, token });
+      if (result.error) {
+        throw new Error(result.error.message ?? "This reset link could not be used. Request a new one.");
+      }
+      router.replace("/login");
+      router.refresh();
+    } catch (error) {
+      setMessage(error instanceof Error ? error.message : "We couldn't update your password. Please try again.");
+    } finally {
+      setBusy(false);
     }
-    router.replace("/login");
   }
 
   return (
     <main className="auth-screen">
       <a className="brand auth-brand" href="/"><span className="brand-mark">O</span>ORBIT</a>
+      {isOnline === false && <p className="offline-banner auth-offline-banner" role="status">Your device reports that it is offline. Connect to the internet to update your password.</p>}
       <section className="auth-card">
         <p className="eyebrow">ACCOUNT RECOVERY</p>
         <h1>Choose a new password.</h1>

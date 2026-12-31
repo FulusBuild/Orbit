@@ -126,3 +126,6 @@
 
 .offline-banner{margin:14px 0;padding:12px 14px;border:1px solid #eadfbd;border-radius:8px;background:#fbf8ef;color:#765f31;font-size:11px;line-height:1.65}
 .public-home>.offline-banner{width:min(100%,760px);margin:22px auto 0}
+
+.auth-screen>.offline-banner{width:min(100%,440px);margin:18px auto 0}
+.notice .notice-retry{border:1px solid currentColor;border-radius:6px;padding:7px 10px;font-size:10px;font-weight:600;white-space:nowrap}

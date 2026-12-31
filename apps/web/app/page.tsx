@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import { authClient } from "../lib/auth-client";
+import { useOnlineStatus } from "../lib/use-online-status";
 
 type Section = "Home" | "Memories" | "Import" | "Settings";
 type MemoryStatus = "candidate" | "confirmed" | "rejected";
@@ -52,9 +53,9 @@ const CATEGORIES = ["Personal", "Preferences", "Goals", "Knowledge", "Decisions"
 export default function HomePage() {
   const sessionState = authClient.useSession();
   const user = sessionState.data?.user;
+  const isOnline = useOnlineStatus();
   const [section, setSection] = useState<Section>("Home");
   const [query, setQuery] = useState("");
-  const [isOnline, setIsOnline] = useState<boolean | null>(null);
   const [debouncedQuery, setDebouncedQuery] = useState("");
   const [memories, setMemories] = useState<Memory[]>([]);
   const [loadingMemories, setLoadingMemories] = useState(false);
@@ -103,16 +104,22 @@ export default function HomePage() {
   const [importStatus, setImportStatus] = useState<ImportStatus | null>(null);
   const [importStatusMessage, setImportStatusMessage] = useState("");
 
+  const previouslyOfflineRef = useRef(false);
+
   useEffect(() => {
-    const updateConnectionStatus = () => setIsOnline(navigator.onLine);
-    updateConnectionStatus();
-    window.addEventListener("online", updateConnectionStatus);
-    window.addEventListener("offline", updateConnectionStatus);
-    return () => {
-      window.removeEventListener("online", updateConnectionStatus);
-      window.removeEventListener("offline", updateConnectionStatus);
-    };
-  }, []);
+    if (isOnline === false) {
+      previouslyOfflineRef.current = true;
+      return;
+    }
+    if (isOnline !== true || !previouslyOfflineRef.current) return;
+
+    // Refresh safe reads after reconnection. Failed writes are never replayed.
+    previouslyOfflineRef.current = false;
+    setRefreshKey((value) => value + 1);
+    setImportRefreshKey((value) => value + 1);
+    setExportRefreshKey((value) => value + 1);
+    setConflictRefreshKey((value) => value + 1);
+  }, [isOnline]);
 
   useEffect(() => {
     const loadPublicConfig = async () => {
@@ -803,7 +810,7 @@ export default function HomePage() {
 
         {isOnline === false && <div className="offline-banner" role="status">Your device reports that it is offline. ORBIT needs a connection to load or save information. Actions that failed are not saved automatically; retry them after reconnecting.</div>}
         {notice && <div className="notice" role="status">{notice}<button onClick={() => setNotice("")} aria-label="Dismiss message">×</button></div>}
-        {loadError && <div className="notice error" role="alert">{loadError}</div>}
+        {loadError && <div className="notice error" role="alert"><span>{loadError}</span><button className="notice-retry" onClick={() => setRefreshKey((value) => value + 1)}>Try again</button></div>}
         {sourcePreview && <div className="source-backdrop" role="presentation" onClick={() => setSourcePreview(null)}><section ref={sourceDialogRef} className="source-dialog" role="dialog" aria-modal="true" aria-labelledby="source-dialog-title" aria-describedby="source-dialog-excerpt" tabIndex={-1} onClick={(event) => event.stopPropagation()}><button className="source-close" onClick={() => setSourcePreview(null)} aria-label="Close source">×</button><p className="eyebrow">ORIGINAL SOURCE</p><h2 id="source-dialog-title">{sourcePreview.title}</h2><p id="source-dialog-excerpt" className="source-excerpt">{sourcePreview.text_excerpt}</p><button className="secondary-button" onClick={() => setSourcePreview(null)}>Close</button></section></div>}
 
         {section === "Home" && <>
