@@ -17,6 +17,9 @@
 15. OAuth and MCP are deferred to a separate future architecture document.
 16. ORBIT is designed for ordinary users: plain language, mobile-first layouts, a short first-run journey and no requirement to understand AI or knowledge-management concepts.
 17. Do not build, train or operate an ORBIT-owned mini model for the current product. Use an existing hosted AI provider through the provider-neutral adapter. The local-model extraction benchmark is parked as an optional experiment, is not a V1 gate and must not delay the core product. Revisit local inference only after a separate explicit product and cost decision.
+18. Long-term product direction: ORBIT is the user's portable, canonical container of personal context. Compatible applications may access context only through a future explicit, permissioned integration model. Context ownership remains with the user and ORBIT; an integration must not imply unrestricted access or exclusive application ownership.
+19. Keep the portable-context integration layer outside the current V1 delivery scope. Do not introduce OAuth authorization, MCP, public connector APIs, third-party client credentials or live context synchronisation without a separate architecture and security review. V1's confirmed-memory exports are a basic portability mechanism, not the final SD-card-like attach-and-use experience.
+20. Design future portability around a documented, versioned and application-neutral context representation, scoped access, consent, revocation, expiry, auditability and data minimisation. Do not couple the canonical context model to one AI provider or application.
 
 ## Deletion
 
