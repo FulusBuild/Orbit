@@ -44,7 +44,7 @@ The parser sandbox CI step builds the real image, starts the service on an inter
 
 ORBIT CI #445 established the real worker-through-sandbox success, timeout and unavailable-service paths; worker restart during an active parse; source deletion and AI-consent revocation during an active parser request; bounded failure; no post-cancellation passages/provider requests; and parser-process/request-temp cleanup. CI #447 and #448 added provider HTTP 503 backoff, duplicate-delivery fencing and durable recovery after abrupt worker death during an outstanding provider request. CI #464 and branch-head CI #466 reran the full acceptance suite successfully. The latest complete branch-head workflow, ORBIT CI #579 on 31 December 2026 ([run](https://github.com/FulusBuild/Orbit/actions/runs/52975082943)), also passed the full 38-step disposable-database verification job, including parser image/runtime checks and worker parser tests. These results validate the tested CI configuration, not a separately deployed production network or every possible kernel/container escape.
 
-Earlier CI runs #418 and #424 established aborted-upload recovery, request-temp cleanup, process-group termination and worker request cancellation. Those regressions remain part of the later parser/platform verification history; the worker-facing lifecycle and pressure acceptance added afterward is summarized in the current verification paragraph above.
+Earlier CI runs #418 and #424 established the initial aborted-upload, process-group termination and request-temp cleanup regressions; those checks are included in the later parser/platform verification suite summarized above.
 
 ## Deployment and residual limitations
 
