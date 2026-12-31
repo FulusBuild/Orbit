@@ -171,6 +171,31 @@ BEGIN
   ASSERT n = 1, 'worker cannot recover file purge metadata without owner context';
   SELECT count(*) INTO n FROM orbit.account_deletion_jobs;
   ASSERT n = 1, 'worker cannot recover account deletion jobs without owner context';
+
+  UPDATE orbit.account_deletion_jobs
+    SET status = 'running',
+        claim_token = '40000000-0000-4000-8000-000000000001'::uuid,
+        updated_at = now()
+    WHERE user_id = '00000000-0000-4000-8000-00000000000a'::uuid
+      AND status = 'queued';
+  GET DIAGNOSTICS n = ROW_COUNT;
+  ASSERT n = 1, 'worker could not claim a queued account deletion job';
+
+  UPDATE orbit.account_deletion_jobs
+    SET status = 'completed', claim_token = NULL, updated_at = now()
+    WHERE user_id = '00000000-0000-4000-8000-00000000000a'::uuid
+      AND status = 'running'
+      AND claim_token = '40000000-0000-4000-8000-000000000002'::uuid;
+  GET DIAGNOSTICS n = ROW_COUNT;
+  ASSERT n = 0, 'a stale account deletion execution overwrote a newer claim';
+
+  UPDATE orbit.account_deletion_jobs
+    SET status = 'completed', claim_token = NULL, updated_at = now()
+    WHERE user_id = '00000000-0000-4000-8000-00000000000a'::uuid
+      AND status = 'running'
+      AND claim_token = '40000000-0000-4000-8000-000000000001'::uuid;
+  GET DIAGNOSTICS n = ROW_COUNT;
+  ASSERT n = 1, 'the current account deletion execution could not complete its own claim';
 END $$;
 
 -- Multiple workers and overlapping recovery timers may observe the same

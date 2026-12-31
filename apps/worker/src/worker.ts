@@ -996,24 +996,47 @@ const accountDeletionJobSchema = z.object({
   userId: z.string().uuid(),
 }).strict();
 
+class AccountDeletionClaimLost extends Error {
+  constructor() {
+    super("ACCOUNT_DELETION_CLAIM_LOST");
+    this.name = "AccountDeletionClaimLost";
+  }
+}
+
+async function refreshAccountDeletionClaim(
+  deletionId: string,
+  userId: string,
+  claimToken: string,
+): Promise<void> {
+  const refreshed = await workerPool.query(
+    "UPDATE orbit.account_deletion_jobs SET updated_at = now() " +
+    "WHERE id = $1::uuid AND user_id = $2::uuid AND status = 'running' AND claim_token = $3::uuid " +
+    "RETURNING id",
+    [deletionId, userId, claimToken],
+  );
+  if (refreshed.rowCount !== 1) throw new AccountDeletionClaimLost();
+}
+
 async function handleAccountDeletionJob(rawData: unknown): Promise<void> {
   const parsed = accountDeletionJobSchema.safeParse(rawData);
   if (!parsed.success) throw new Error("INVALID_ACCOUNT_DELETION_JOB");
   const { deletionId, userId } = parsed.data;
+  const claimToken = randomUUID();
 
-  // Claim the durable job atomically. This global metadata table is restricted
-  // to the API insert path and worker read/update path.
+  // Each reclaim gets a new token. A delayed worker cannot complete or fail
+  // a newer execution after the recovery lease has been replaced.
   const claimed = await workerPool.query<{ user_id: string }>(
     "UPDATE orbit.account_deletion_jobs SET status = 'running', attempt_count = attempt_count + 1, " +
-    "error_code = NULL, updated_at = now() " +
+    "claim_token = $3::uuid, error_code = NULL, updated_at = now() " +
     "WHERE id = $1::uuid AND user_id = $2::uuid " +
     "AND (status IN ('queued','failed') OR (status = 'running' AND updated_at < now() - interval '15 minutes')) " +
     "RETURNING user_id",
-    [deletionId, userId],
+    [deletionId, userId, claimToken],
   );
   if (claimed.rowCount !== 1) return;
 
   try {
+    await refreshAccountDeletionClaim(deletionId, userId, claimToken);
     const keys = await withUser(workerPool, userId, async (db) => {
       const result = await db.query<{ storage_key: string }>(
         "SELECT storage_key FROM orbit.sources " +
@@ -1027,36 +1050,48 @@ async function handleAccountDeletionJob(rawData: unknown): Promise<void> {
     }, { ensureOwner: false });
 
     for (const key of keys) {
+      await refreshAccountDeletionClaim(deletionId, userId, claimToken);
       if (!key.startsWith(userId + "/")) {
         throw new Error("ACCOUNT_STORAGE_OWNER_MISMATCH");
       }
       await storage.delete(key);
     }
 
+    // Lock the exact execution claim in the same transaction as account removal
+    // and completion. A stale worker cannot delete the user or overwrite status.
     await withUser(workerPool, userId, async (db) => {
-      // Suppression tombstones are useful while an account remains active, but
-      // must not be recreated by memory cascades during permanent account deletion.
-      // This flag is transaction-local and is checked by the memory trigger.
-      await db.query("SELECT set_config('orbit.account_deleting', 'true', true)");
-      await db.query(
-        "DELETE FROM orbit.users WHERE id = orbit.current_user_id()",
+      const ownership = await db.query(
+        "SELECT id FROM orbit.account_deletion_jobs " +
+        "WHERE id = $1::uuid AND user_id = $2::uuid AND status = 'running' AND claim_token = $3::uuid " +
+        "FOR UPDATE",
+        [deletionId, userId, claimToken],
       );
-    }, { ensureOwner: false });
+      if (ownership.rowCount !== 1) throw new AccountDeletionClaimLost();
 
+      // Suppression tombstones must not be recreated during permanent deletion.
+      await db.query("SELECT set_config('orbit.account_deleting', 'true', true)");
+      await db.query("DELETE FROM orbit.users WHERE id = orbit.current_user_id()");
+      const completed = await db.query(
+        "UPDATE orbit.account_deletion_jobs SET status = 'completed', error_code = NULL, " +
+        "claim_token = NULL, updated_at = now() " +
+        "WHERE id = $1::uuid AND user_id = $2::uuid AND status = 'running' AND claim_token = $3::uuid " +
+        "RETURNING id",
+        [deletionId, userId, claimToken],
+      );
+      if (completed.rowCount !== 1) throw new AccountDeletionClaimLost();
+    }, { ensureOwner: false });
+  } catch (error) {
+    if (error instanceof AccountDeletionClaimLost) return;
     await workerPool.query(
-      "UPDATE orbit.account_deletion_jobs SET status = 'completed', error_code = NULL, updated_at = now() " +
-      "WHERE id = $1::uuid AND user_id = $2::uuid",
-      [deletionId, userId],
-    );
-  } catch {
-    await workerPool.query(
-      "UPDATE orbit.account_deletion_jobs SET status = 'failed', error_code = 'ACCOUNT_PURGE_FAILED', updated_at = now() " +
-      "WHERE id = $1::uuid AND user_id = $2::uuid",
-      [deletionId, userId],
+      "UPDATE orbit.account_deletion_jobs SET status = 'failed', error_code = 'ACCOUNT_PURGE_FAILED', " +
+      "claim_token = NULL, updated_at = now() " +
+      "WHERE id = $1::uuid AND user_id = $2::uuid AND status = 'running' AND claim_token = $3::uuid",
+      [deletionId, userId, claimToken],
     ).catch(() => undefined);
     throw new Error("ACCOUNT_PURGE_FAILED");
   }
 }
+
 
 async function recoverAccountDeletionJobs(): Promise<void> {
   const pending = await workerPool.query<{ id: string; user_id: string }>(

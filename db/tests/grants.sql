@@ -92,6 +92,26 @@ BEGIN
     'worker must recover account deletion jobs';
   ASSERT has_table_privilege('orbit_worker','orbit.account_deletion_jobs','UPDATE'),
     'worker must complete or retry account deletion jobs';
+  ASSERT has_column_privilege('orbit_worker','orbit.account_deletion_jobs','claim_token','UPDATE'),
+    'worker must claim and fence account deletion executions';
+  ASSERT NOT has_table_privilege('orbit_api','orbit.account_deletion_jobs','INSERT'),
+    'API must not insert worker-only account deletion metadata columns';
+  ASSERT has_column_privilege('orbit_api','orbit.account_deletion_jobs','user_id','INSERT'),
+    'API must record the owner ID when creating an account deletion job';
+  ASSERT has_column_privilege('orbit_api','orbit.account_deletion_jobs','status','INSERT'),
+    'API must set the initial account deletion lifecycle state';
+  ASSERT NOT has_column_privilege('orbit_api','orbit.account_deletion_jobs','claim_token','INSERT'),
+    'API must not forge an account deletion worker claim';
+  ASSERT NOT has_table_privilege('orbit_api','orbit.account_deletion_jobs','UPDATE'),
+    'API must not update worker-only account deletion metadata';
+  ASSERT has_column_privilege('orbit_api','orbit.account_deletion_jobs','status','UPDATE'),
+    'API must advance its own account deletion lifecycle state';
+  ASSERT has_column_privilege('orbit_api','orbit.account_deletion_jobs','error_code','UPDATE'),
+    'API must clear only its own pending account deletion error state';
+  ASSERT has_column_privilege('orbit_api','orbit.account_deletion_jobs','updated_at','UPDATE'),
+    'API must refresh its own pending account deletion timestamp';
+  ASSERT NOT has_column_privilege('orbit_api','orbit.account_deletion_jobs','claim_token','UPDATE'),
+    'API must not replace or clear an account deletion worker claim';
   ASSERT has_table_privilege('orbit_worker','orbit.users','DELETE'),
     'worker must cascade-delete the user''s application data after file purge';
   ASSERT NOT has_table_privilege('orbit_api','orbit.users','DELETE'),
