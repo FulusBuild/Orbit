@@ -1,0 +1,69 @@
+module "private_data" {
+  source = "./modules/private-data"
+
+  bucket_name     = var.private_data_bucket_name
+  api_role_arn    = var.api_role_arn
+  worker_role_arn = var.worker_role_arn
+}
+
+module "deletion_ledger" {
+  source = "./modules/deletion-ledger"
+
+  providers = {
+    aws = aws.ledger
+  }
+
+  bucket_name      = var.deletion_ledger_bucket_name
+  api_role_arn     = var.api_role_arn
+  worker_role_arn  = var.worker_role_arn
+  restore_role_arn = var.ledger_restore_role_arn
+  retention_days   = var.deletion_ledger_retention_days
+}
+
+data "aws_iam_policy_document" "ledger_api" {
+  statement {
+    effect    = "Allow"
+    actions   = ["s3:GetObject", "s3:PutObject"]
+    resources = ["${module.deletion_ledger.bucket_arn}/ledger/*"]
+  }
+
+  statement {
+    effect    = "Allow"
+    actions   = ["kms:Decrypt", "kms:Encrypt", "kms:GenerateDataKey", "kms:DescribeKey"]
+    resources = [module.deletion_ledger.kms_key_arn]
+  }
+}
+
+data "aws_iam_policy_document" "ledger_worker" {
+  statement {
+    effect    = "Allow"
+    actions   = ["s3:GetObject", "s3:PutObject"]
+    resources = ["${module.deletion_ledger.bucket_arn}/ledger/*"]
+  }
+
+  statement {
+    effect    = "Allow"
+    actions   = ["kms:Decrypt", "kms:Encrypt", "kms:GenerateDataKey", "kms:DescribeKey"]
+    resources = [module.deletion_ledger.kms_key_arn]
+  }
+}
+
+resource "aws_iam_policy" "ledger_api" {
+  name   = "orbit-deletion-ledger-api-writer"
+  policy = data.aws_iam_policy_document.ledger_api.json
+}
+
+resource "aws_iam_policy" "ledger_worker" {
+  name   = "orbit-deletion-ledger-worker-reconciler"
+  policy = data.aws_iam_policy_document.ledger_worker.json
+}
+
+resource "aws_iam_role_policy_attachment" "ledger_api" {
+  role       = element(reverse(split("/", var.api_role_arn)), 0)
+  policy_arn = aws_iam_policy.ledger_api.arn
+}
+
+resource "aws_iam_role_policy_attachment" "ledger_worker" {
+  role       = element(reverse(split("/", var.worker_role_arn)), 0)
+  policy_arn = aws_iam_policy.ledger_worker.arn
+}
