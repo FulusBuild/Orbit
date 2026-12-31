@@ -830,7 +830,17 @@ async function handleJob(rawData: unknown): Promise<void> {
   const prepared = await prepareAttempt(preparedInput);
   if (prepared.kind !== "ready") return;
 
-  const stillAllowed = await providerRequestAllowed(preparedInput);
+  let stillAllowed: boolean;
+  try {
+    stillAllowed = await providerRequestAllowed(preparedInput);
+  } catch {
+    try {
+      await markFailure(preparedInput, "AI_STATE_CHECK_FAILED", prepared.usageId);
+    } catch {
+      // Keep the durable attempt recoverable if the database is unavailable.
+    }
+    throw new Error("ATTEMPT_STATE_CHECK_FAILED");
+  }
   if (!stillAllowed) {
     await releaseUnsentReservation(
       preparedInput,
