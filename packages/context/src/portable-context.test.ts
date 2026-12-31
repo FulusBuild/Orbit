@@ -1,7 +1,11 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { randomUUID } from "node:crypto";
+import { readFile } from "node:fs/promises";
+import { dirname, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
 import {
+  MEMORY_CATEGORIES,
   buildPortableContextV1,
   portableContextV1Schema,
   serializePortableContextV1,
@@ -39,6 +43,29 @@ function memory(overrides: Partial<{
     ...overrides,
   };
 }
+
+test("extraction benchmark schema uses the same canonical category vocabulary", async () => {
+  const schemaPath = resolve(
+    dirname(fileURLToPath(import.meta.url)),
+    "../../../benchmarks/extraction/candidate.schema.json",
+  );
+  const schema = JSON.parse(await readFile(schemaPath, "utf8")) as {
+    properties?: {
+      candidates?: {
+        items?: {
+          properties?: {
+            category?: { enum?: string[] };
+          };
+        };
+      };
+    };
+  };
+  assert.deepEqual(
+    schema.properties?.candidates?.items?.properties?.category?.enum,
+    [...MEMORY_CATEGORIES],
+    "The benchmark schema must not drift from the runtime category vocabulary.",
+  );
+});
 
 test("portable context preserves IDs, trust, origin, timestamps and source provenance", () => {
   const editedAt = "2026-12-30T11:00:00.000Z";
