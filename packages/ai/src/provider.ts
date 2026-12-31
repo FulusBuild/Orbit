@@ -33,9 +33,11 @@ export type ExtractorConfig = {
   production?: boolean;
 };
 
+export type ExtractionOptions = { signal?: AbortSignal };
+
 export class ExtractionError extends Error {
   constructor(
-    readonly code: "not_configured" | "invalid_config" | "input_too_large" | "timeout" | "rate_limited" | "provider_error" | "invalid_response",
+    readonly code: "not_configured" | "invalid_config" | "input_too_large" | "timeout" | "cancelled" | "rate_limited" | "provider_error" | "invalid_response",
   ) {
     super(code);
     this.name = "ExtractionError";
@@ -65,7 +67,8 @@ export function createOpenAICompatibleExtractor(
   }
 
   return {
-    async extract(passages: SourcePassageInput[]): Promise<ExtractionResult> {
+    async extract(passages: SourcePassageInput[], options: ExtractionOptions = {}): Promise<ExtractionResult> {
+      if (options.signal?.aborted) throw new ExtractionError("cancelled");
       if (passages.length === 0 || passages.length > 12) throw new ExtractionError("input_too_large");
 
       const totalCharacters = passages.reduce((total, passage) => total + passage.text.length, 0);
@@ -80,6 +83,9 @@ export function createOpenAICompatibleExtractor(
       if (allowedIds.size !== passages.length) throw new ExtractionError("invalid_response");
 
       const controller = new AbortController();
+      const abortFromCaller = () => controller.abort();
+      if (options.signal?.aborted) controller.abort();
+      else options.signal?.addEventListener("abort", abortFromCaller, { once: true });
       const timeout = setTimeout(() => controller.abort(), timeoutMs);
       try {
         const response = await fetchImplementation(new URL("chat/completions", baseUrl), {
@@ -173,11 +179,13 @@ export function createOpenAICompatibleExtractor(
           model: config.model,
         };
       } catch (error) {
+        if (options.signal?.aborted) throw new ExtractionError("cancelled");
         if (controller.signal.aborted) throw new ExtractionError("timeout");
         if (error instanceof ExtractionError) throw error;
         throw new ExtractionError("provider_error");
       } finally {
         clearTimeout(timeout);
+        options.signal?.removeEventListener("abort", abortFromCaller);
       }
     },
   };
