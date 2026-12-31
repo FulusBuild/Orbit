@@ -351,10 +351,9 @@ const recoveredWorkerClient = docker([
   "--env", `PARSER_SANDBOX_AUTH_TOKEN=${token}`,
   "orbit-parser-sandbox-ci", "node", "ci-client.mjs",
 ], { timeout: 60_000, maxBuffer: 128 * 1024 });
-assert.ok(recoveredWorkerClient.includes("parser client checks passed"), "The worker-side parser client did not recover after isolated resource-pressure scenarios.");
+assert.ok(recoveredWorkerClient.includes("parser sandbox client checks passed"), "The worker-side parser client did not recover after isolated resource-pressure scenarios.");
 
 console.log("ORBIT parser resource-pressure checks passed: live cgroup values match Docker limits; constrained CPU work is throttled; PID exhaustion returns EAGAIN and child processes are cleaned up; an isolated memory-pressure container is OOM-killed; the actual parser service and worker-side client remain healthy afterwards.");
 
 
 console.log("ORBIT parser sandbox E2E passed: isolated network access, parser client, input boundaries, sanitized errors, non-root/read-only service, effective cgroup limits and pressure checks, no host mounts/port publishing, blocked egress, filesystem boundary and request-temp cleanup.");
-console.log("ORBIT parser sandbox E2E passed: isolated network access, parser client, input boundaries, sanitized errors, non-root/read-only service, cgroup limits, no host mounts/port publishing, blocked egress, filesystem boundary and request-temp cleanup.");
