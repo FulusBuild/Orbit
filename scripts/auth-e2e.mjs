@@ -593,6 +593,17 @@ try {
   const crossUserConflictList = await apiRequest("/v1/memory-conflicts", { cookie: secondLogin.cookie });
   assert.equal(crossUserConflictList.status, 200, "Second user's conflict list failed.");
   assert.equal(crossUserConflictList.json?.conflicts?.length, 0, "A second user could see another user's conflict record.");
+  const crossUserConflictCreate = await apiRequest("/v1/memory-conflicts", {
+    body: { memoryIds: [firstMemoryId, conflictMemoryId], kind: "duplicate" },
+    cookie: secondLogin.cookie,
+  });
+  assert.equal(crossUserConflictCreate.status, 404, "A second user could create a relationship between another user's memories.");
+  const crossUserConflictResolve = await apiRequest("/v1/memory-conflicts/resolve", {
+    method: "POST",
+    body: { memoryIds: [firstMemoryId, conflictMemoryId] },
+    cookie: secondLogin.cookie,
+  });
+  assert.equal(crossUserConflictResolve.status, 404, "A second user could resolve another user's conflict.");
 
   const reviewedConflict = await apiRequest("/v1/memory-conflicts/resolve", {
     method: "POST",
@@ -609,6 +620,26 @@ try {
     false,
     "A reviewed conflict remained in the unresolved list.",
   );
+
+  const reopenedAsDuplicate = await apiRequest("/v1/memory-conflicts", {
+    body: { memoryIds: [firstMemoryId, conflictMemoryId], kind: "duplicate" },
+    cookie: newLogin.cookie,
+  });
+  assert.equal(reopenedAsDuplicate.status, 201, "The owner could not reopen a reviewed pair as a possible duplicate.");
+  assert.equal(reopenedAsDuplicate.json?.conflict?.kind, "duplicate", "Reopened memory relationship lost its new kind.");
+  const duplicateConflictReview = await apiRequest("/v1/memory-conflicts", { cookie: newLogin.cookie });
+  assert.ok(
+    duplicateConflictReview.json?.conflicts?.some((item) => item.kind === "duplicate" &&
+      [item.memory_a, item.memory_b].includes(firstMemoryId) &&
+      [item.memory_a, item.memory_b].includes(conflictMemoryId)),
+    "Updating a relationship did not reopen it for the owner's review.",
+  );
+  const duplicateConflictResolved = await apiRequest("/v1/memory-conflicts/resolve", {
+    method: "POST",
+    body: { memoryIds: [firstMemoryId, conflictMemoryId] },
+    cookie: newLogin.cookie,
+  });
+  assert.equal(duplicateConflictResolved.status, 200, "The owner could not clear the reopened duplicate review.");
 
   const secondUserSearch = await apiRequest(
     `/v1/memories?q=${encodeURIComponent(updatedMemoryContent)}`,
