@@ -1025,7 +1025,7 @@ try {
   });
   assert.equal(deletionMemoryRemoved.status, 204, "Could not create a suppression tombstone before account deletion.");
 
-  const deletionStorageKey = `${deletionUserId}/account-delete-fixture.txt`;
+  const deletionStorageKey = `${deletionUserId}/${randomUUID()}.txt`;
   const deletionStoragePath = join(storageRoot, ...deletionStorageKey.split("/"));
   await mkdir(join(storageRoot, deletionUserId), { recursive: true });
   await writeFile(deletionStoragePath, "Private file that must be purged during account deletion.");
