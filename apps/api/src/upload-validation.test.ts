@@ -62,10 +62,10 @@ test("rejects an empty file", () => {
 });
 
 test("enforces the inclusive file-size boundary", () => {
-  const atLimit = validate("ok.txt", Buffer.alloc(10), 10);
+  const atLimit = validate("ok.txt", Buffer.alloc(10, 0x20), 10);
   assert.equal(atLimit.ok, true);
 
-  const overLimit = validate("large.txt", Buffer.alloc(11), 10);
+  const overLimit = validate("large.txt", Buffer.alloc(11, 0x20), 10);
   assert.equal(overLimit.ok, false);
   if (!overLimit.ok) assert.equal(overLimit.status, 413);
 });
