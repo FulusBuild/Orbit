@@ -35,8 +35,8 @@ for (const policyName of ["worker", "restore"]) {
       : 'resource "aws_iam_policy" "api"';
     const policy = policySection(privateDataTerraform, policyName, endMarker);
     const statement = statementForAction(policy, "s3:ListBucketVersions");
-    assert.match(statement, /????????-????-????-????-????????????\\/\*/);
-    assert.doesNotMatch(statement, /_orbit\\/deleting/);
+    assert.ok(statement.includes("????????-????-????-????-????????????/*"));
+    assert.equal(statement.includes("_orbit/deleting/"), false);
   });
 }
 
@@ -47,7 +47,7 @@ for (const policyName of ["worker", "restore"]) {
       : 'resource "aws_iam_policy" "api"';
     const policy = policySection(privateDataTerraform, policyName, endMarker);
     const statement = statementForAction(policy, "s3:ListBucket");
-    assert.match(statement, /_orbit\\/deleting\\/\*/);
+    assert.ok(statement.includes("_orbit/deleting/*"));
   });
 }
 
