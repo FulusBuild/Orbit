@@ -58,7 +58,7 @@ Navigation must work well on small phone screens. Avoid dashboard clutter, techn
 A memory is a concise piece of information the user may want to find or reuse later. It includes content, category, origin, confidence where applicable, review status, timestamps, source provenance and user-curation metadata.
 
 - `origin` describes where the statement came from; editing an extracted memory does not rewrite its original `stated` or `inferred` origin.
-- `user_edited_at` records when the user last changed content or category. It is distinct from `last_verified_at`.
+- `user_edited_at` records when the user last changed content or category. It is distinct from `last_verified_at`. Because older versions did not record this separately, migration 018 conservatively backfills still-unreviewed extracted candidates whose `updated_at` is later than `created_at`; this protects likely pre-migration edits without claiming exact historical field-level audit.
 - `last_verified_at` changes only when the user explicitly confirms the memory (or creates a user-written memory). A category/content edit alone is not verification.
 - Confirmation and editing make an extracted memory user-curated. Deleting its original source later removes the source and passage references but does not silently erase the retained context.
 
