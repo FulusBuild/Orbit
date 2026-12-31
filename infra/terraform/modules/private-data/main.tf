@@ -165,10 +165,14 @@ resource "aws_s3_bucket_policy" "private_data" {
 
 data "aws_iam_policy_document" "api" {
   statement {
-    sid       = "OperatePrivateObjects"
-    effect    = "Allow"
-    actions   = ["s3:GetObject", "s3:PutObject", "s3:DeleteObjectVersion"]
-    resources = ["${aws_s3_bucket.private_data.arn}/*"]
+    sid    = "OperateOwnPrivateObjects"
+    effect = "Allow"
+    actions = [
+      "s3:GetObject",
+      "s3:PutObject",
+      "s3:DeleteObjectVersion",
+    ]
+    resources = ["${aws_s3_bucket.private_data.arn}/????????-????-????-????-????????????/*"]
   }
 
   statement {
@@ -207,10 +211,21 @@ data "aws_iam_policy_document" "api" {
 
 data "aws_iam_policy_document" "worker" {
   statement {
-    sid       = "OperatePrivateObjectsAndVersions"
+    sid    = "OperateOwnPrivateObjects"
+    effect = "Allow"
+    actions = [
+      "s3:GetObject",
+      "s3:PutObject",
+      "s3:DeleteObjectVersion",
+    ]
+    resources = ["${aws_s3_bucket.private_data.arn}/????????-????-????-????-????????????/*"]
+  }
+
+  statement {
+    sid       = "CreateOwnerDeletionMarkers"
     effect    = "Allow"
-    actions   = ["s3:GetObject", "s3:PutObject", "s3:DeleteObjectVersion"]
-    resources = ["${aws_s3_bucket.private_data.arn}/*"]
+    actions   = ["s3:PutObject"]
+    resources = ["${aws_s3_bucket.private_data.arn}/_orbit/deleting/*"]
   }
 
   statement {
