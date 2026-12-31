@@ -605,6 +605,14 @@ try {
   });
   assert.equal(crossUserConflictResolve.status, 404, "A second user could resolve another user's conflict.");
 
+  const hostileConflictResolve = await apiRequest("/v1/memory-conflicts/resolve", {
+    method: "POST",
+    body: { memoryIds: [firstMemoryId, conflictMemoryId] },
+    cookie: newLogin.cookie,
+    origin: "https://attacker.example",
+  });
+  assert.equal(hostileConflictResolve.status, 403, "An untrusted origin could resolve a memory conflict.");
+
   const reviewedConflict = await apiRequest("/v1/memory-conflicts/resolve", {
     method: "POST",
     body: { memoryIds: [firstMemoryId, conflictMemoryId] },
