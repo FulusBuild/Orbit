@@ -753,6 +753,134 @@ try {
       "A source file remained after its purge job completed.",
     );
   }
+
+  // Confirmed-only export generation, request idempotency, private downloads
+  // and asynchronous file deletion are exercised with the real worker.
+  const exportMemoryContent = `ORBIT E2E confirmed export ${id}`;
+  const exportMemory = await apiRequest("/v1/memories", {
+    body: { content: exportMemoryContent, category: "Projects" },
+    cookie: newLogin.cookie,
+  });
+  assert.equal(exportMemory.status, 201, "Could not create a confirmed memory for export.");
+  const exportMemoryId = exportMemory.json?.memory?.id;
+  assert.ok(typeof exportMemoryId === "string", "Export memory has no ID.");
+
+  const candidateContent = `ORBIT E2E unconfirmed candidate ${id}`;
+  const candidateId = runPsql(
+    `INSERT INTO orbit.memories
+       (user_id, content, category, origin, status, confidence, dedupe_key)
+     VALUES (
+       ${sqlLiteral(newMe.json.user.id)}::uuid,
+       ${sqlLiteral(candidateContent)},
+       'Projects',
+       'stated',
+       'candidate',
+       0.8,
+       decode(${sqlLiteral(id)}, 'hex')
+     )
+     RETURNING id`,
+  );
+  assert.ok(candidateId, "Could not prepare an unconfirmed candidate for export checks.");
+
+  const candidateExport = await apiRequest("/v1/exports", {
+    body: { format: "markdown", memoryIds: [candidateId] },
+    cookie: newLogin.cookie,
+    headers: { "Idempotency-Key": `orbit-export-candidate-${id}` },
+  });
+  assert.equal(candidateExport.status, 400, "The export API accepted an unconfirmed candidate.");
+
+  const exportKey = `orbit-export-${id}`;
+  const exportCreated = await apiRequest("/v1/exports", {
+    body: { format: "markdown" },
+    cookie: newLogin.cookie,
+    headers: { "Idempotency-Key": exportKey },
+  });
+  assert.equal(exportCreated.status, 202, "The Markdown export was not queued.");
+  const exportId = exportCreated.json?.export?.id;
+  assert.ok(typeof exportId === "string", "Export creation returned no ID.");
+
+  const exportRetry = await apiRequest("/v1/exports", {
+    body: { format: "markdown" },
+    cookie: newLogin.cookie,
+    headers: { "Idempotency-Key": exportKey },
+  });
+  assert.equal(exportRetry.status, 200, "An identical export retry was not idempotent.");
+  assert.equal(exportRetry.json?.export?.id, exportId, "Export retry created a second export.");
+
+  const exportKeyConflict = await apiRequest("/v1/exports", {
+    body: { format: "json" },
+    cookie: newLogin.cookie,
+    headers: { "Idempotency-Key": exportKey },
+  });
+  assert.equal(exportKeyConflict.status, 409, "A reused export key with a different request was not rejected.");
+
+  const otherUserExportRead = await apiRequest(`/v1/exports/${exportId}`, { cookie: secondLogin.cookie });
+  assert.equal(otherUserExportRead.status, 404, "A second user could inspect another user's export.");
+
+  let exportReady = false;
+  const exportDeadline = Date.now() + 30_000;
+  while (Date.now() < exportDeadline) {
+    if (worker.exitCode !== null) {
+      throw new Error(`ORBIT worker exited during export generation. Output:\\n${workerOutput.slice(-5000)}`);
+    }
+    const currentExport = await apiRequest(`/v1/exports/${exportId}`, { cookie: newLogin.cookie });
+    assert.equal(currentExport.status, 200, "The owner could not inspect their export.");
+    const status = currentExport.json?.export?.status;
+    if (status === "completed") {
+      exportReady = true;
+      break;
+    }
+    if (status === "failed") {
+      throw new Error("The export worker marked a confirmed-memory export as failed.");
+    }
+    await delay(100);
+  }
+  assert.equal(exportReady, true, "The worker did not finish the export before the timeout.");
+
+  const exportDownload = await apiRequest(`/v1/exports/${exportId}/download`, { cookie: newLogin.cookie });
+  assert.equal(exportDownload.status, 200, "The owner could not download the completed export.");
+  assert.ok(exportDownload.text.includes(exportMemoryContent), "The completed export omitted a confirmed memory.");
+  assert.ok(!exportDownload.text.includes(candidateContent), "The completed export included an unconfirmed candidate.");
+
+  const otherUserDownload = await apiRequest(`/v1/exports/${exportId}/download`, { cookie: secondLogin.cookie });
+  assert.equal(otherUserDownload.status, 404, "A second user could download another user's export.");
+
+  const exportStorageKey = runPsql(
+    `SELECT storage_key FROM orbit.exports WHERE id = ${sqlLiteral(exportId)}`,
+  );
+  assert.ok(exportStorageKey, "The completed export has no private storage key.");
+  const exportFilePath = join(storageRoot, ...exportStorageKey.split("/"));
+  await access(exportFilePath);
+
+  const deletedExport = await apiRequest(`/v1/exports/${exportId}`, {
+    method: "DELETE",
+    cookie: newLogin.cookie,
+  });
+  assert.equal(deletedExport.status, 202, "The owner could not delete the completed export.");
+
+  let exportPurged = false;
+  const exportPurgeDeadline = Date.now() + 20_000;
+  while (Date.now() < exportPurgeDeadline) {
+    const remainingKey = runPsql(
+      `SELECT COALESCE(storage_key, '') FROM orbit.exports WHERE id = ${sqlLiteral(exportId)}`,
+    );
+    if (!remainingKey) {
+      exportPurged = true;
+      break;
+    }
+    await delay(100);
+  }
+  assert.equal(exportPurged, true, "The worker did not clear the deleted export's storage key.");
+  await assert.rejects(
+    access(exportFilePath),
+    { code: "ENOENT" },
+    "The deleted export file remained in private storage.",
+  );
+  const deletedExportRead = await apiRequest(`/v1/exports/${exportId}`, { cookie: newLogin.cookie });
+  assert.equal(deletedExportRead.status, 404, "A deleted export remained visible in export history.");
+  const deletedExportDownload = await apiRequest(`/v1/exports/${exportId}/download`, { cookie: newLogin.cookie });
+  assert.equal(deletedExportDownload.status, 404, "A deleted export remained downloadable.");
+
   await stopChild(worker);
   worker = null;
 
