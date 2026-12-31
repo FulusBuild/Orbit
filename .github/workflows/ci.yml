@@ -45,17 +45,7 @@ jobs:
           node-version: 22
 
       - name: Install dependencies
-        run: npm install --no-audit --no-fund
-
-      - name: Generate root npm lockfile
-        run: npm install --package-lock-only --ignore-scripts --no-audit --no-fund
-
-      - name: Upload generated npm lockfile
-        uses: actions/upload-artifact@v4
-        with:
-          name: orbit-npm-lockfile
-          path: package-lock.json
-          if-no-files-found: error
+        run: npm ci --no-audit --no-fund
 
       - name: Build shared workspace packages
         run: |
@@ -145,33 +135,3 @@ jobs:
 
       - name: Build web application
         run: npm run build:web
-
-  commit-lockfile:
-    if: github.event_name == 'push' && startsWith(github.ref, 'refs/heads/product/')
-    needs: verify
-    runs-on: ubuntu-latest
-    permissions:
-      contents: write
-    steps:
-      - name: Check out feature branch
-        uses: actions/checkout@v4
-        with:
-          ref: ${{ github.ref_name }}
-
-      - name: Download generated npm lockfile
-        uses: actions/download-artifact@v4
-        with:
-          name: orbit-npm-lockfile
-          path: .
-
-      - name: Commit lockfile to feature branch
-        run: |
-          if git diff --quiet -- package-lock.json && git ls-files --error-unmatch package-lock.json >/dev/null 2>&1; then
-            echo "Root npm lockfile is already up to date."
-            exit 0
-          fi
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add package-lock.json
-          git commit -m "Add reproducible npm lockfile"
-          git push origin "HEAD:${GITHUB_REF_NAME}"
