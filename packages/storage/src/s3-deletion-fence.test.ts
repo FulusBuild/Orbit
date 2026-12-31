@@ -1,3 +1,30 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import { createS3FileStorage } from "./s3.js";
+
+const userId = "10000000-0000-4000-8000-000000000001";
+
+function withAwsCredentials<T>(run: () => Promise<T>): Promise<T> {
+  const previousAccess = process.env.AWS_ACCESS_KEY_ID;
+  const previousSecret = process.env.AWS_SECRET_ACCESS_KEY;
+  const previousToken = process.env.AWS_SESSION_TOKEN;
+  process.env.AWS_ACCESS_KEY_ID = "ORBIT_TEST_FENCE_ACCESS";
+  process.env.AWS_SECRET_ACCESS_KEY = "test-only-fence-secret-key-for-local-signature-tests";
+  delete process.env.AWS_SESSION_TOKEN;
+  return run().finally(() => {
+    if (previousAccess === undefined) delete process.env.AWS_ACCESS_KEY_ID;
+    else process.env.AWS_ACCESS_KEY_ID = previousAccess;
+    if (previousSecret === undefined) delete process.env.AWS_SECRET_ACCESS_KEY;
+    else process.env.AWS_SECRET_ACCESS_KEY = previousSecret;
+    if (previousToken === undefined) delete process.env.AWS_SESSION_TOKEN;
+    else process.env.AWS_SESSION_TOKEN = previousToken;
+  });
+}
+
+function response(body: BodyInit | null = null, status = 200): Response {
+  return new Response(body, { status });
+}
+
 test("S3 deletion fences use SSE-KMS and can be enumerated by the worker", async () => {
   await withAwsCredentials(async () => {
     const calls: Array<{ method: string; url: URL; headers: Headers }> = [];
