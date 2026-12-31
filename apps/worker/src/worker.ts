@@ -974,7 +974,8 @@ async function recoverSourcePurgeJobs(): Promise<void> {
 
 async function recoverQueuedAttempts(): Promise<void> {
   const pending = await workerPool.query<AttemptRecord>(
-    `SELECT id, user_id, import_id, extractor_version, status, payload
+    `SELECT id, user_id, import_id, extractor_version, status, payload,
+            updated_at::text AS updated_at
      FROM orbit.processing_attempts
      WHERE status = 'queued'
         OR (status = 'running' AND updated_at < now() - interval '15 minutes')
@@ -988,32 +989,46 @@ async function recoverQueuedAttempts(): Promise<void> {
     const validPassages = passageIds === undefined || (Array.isArray(passageIds) && passageIds.length === 0)
       ? true
       : z.array(z.string().uuid()).min(1).max(12).safeParse(passageIds).success;
+    const observedUpdatedAt = attempt.updated_at;
+    if (!observedUpdatedAt) continue;
+
     if (!z.string().uuid().safeParse(sourceId).success || !validPassages) {
       await withUser(workerPool, attempt.user_id, async (db) => {
-        await db.query(
+        const failed = await db.query(
           `UPDATE orbit.processing_attempts
            SET status = 'failed', error_code = 'INVALID_ATTEMPT_PAYLOAD', updated_at = now()
-           WHERE id = $1::uuid`,
-          [attempt.id],
+           WHERE id = $1::uuid
+             AND status = $2
+             AND updated_at = $3::timestamptz
+             AND (status = 'queued' OR (status = 'running' AND updated_at < now() - interval '15 minutes'))
+           RETURNING id`,
+          [attempt.id, attempt.status, observedUpdatedAt],
         );
-        await db.query(
-          `UPDATE orbit.imports
-           SET status = 'failed', error_code = 'INVALID_ATTEMPT_PAYLOAD', updated_at = now()
-           WHERE id = $1::uuid`,
-          [attempt.import_id],
-        );
+        if (failed.rowCount === 1) {
+          await db.query(
+            `UPDATE orbit.imports
+             SET status = 'failed', error_code = 'INVALID_ATTEMPT_PAYLOAD', updated_at = now()
+             WHERE id = $1::uuid`,
+            [attempt.import_id],
+          );
+        }
       }, { ensureOwner: false });
       continue;
     }
 
+    // Recovery may run in multiple worker processes and on a timer. Compare the
+    // exact status+timestamp observed above so only one recovery loop can claim
+    // this version of the row and enqueue a retry.
     const canRequeue = await withUser(workerPool, attempt.user_id, async (db) => {
       const result = await db.query(
         `UPDATE orbit.processing_attempts
          SET status = 'queued', updated_at = now()
          WHERE id = $1::uuid
+           AND status = $2
+           AND updated_at = $3::timestamptz
            AND (status = 'queued' OR (status = 'running' AND updated_at < now() - interval '15 minutes'))
          RETURNING id`,
-        [attempt.id],
+        [attempt.id, attempt.status, observedUpdatedAt],
       );
       return result.rowCount === 1;
     }, { ensureOwner: false });
