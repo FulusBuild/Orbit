@@ -61,7 +61,7 @@ function signingKey(secret: string, date: string, region: string): Buffer {
 
 function xmlText(block: string, name: string): string | undefined {
   const escapedName = name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-  const match = block.match(new RegExp(`<${escapedName}(?:\\s[^>]*)?>([\\s\\S]*?)</${escapedName}>`));
+  const match = block.match(new RegExp(`<${escapedName}(?:\s[^>]*)?>([\s\S]*?)</${escapedName}>`));
   if (!match) return undefined;
   return match[1]
     .replace(/&lt;/g, "<")
@@ -83,7 +83,7 @@ function decodeListedKey(value: string): string {
 
 function parseVersionPage(xml: string): S3VersionPage {
   const versions: S3Version[] = [];
-  const blocks = xml.matchAll(/<(Version|DeleteMarker)(?:\\s[^>]*)?>([\\s\\S]*?)<\\/\\1>/g);
+  const blocks = xml.matchAll(/<(Version|DeleteMarker)(?:\s[^>]*)?>([\s\S]*?)<\/\\1>/g);
   for (const match of blocks) {
     const block = match[2];
     const key = xmlText(block, "Key");
@@ -148,7 +148,7 @@ function createCredentialProvider(fetchImpl: typeof fetch): () => Promise<AwsCre
     // ECS/Fargate task roles expose short-lived credentials through this
     // fixed link-local endpoint. Never accept an arbitrary metadata URL.
     const relativeUri = process.env.AWS_CONTAINER_CREDENTIALS_RELATIVE_URI;
-    if (!relativeUri || !/^\\/v2\\/credentials\\/[A-Za-z0-9-]+$/.test(relativeUri)) {
+    if (!relativeUri || !/^\/v2\/credentials\/[A-Za-z0-9-]+$/.test(relativeUri)) {
       throw new StorageError("io_error");
     }
     const headers: Record<string, string> = {};
@@ -185,14 +185,14 @@ class S3RestClient {
     if (this.endpoint.username || this.endpoint.password || this.endpoint.search || this.endpoint.hash) {
       throw new StorageError("io_error");
     }
-    this.forcePathStyle = options.forcePathStyle ?? Boolean(options.endpoint);
+    this.forcePathStyle = options.forcePathStyle ?? (Boolean(options.endpoint) || options.bucket.includes("."));
     this.fetchImpl = options.fetchImpl ?? fetch;
     this.credentials = createCredentialProvider(this.fetchImpl);
   }
 
   private buildUrl(key: string | undefined, entries: Array<[string, string]>): URL {
     const url = new URL(this.endpoint.origin);
-    const basePath = this.endpoint.pathname.replace(/\\/+$/, "");
+    const basePath = this.endpoint.pathname.replace(/\/+$/, "");
     const bucketPath = this.forcePathStyle ? `/${awsEncode(this.options.bucket)}` : "";
     const objectPath = key
       ? "/" + key.split("/").map(awsEncode).join("/")
@@ -219,7 +219,7 @@ class S3RestClient {
     for (let attempt = 0; attempt < 3; attempt += 1) {
       const credentials = await this.credentials();
       const now = new Date();
-      const amzDate = now.toISOString().replace(/[:-]|\\.\\d{3}/g, "");
+      const amzDate = now.toISOString().replace(/[:-]|\.\\d{3}/g, "");
       const dateStamp = amzDate.slice(0, 8);
       const payloadHash = sha256(body ?? Buffer.alloc(0));
       const signed: Record<string, string> = {
@@ -228,10 +228,10 @@ class S3RestClient {
         "x-amz-date": amzDate,
       };
       if (credentials.sessionToken) signed["x-amz-security-token"] = credentials.sessionToken;
-      for (const [name, value] of Object.entries(extraHeaders)) signed[name.toLowerCase()] = value.trim().replace(/\\s+/g, " ");
+      for (const [name, value] of Object.entries(extraHeaders)) signed[name.toLowerCase()] = value.trim().replace(/\s+/g, " ");
 
       const names = Object.keys(signed).sort();
-      const canonicalHeaders = names.map((name) => `${name}:${signed[name]}\\n`).join("");
+      const canonicalHeaders = names.map((name) => `${name}:${signed[name]}\n`).join("");
       const signedHeaders = names.join(";");
       const canonicalRequest = [
         method,
@@ -240,14 +240,14 @@ class S3RestClient {
         canonicalHeaders,
         signedHeaders,
         payloadHash,
-      ].join("\\n");
+      ].join("\n");
       const scope = `${dateStamp}/${this.options.region}/s3/aws4_request`;
       const stringToSign = [
         "AWS4-HMAC-SHA256",
         amzDate,
         scope,
         sha256(canonicalRequest),
-      ].join("\\n");
+      ].join("\n");
       const signature = createHmac("sha256", signingKey(credentials.secretAccessKey, dateStamp, this.options.region))
         .update(stringToSign)
         .digest("hex");
@@ -284,7 +284,7 @@ function assertUuid(value: string): void {
   }
 }
 
-const storageKeyPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}\\/[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}\\.(?:md|json|txt|pdf|docx)$/i;
+const storageKeyPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}\/[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}\.(?:md|json|txt|pdf|docx)$/i;
 
 export function createS3FileStorage(options: S3FileStorageOptions): PrivateFileStorage {
   const client = new S3RestClient(options);
