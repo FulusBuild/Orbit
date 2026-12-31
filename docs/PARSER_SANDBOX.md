@@ -1,6 +1,6 @@
 # ORBIT parser sandbox contract
 
-**Status: partially implemented.** The dedicated container runtime and production worker adapter exist, and CI exercises the container path. This remains a release gate until the outstanding lifecycle and resource-pressure checks below are completed. Do not treat the sandbox as deployed production infrastructure.
+**Status: implemented and CI-verified; production deployment is still an operator task.** The dedicated container runtime and fail-closed production worker adapter are implemented. CI has exercised the real parser image, runtime isolation, effective cgroup limits, pressure behavior, worker-through-sandbox success/failure/restart paths, and cancellation cleanup. The sandbox is not yet deployed as production infrastructure, and the deployment's network, TLS and secret configuration must be verified separately.
 
 ## Threat model
 
@@ -12,7 +12,7 @@ The parser is a separate execution trust domain. It is not a security boundary m
 
 The repository now contains a dedicated OCI image and a small authenticated HTTP service under `apps/parser-sandbox/`. The runtime image contains the compiled parser child and only the runtime dependencies needed for document parsing. It does not contain the API, worker source tree, database credentials, queue credentials, AI-provider credentials or user storage.
 
-The CI service container is started with:
+The CI service container is started with the following controls (the production deployment must preserve equivalent or stronger controls):
 
 - A dedicated unprivileged UID/GID (`65532:65532`).
 - A read-only root filesystem and a bounded 32 MiB `/tmp` tmpfs.
@@ -40,20 +40,23 @@ The sandbox independently enforces its request-body size limit. Do not rely only
 
 ## Verification already present
 
-The parser sandbox CI step builds the real image, starts the service on the internal-only network without publishing its port, and runs the compiled worker HTTP client from a separate unprivileged container on that network. The test inspects the actual Docker configuration for non-root execution, read-only root, no host mounts, no added capabilities, no-new-privileges, bounded tmpfs and absence of application credentials. It also reads `memory.max`, `memory.swap.max`, `cpu.max` and `pids.max` from the live service's cgroup v2 filesystem and compares them with Docker's configured limits. Disposable copies of the same image then exercise CPU throttling, PID exhaustion (expected `EAGAIN` with child-process cleanup) and memory-cgroup OOM termination. After these pressure probes, CI confirms that the live parser service is healthy and the worker-side client can still parse a document. These tests avoid deliberately exhausting the active parser service. The remaining worker-facing failure and restart scenarios are listed below.
+The parser sandbox CI step builds the real image, starts the service on an internal-only network without publishing its port, and runs the compiled worker HTTP client from a separate unprivileged container. It inspects the actual Docker configuration for non-root execution, read-only root, no host mounts, no added capabilities, no-new-privileges, bounded tmpfs and absence of application credentials. It reads `memory.max`, `memory.swap.max`, `cpu.max` and `pids.max` from the live service's cgroup v2 filesystem and compares them with Docker's configured limits. Disposable copies of the same image exercise CPU throttling, PID exhaustion (including child-process cleanup) and memory-cgroup OOM. CI then confirms the live parser service and worker-side client remain healthy. These pressure tests do not deliberately exhaust the active parser service, and the container limits are service-wide rather than per-document cgroups.
+
+ORBIT CI #445 established the real worker-through-sandbox success, timeout and unavailable-service paths; worker restart during an active parse; source deletion and AI-consent revocation during an active parser request; bounded failure; no post-cancellation passages/provider requests; and parser-process/request-temp cleanup. CI #447 and #448 added provider HTTP 503 backoff, duplicate-delivery fencing and durable recovery after abrupt worker death during an outstanding provider request. CI #464 and branch-head CI #466 reran the full acceptance suite successfully. The latest complete branch-head workflow, ORBIT CI #579 on 31 December 2026 ([run](https://github.com/FulusBuild/Orbit/actions/runs/52975082943)), also passed the full 38-step disposable-database verification job, including parser image/runtime checks and worker parser tests. These results validate the tested CI configuration, not a separately deployed production network or every possible kernel/container escape.
 
 ORBIT CI #418 passed the aborted-upload recovery, ordinary request-temp cleanup and runtime filesystem-path checks. CI #424 added a real server integration test that aborts an in-flight HTTP parse after the child starts, then proves both that the parser process group is gone and that the request-scoped temporary directory has been removed. The platform E2E also proves that source deletion while the worker is awaiting the parser endpoint aborts the worker's HTTP request. This source-deletion regression still uses a controlled parser endpoint; it does not yet exercise the full worker lifecycle against the actual parser container.
 
 The latest successful full CI run is ORBIT CI #426 on 31 December 2026, branch-head commit `1fd4c8e1100055b824363aecb8095a68cc4062d8` ([run](https://github.com/FulusBuild/Orbit/actions/runs/52936721316)). It passed migrations, database role/grant/RLS inventory, pooled tenant isolation, Better Auth schema validation, pg-boss setup, package tests, upload validation, authentication and two-user lifecycle E2E, parser image/runtime and child-cancellation checks, effective cgroup-limit and CPU/PID/memory-pressure probes, post-pressure parser/worker-client recovery, worker parser tests and web/API/worker builds. CI #426 verifies resource-control behavior using disposable copies of the same parser image; it does not prove bounded worker behavior when the actual service is saturated or the complete worker lifecycle against the deployed parser.
 
-## Remaining acceptance checks
+## Deployment and residual limitations
 
-1. Extend the same-image pressure probes to the worker-facing failure path: verify a bounded worker result when the parser cannot accept or complete a request, and prove unrelated worker tasks still progress. Current CI demonstrates kernel CPU throttling, PID-limit enforcement and memory-cgroup OOM in disposable replicas, then verifies the active CI parser service and worker-side client remain healthy. Container cgroup limits currently apply to the whole service, not to each document independently.
-2. The parser child process-group termination and request-scoped temporary-directory cleanup on this exact in-flight child-cancellation path are covered by the HTTP-server integration test in CI #424. Keep the regression in the full CI suite.
-3. Exercise worker restart while a parse is in flight. Confirm there is no orphaned parser request, no leaked temporary document and no stale processing attempt that blocks recovery.
-4. Run the worker itself through the actual configured sandbox container in a lifecycle E2E test, including successful parse, parser timeout and parser unavailable. The current worker cancellation regression uses a controlled parser endpoint to prove source-deletion abort behavior; repeat the deletion/AI-consent cases through the actual container service.
-5. Keep verifying that logs and error responses contain no source text, raw parser output or secrets.
-6. Run the full parser and platform E2E suite in CI after each runtime or worker lifecycle change.
+The code and CI verification are complete for the current parser sandbox acceptance scope. The remaining work is deployment validation, not an outstanding local parser implementation task:
+
+1. Deploy the parser as a private service with no public ingress and no route to PostgreSQL, pg-boss or user storage.
+2. Configure the worker's `PARSER_SANDBOX_URL` and `PARSER_SANDBOX_AUTH_TOKEN` as deployment secrets; use HTTPS (preferably mutual TLS) and verify secret rotation.
+3. Verify the effective UID/GID, filesystem, network and cgroup limits in the actual production runtime. Do not assume the CI Docker settings automatically carry over to another orchestrator.
+4. Exercise a production-like worker-to-parser health check, timeout and unavailable-service recovery before enabling uploads.
+5. Keep the known limitation explicit: resource limits apply to the parser container as a whole, not as an independently isolated cgroup per document. CI pressure probes use disposable replicas; they do not prove immunity to every kernel or container-runtime escape.
 
 ## Transport and operations
 
