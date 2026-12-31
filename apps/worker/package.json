@@ -3,7 +3,7 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "dev": "npm run build --workspace @orbit/db && npm run build --workspace @orbit/ai && tsx watch src/worker.ts",
+    "dev": "npm run build --workspace @orbit/context && npm run build --workspace @orbit/db && npm run build --workspace @orbit/ai && tsx watch src/worker.ts",
     "build": "tsc -p tsconfig.json",
     "start": "node dist/worker.js",
     "test": "tsx --test src/*.test.ts"
@@ -17,7 +17,8 @@
     "zod": "4.6.7",
     "@orbit/storage": "*",
     "mammoth": "1.13.1",
-    "pdf-parse": "2.4.5"
+    "pdf-parse": "2.4.5",
+    "@orbit/context": "*"
   },
   "devDependencies": {
     "@types/node": "22.15.0",
