@@ -59,7 +59,8 @@ jobs:
       - name: Verify restore reconciler and staging target guards
         run: |
           node --check scripts/restore-reconcile.mjs
-          node --test scripts/restore-target-verification.test.mjs
+          node --check scripts/restore-reconcile-core.mjs
+          node --test scripts/restore-target-verification.test.mjs scripts/restore-reconcile-core.test.mjs
       - name: Set up Terraform
         uses: hashicorp/setup-terraform@v3
         with:

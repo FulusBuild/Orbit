@@ -1,10 +1,9 @@
 import { config as loadDotEnv } from "dotenv";
-import { mkdir, rename, writeFile } from "node:fs/promises";
-import { dirname, resolve } from "node:path";
-import { createHash, randomUUID } from "node:crypto";
+import { resolve } from "node:path";
 import { Pool } from "pg";
 import { createPrivateFileStorage, S3DeletionLedger } from "@orbit/storage";
 import { verifyDatabaseIdentity, verifyRestoreBucketIdentity } from "./restore-target-verification.mjs";
+import { reconcileDeletionIntents } from "./restore-reconcile-core.mjs";
 
 loadDotEnv({ path: resolve(process.cwd(), ".env"), override: false });
 
@@ -12,36 +11,6 @@ function required(name) {
   const value = process.env[name];
   if (!value) throw new Error("RESTORE_CONFIG_MISSING_" + name);
   return value;
-}
-
-function uuid(value) {
-  if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(value)) {
-    throw new Error("LEDGER_EVENT_INVALID_USER_ID");
-  }
-}
-
-function lastCheckpoint(events) {
-  const last = events.at(-1);
-  return last
-    ? { sequence: last.sequence, digest: last.digest }
-    : { sequence: 0, digest: "0".repeat(64) };
-}
-
-function digestManifest(manifest) {
-  const { resultDigest: _resultDigest, ...payload } = manifest;
-  return createHash("sha256").update(JSON.stringify(payload), "utf8").digest("hex");
-}
-
-async function writeManifest(path, manifest) {
-  const destination = resolve(path);
-  await mkdir(dirname(destination), { recursive: true, mode: 0o700 });
-  const temporary = destination + "." + randomUUID() + ".tmp";
-  await writeFile(temporary, JSON.stringify(manifest, null, 2) + "\n", {
-    encoding: "utf8",
-    mode: 0o600,
-    flag: "wx",
-  });
-  await rename(temporary, destination);
 }
 
 async function purgeQueueJobs(pool, userId) {
@@ -233,63 +202,17 @@ async function main() {
     integrityKey: config.ledgerHmacKey,
   });
 
-  const startedAt = new Date().toISOString();
-  const manifest = {
-    schemaVersion: 1,
-    status: "running",
-    backupId: config.backupId,
-    startedAt,
-    completedAt: null,
-    ledgerHighWater: null,
-    eventCount: 0,
-    deletedUserCount: 0,
-    queueJobsPurged: 0,
-    failureCount: 0,
-    resultDigest: null,
-  };
-
-  const processed = new Set();
   try {
-    // A pending writer reservation, incomplete chain, missing event or invalid
-    // HMAC makes listDeletionIntents fail closed. Restore is read-only on ledger.
-    let stable = false;
-    for (let round = 0; round < 10; round += 1) {
-      const events = await ledger.listDeletionIntents();
-      for (const event of events) {
-        if (processed.has(event.eventId)) continue;
-        uuid(event.userId);
-        await storage.markUserDeleting(event.userId);
-        await storage.deleteUserObjects(event.userId);
-        const queueCounts = await purgeQueueJobs(queuePool, event.userId);
-        await purgeDatabaseUser(workerPool, event);
-        processed.add(event.eventId);
-        manifest.deletedUserCount += 1;
-        manifest.queueJobsPurged += queueCounts.active + queueCounts.archived;
-      }
+    await reconcileDeletionIntents({
+      backupId: config.backupId,
+      manifestPath: config.manifestPath,
+      ledger,
+      storage,
+      purgeQueueJobs: (userId) => purgeQueueJobs(queuePool, userId),
+      purgeDatabaseUser: (event) => purgeDatabaseUser(workerPool, event),
+    });
+    process.stdout.write("ORBIT restore reconciliation complete. Keep traffic fenced until operator verification and promotion.\\n");
 
-      const confirmation = await ledger.listDeletionIntents();
-      const highWater = lastCheckpoint(confirmation);
-      manifest.ledgerHighWater = highWater;
-      manifest.eventCount = confirmation.length;
-      if (confirmation.length === processed.size) {
-        stable = true;
-        break;
-      }
-    }
-
-    if (!stable) throw new Error("RESTORE_LEDGER_HEAD_DID_NOT_STABILIZE");
-    manifest.status = "reconciled";
-    manifest.completedAt = new Date().toISOString();
-    manifest.resultDigest = digestManifest(manifest);
-    await writeManifest(config.manifestPath, manifest);
-    process.stdout.write("ORBIT restore reconciliation complete. Keep traffic fenced until operator verification and promotion.\n");
-  } catch (error) {
-    manifest.status = "failed";
-    manifest.failureCount += 1;
-    manifest.completedAt = new Date().toISOString();
-    manifest.resultDigest = digestManifest(manifest);
-    await writeManifest(config.manifestPath, manifest).catch(() => undefined);
-    throw error;
   } finally {
     await queuePool.end().catch(() => undefined);
     await workerPool.end().catch(() => undefined);
