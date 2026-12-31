@@ -6,6 +6,14 @@ module "private_data" {
   worker_role_arn = var.worker_role_arn
 }
 
+module "restore_data" {
+  source = "./modules/private-data"
+
+  bucket_name     = var.restore_data_bucket_name
+  api_role_arn    = var.ledger_restore_role_arn
+  worker_role_arn = var.ledger_restore_role_arn
+}
+
 resource "terraform_data" "deletion_ledger_retention_guard" {
   input = {
     retention_days                   = var.deletion_ledger_retention_days
@@ -82,4 +90,28 @@ resource "aws_iam_role_policy_attachment" "ledger_api" {
 resource "aws_iam_role_policy_attachment" "ledger_worker" {
   role       = element(reverse(split("/", var.worker_role_arn)), 0)
   policy_arn = aws_iam_policy.ledger_worker.arn
+}
+
+data "aws_iam_policy_document" "ledger_restore" {
+  statement {
+    effect    = "Allow"
+    actions   = ["s3:GetObject"]
+    resources = ["${module.deletion_ledger.bucket_arn}/ledger/*"]
+  }
+
+  statement {
+    effect    = "Allow"
+    actions   = ["kms:Decrypt", "kms:DescribeKey"]
+    resources = [module.deletion_ledger.kms_key_arn]
+  }
+}
+
+resource "aws_iam_policy" "ledger_restore" {
+  name   = "orbit-deletion-ledger-restore-reader"
+  policy = data.aws_iam_policy_document.ledger_restore.json
+}
+
+resource "aws_iam_role_policy_attachment" "ledger_restore" {
+  role       = element(reverse(split("/", var.ledger_restore_role_arn)), 0)
+  policy_arn = aws_iam_policy.ledger_restore.arn
 }
