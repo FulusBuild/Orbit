@@ -201,6 +201,15 @@ RESET ROLE;
 SET ROLE orbit_api;
 SELECT set_config('orbit.user_id','00000000-0000-4000-8000-00000000000a',true);
 DELETE FROM orbit.memories WHERE content = 'private preference';
+DO $tombstone_assert$
+DECLARE n integer;
+BEGIN
+  SELECT count(*) INTO n
+  FROM orbit.memory_tombstones
+  WHERE user_id = '00000000-0000-4000-8000-00000000000a'
+    AND dedupe_key = decode('01','hex');
+  ASSERT n = 1, 'ordinary memory deletion did not create a suppression tombstone';
+END $tombstone_assert$;
 -- The entire test runs inside ROLLBACK; do not delete the root row as orbit_api.
 
 -- Account deletion must cascade its tombstones instead of trying to insert
@@ -208,6 +217,19 @@ DELETE FROM orbit.memories WHERE content = 'private preference';
 RESET ROLE;
 SET ROLE orbit_worker;
 SELECT set_config('orbit.user_id','00000000-0000-4000-8000-00000000000a',true);
+SELECT set_config('orbit.account_deleting','true',true);
+DO $trigger_assert$
+DECLARE n integer;
+BEGIN
+  SELECT count(*) INTO n
+  FROM pg_trigger t
+  JOIN pg_proc p ON p.oid = t.tgfoid
+  WHERE t.tgrelid = 'orbit.memories'::regclass
+    AND t.tgname = 'memories_tombstone'
+    AND p.proname = 'suppress_memory_reprocessing'
+    AND NOT t.tgisinternal;
+  ASSERT n = 1, 'memory DELETE trigger is not bound to the context-aware function';
+END $trigger_assert$;
 DELETE FROM orbit.users WHERE id = orbit.current_user_id();
 DO $rls$
 DECLARE n integer;
