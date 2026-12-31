@@ -1503,6 +1503,68 @@ try {
   ));
   assert.equal(remainingTextSources, 0, "Deleting pasted text left source rows behind.");
 
+  // Source deletion removes untouched suggestions but must not erase context
+  // the user has edited or explicitly confirmed.
+  const curatedImportId = randomUUID();
+  const curatedSourceId = randomUUID();
+  const curatedPassageId = randomUUID();
+  const editedExtractedMemoryId = randomUUID();
+  const confirmedExtractedMemoryId = randomUUID();
+  const unreviewedExtractedMemoryId = randomUUID();
+  const editedExtractedContent = "ORBIT E2E curated extracted context " + id + ": I prefer concise project notes.";
+  const confirmedExtractedContent = "ORBIT E2E confirmed extracted context " + id + ": keep project records organised.";
+  const unreviewedExtractedContent = "ORBIT E2E unreviewed extracted context " + id + ": a temporary note.";
+  const ownerIdSql = sqlLiteral(newMe.json.user.id) + "::uuid";
+  runPsql(
+    "INSERT INTO orbit.imports (id, user_id, idempotency_key, status) VALUES (" +
+      sqlLiteral(curatedImportId) + "::uuid, " + ownerIdSql + ", " + sqlLiteral("curated-source-delete-" + id) + ", 'ready_for_review');" +
+    " INSERT INTO orbit.sources (id, user_id, import_id, title, mime_type, storage_key, content_hash) VALUES (" +
+      sqlLiteral(curatedSourceId) + "::uuid, " + ownerIdSql + ", " + sqlLiteral(curatedImportId) + "::uuid, 'Curated source', 'text/plain', " +
+      sqlLiteral("inline-text:" + curatedSourceId) + ", decode(md5('curated-source'), 'hex')) ;" +
+    " INSERT INTO orbit.source_passages (id, user_id, source_id, locator, text_excerpt, content_hash, dedupe_key) VALUES (" +
+      sqlLiteral(curatedPassageId) + "::uuid, " + ownerIdSql + ", " + sqlLiteral(curatedSourceId) + "::uuid, '{}'::jsonb, 'Source text for curation lifecycle testing.', " +
+      "decode(md5('curated-passage'), 'hex'), decode(md5('curated-passage-dedupe'), 'hex'));" +
+    " INSERT INTO orbit.memories (id, user_id, content, category, origin, status, confidence, dedupe_key) VALUES " +
+      "(" + sqlLiteral(editedExtractedMemoryId) + "::uuid, " + ownerIdSql + ", " + sqlLiteral(editedExtractedContent) + ", 'Preferences', 'stated', 'candidate', 0.99, decode(md5(" + sqlLiteral("edited-" + id) + "), 'hex'))," +
+      "(" + sqlLiteral(confirmedExtractedMemoryId) + "::uuid, " + ownerIdSql + ", " + sqlLiteral(confirmedExtractedContent) + ", 'Knowledge', 'stated', 'candidate', 0.98, decode(md5(" + sqlLiteral("confirmed-" + id) + "), 'hex'))," +
+      "(" + sqlLiteral(unreviewedExtractedMemoryId) + "::uuid, " + ownerIdSql + ", " + sqlLiteral(unreviewedExtractedContent) + ", 'Personal', 'inferred', 'candidate', 0.70, decode(md5(" + sqlLiteral("unreviewed-" + id) + "), 'hex'));" +
+    " INSERT INTO orbit.memory_sources (user_id, memory_id, source_passage_id) VALUES " +
+      "(" + ownerIdSql + ", " + sqlLiteral(editedExtractedMemoryId) + "::uuid, " + sqlLiteral(curatedPassageId) + "::uuid)," +
+      "(" + ownerIdSql + ", " + sqlLiteral(confirmedExtractedMemoryId) + "::uuid, " + sqlLiteral(curatedPassageId) + "::uuid)," +
+      "(" + ownerIdSql + ", " + sqlLiteral(unreviewedExtractedMemoryId) + "::uuid, " + sqlLiteral(curatedPassageId) + "::uuid);"
+  );
+  const editedExtracted = await apiRequest("/v1/memories/" + editedExtractedMemoryId, {
+    method: "PATCH",
+    body: { content: editedExtractedContent + " edited by the user", category: "Goals" },
+    cookie: newLogin.cookie,
+  });
+  assert.equal(editedExtracted.status, 200, "Could not edit source-derived context before source deletion.");
+  const confirmedExtracted = await apiRequest("/v1/memories/" + confirmedExtractedMemoryId, {
+    method: "PATCH",
+    body: { status: "confirmed" },
+    cookie: newLogin.cookie,
+  });
+  assert.equal(confirmedExtracted.status, 200, "Could not confirm source-derived context before source deletion.");
+  const curatedImportDelete = await apiRequest("/v1/imports/" + curatedImportId, {
+    method: "DELETE",
+    cookie: newLogin.cookie,
+  });
+  assert.equal(curatedImportDelete.status, 202, "Could not delete the curated-context test import.");
+  const curatedMemoryState = runPsql(
+    "SELECT count(*) FILTER (WHERE id = " + sqlLiteral(editedExtractedMemoryId) + "::uuid)::text || ':' || " +
+    "count(*) FILTER (WHERE id = " + sqlLiteral(confirmedExtractedMemoryId) + "::uuid)::text || ':' || " +
+    "count(*) FILTER (WHERE id = " + sqlLiteral(unreviewedExtractedMemoryId) + "::uuid)::text " +
+    "FROM orbit.memories WHERE id IN (" + sqlLiteral(editedExtractedMemoryId) + "::uuid, " +
+      sqlLiteral(confirmedExtractedMemoryId) + "::uuid, " + sqlLiteral(unreviewedExtractedMemoryId) + "::uuid)",
+  );
+  assert.equal(curatedMemoryState, "1:1:0", "Source deletion did not preserve edited/confirmed context while removing an unreviewed suggestion.");
+  const curatedSourceResidue = runPsql(
+    "SELECT (SELECT count(*) FROM orbit.sources WHERE id = " + sqlLiteral(curatedSourceId) + "::uuid)::text || ':' || " +
+    "(SELECT count(*) FROM orbit.source_passages WHERE id = " + sqlLiteral(curatedPassageId) + "::uuid)::text || ':' || " +
+    "(SELECT count(*) FROM orbit.memory_sources WHERE source_passage_id = " + sqlLiteral(curatedPassageId) + "::uuid)::text",
+  );
+  assert.equal(curatedSourceResidue, "0:0:0", "Source deletion retained source text, passages or stale provenance links.");
+
   const pendingText = `ORBIT E2E consent revocation ${id}. This import must not reach the AI provider.`;
   const pendingTextImport = await apiRequest("/v1/imports/text", {
     body: { title: "Consent revocation test", text: pendingText, confirmAiProcessing: true },
