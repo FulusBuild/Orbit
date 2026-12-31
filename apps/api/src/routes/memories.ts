@@ -2,13 +2,12 @@ import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { fromNodeHeaders } from "better-auth/node";
 import { z } from "zod";
 import { createMemoryDedupeKey, withUser } from "@orbit/db";
+import { MEMORY_CATEGORIES } from "@orbit/context/categories";
 import { auth } from "../auth.js";
 import { appPool } from "../database.js";
 import { env } from "../env.js";
 
-const categories = [
-  "Personal", "Preferences", "Goals", "Knowledge", "Decisions", "Projects", "Relationships",
-] as const;
+const categories = MEMORY_CATEGORIES;
 const statuses = ["candidate", "confirmed", "rejected"] as const;
 const listQuerySchema = z.object({
   q: z.string().max(200).optional(),
