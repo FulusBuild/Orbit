@@ -1,10 +1,43 @@
--- Bind the context-aware suppression function to the memory lifecycle.
--- The original trigger from 001_init.sql still called orbit.tombstone(), so
--- replacing orbit.suppress_memory_reprocessing() alone did not affect deletes.
+-- Account deletion cascades must not recreate per-memory suppression tombstones.
+-- The transaction-local flag is set only by the account deletion worker.
+-- Normal memory deletes and rejection/status changes still create tombstones.
 BEGIN;
 
 SET ROLE orbit_owner;
 
+CREATE OR REPLACE FUNCTION orbit.suppress_memory_reprocessing() RETURNS trigger
+LANGUAGE plpgsql AS $$
+BEGIN
+  IF current_setting('orbit.account_deleting', true) = 'true' THEN
+    IF TG_OP = 'DELETE' THEN
+      RETURN OLD;
+    END IF;
+    RETURN NEW;
+  END IF;
+
+  IF TG_OP = 'DELETE' THEN
+    INSERT INTO orbit.memory_tombstones (user_id, dedupe_key)
+    VALUES (OLD.user_id, OLD.dedupe_key)
+    ON CONFLICT DO NOTHING;
+    RETURN OLD;
+  END IF;
+
+  IF OLD.dedupe_key IS DISTINCT FROM NEW.dedupe_key THEN
+    INSERT INTO orbit.memory_tombstones (user_id, dedupe_key)
+    VALUES (OLD.user_id, OLD.dedupe_key)
+    ON CONFLICT DO NOTHING;
+  END IF;
+
+  IF NEW.status IN ('rejected','deleted') AND OLD.status IS DISTINCT FROM NEW.status THEN
+    INSERT INTO orbit.memory_tombstones (user_id, dedupe_key)
+    VALUES (NEW.user_id, NEW.dedupe_key)
+    ON CONFLICT DO NOTHING;
+  END IF;
+  RETURN NEW;
+END $$;
+
+-- The original trigger from 001_init.sql still called orbit.tombstone().
+-- Rebind both lifecycle events to the context-aware function.
 DROP TRIGGER IF EXISTS memories_tombstone ON orbit.memories;
 CREATE TRIGGER memories_tombstone
   AFTER DELETE ON orbit.memories
@@ -15,7 +48,7 @@ CREATE TRIGGER memories_suppress_reprocessing
   AFTER UPDATE OF status, dedupe_key ON orbit.memories
   FOR EACH ROW EXECUTE FUNCTION orbit.suppress_memory_reprocessing();
 
--- No trigger should continue calling the pre-context legacy implementation.
+-- Remove the unused legacy trigger function after its trigger is replaced.
 DROP FUNCTION IF EXISTS orbit.tombstone();
 
 RESET ROLE;
