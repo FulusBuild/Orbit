@@ -5,7 +5,7 @@ import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import { authClient } from "../lib/auth-client";
 import { userFacingError } from "../lib/error-message";
 import { useOnlineStatus } from "../lib/use-online-status";
-import { MEMORY_CATEGORIES } from "@orbit/context/categories";
+import { DEFAULT_MEMORY_CATEGORY, MEMORY_CATEGORIES } from "@orbit/context/categories";
 
 type Section = "Home" | "Memories" | "Import" | "Settings";
 type MemoryStatus = "candidate" | "confirmed" | "rejected";
@@ -76,7 +76,7 @@ export default function HomePage() {
   const [loadError, setLoadError] = useState("");
   const [notice, setNotice] = useState("");
   const [draft, setDraft] = useState("");
-  const [category, setCategory] = useState("Personal");
+  const [category, setCategory] = useState(DEFAULT_MEMORY_CATEGORY);
   const [editingId, setEditingId] = useState<string | null>(null);
   const [editingContent, setEditingContent] = useState("");
   const [saving, setSaving] = useState(false);
