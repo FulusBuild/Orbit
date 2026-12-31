@@ -573,7 +573,7 @@ export async function registerImportRoutes(app: FastifyInstance): Promise<void> 
         request.log.warn({ code: "SOURCE_PURGE_ENQUEUE_PENDING" }, "A deleted source file remains queued for purge recovery.");
       }
     }
-    return reply.code(202).send({ message: "The import and its source text were deleted. Unsupported suggestions were removed." });
+    return reply.code(202).send({ message: "The import and its source text were deleted. Unreviewed suggestions supported only by it were removed; confirmed or edited context was kept without the deleted source links." });
   });
 
   app.delete<{ Params: SourceParams }>("/v1/sources/:id", async (request, reply) => {
@@ -633,7 +633,7 @@ export async function registerImportRoutes(app: FastifyInstance): Promise<void> 
         request.log.warn({ code: "SOURCE_PURGE_ENQUEUE_PENDING" }, "The source file remains queued for purge recovery.");
       }
     }
-    return reply.code(202).send({ message: "The source was deleted. Memories supported only by it were removed." });
+    return reply.code(202).send({ message: "The source and its passages were deleted. Unreviewed suggestions supported only by it were removed; confirmed or edited context was kept without the deleted source link." });
   });
 
   app.get<{ Params: { id: string; passageId: string } }>("/v1/sources/:id/passages/:passageId", async (request, reply) => {
