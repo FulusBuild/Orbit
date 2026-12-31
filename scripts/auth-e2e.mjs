@@ -688,8 +688,25 @@ while (Date.now() < deadline) {
     try {
       const command = await readFile("/proc/" + pid + "/cmdline", "utf8");
       if (command.includes(parserName) && command.includes(requestName)) {
-        await writeFile(marker, pid, { mode: 0o600, flag: "wx" });
-        process.exit(0);
+        const childPid = Number(pid);
+        try {
+          process.kill(-childPid, "SIGSTOP");
+        } catch {
+          process.kill(childPid, "SIGSTOP");
+        }
+        const stopDeadline = Date.now() + 1_000;
+        while (Date.now() < stopDeadline) {
+          try {
+            const status = await readFile("/proc/" + pid + "/status", "utf8");
+            if (/^State:\\s+[Tt]/mu.test(status)) {
+              await writeFile(marker, pid, { mode: 0o600, flag: "wx" });
+              process.exit(0);
+            }
+          } catch {
+            // The child may exit between discovery and suspension.
+          }
+          await new Promise((resolve) => setTimeout(resolve, 5));
+        }
       }
     } catch {
       // Processes may exit while /proc is being inspected.
@@ -762,11 +779,11 @@ process.stdout.write(childActive || requestActive ? "BUSY" : "IDLE");
 }
 
 function buildSlowConversationFixture(marker) {
-  // The large ignored array makes JSON parsing observable, while the only
-  // extracted passage remains small enough to complete successfully.
+  // The watcher suspends the actual parser child after it starts; keep each
+  // uploaded conversation below CI's deliberately small 1 KiB file limit.
   return Buffer.from(JSON.stringify({
     messages: [{ role: "user", content: marker }],
-    ignored: new Array(3_500_000).fill(0),
+    ignored: Array.from({ length: 40 }, (_, index) => index),
   }), "utf8");
 }
 
@@ -1738,8 +1755,6 @@ try {
     );
     const parserChildPid = await waitForParserChildMarker(parserContainerName, restartMarkerPath);
     assert.ok(parserChildPid > 0, "Parser child watcher returned an invalid process ID.");
-    dockerCall(["pause", parserContainerName]);
-    parserWasPaused = true;
     runPsql(
       `UPDATE orbit.processing_attempts
        SET updated_at = now() - interval '16 minutes'
@@ -1764,9 +1779,6 @@ try {
     realParserWorker = null;
     realParserWorkerOutput = "";
 
-    dockerCall(["unpause", parserContainerName]);
-    parserWasPaused = false;
-    await waitForParserContainer(parserContainerName);
     await waitForParserIdle(parserContainerName);
 
     realParserWorker = startRealSandboxWorker({
@@ -1829,8 +1841,6 @@ try {
       "worker entering actual parsing before source deletion",
     );
     await waitForParserChildMarker(parserContainerName, sourceDeleteMarkerPath);
-    dockerCall(["pause", parserContainerName]);
-    parserWasPaused = true;
     const sourceDeletedDuringParse = await apiRequest(`/v1/sources/${sourceDeleteSourceId}`, {
       method: "DELETE",
       cookie: secondLogin.cookie,
@@ -1843,9 +1853,6 @@ try {
     );
     assert.equal(sourceDeleteCancelled.errorCode, "SOURCE_DELETED");
     await delay(750);
-    dockerCall(["unpause", parserContainerName]);
-    parserWasPaused = false;
-    await waitForParserContainer(parserContainerName);
     await waitForParserIdle(parserContainerName);
     assert.equal(
       Number(runPsql(`SELECT count(*) FROM orbit.source_passages WHERE source_id = ${sqlLiteral(sourceDeleteSourceId)}::uuid`)),
@@ -1886,8 +1893,6 @@ try {
       "worker entering actual parsing before consent revocation",
     );
     await waitForParserChildMarker(parserContainerName, consentDeleteMarkerPath);
-    dockerCall(["pause", parserContainerName]);
-    parserWasPaused = true;
     const consentRevokedDuringParse = await apiRequest("/v1/ai-processing-consent", {
       method: "DELETE",
       cookie: secondLogin.cookie,
@@ -1901,9 +1906,6 @@ try {
     );
     assert.equal(consentDeleteCancelled.errorCode, "AI_CONSENT_REVOKED");
     await delay(750);
-    dockerCall(["unpause", parserContainerName]);
-    parserWasPaused = false;
-    await waitForParserContainer(parserContainerName);
     await waitForParserIdle(parserContainerName);
     assert.equal(
       Number(runPsql(`SELECT count(*) FROM orbit.source_passages WHERE source_id = ${sqlLiteral(consentDeleteSourceId)}::uuid`)),
