@@ -587,7 +587,7 @@ export async function registerImportRoutes(app: FastifyInstance): Promise<void> 
         "SELECT storage_key FROM orbit.sources WHERE id = $1::uuid FOR UPDATE",
         [id.data],
       );
-      if (current.rowCount !== 1) return null;
+      if (current.rowCount !== 1) return { found: false as const, purgeId: null };
 
       let purgeId: string | null = null;
       if (!current.rows[0].storage_key.startsWith("inline-text:")) {
@@ -620,13 +620,13 @@ export async function registerImportRoutes(app: FastifyInstance): Promise<void> 
       );
 
       await db.query("DELETE FROM orbit.sources WHERE id = $1::uuid", [id.data]);
-      return purgeId;
+      return { found: true as const, purgeId };
     });
 
-    if (result === null) return reply.code(404).send({ error: "Source not found." });
-    if (result) {
+    if (!result.found) return reply.code(404).send({ error: "Source not found." });
+    if (result.purgeId) {
       try {
-        await enqueueSourcePurge({ purgeId: result, userId: session.user.id });
+        await enqueueSourcePurge({ purgeId: result.purgeId, userId: session.user.id });
       } catch {
         request.log.warn({ code: "SOURCE_PURGE_ENQUEUE_PENDING" }, "The source file remains queued for purge recovery.");
       }
