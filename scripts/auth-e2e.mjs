@@ -424,6 +424,48 @@ try {
   assert.equal(duplicateMemory.status, 409, "An exact duplicate memory was not rejected.");
   assert.equal(duplicateMemory.json?.duplicate, true, "Duplicate response did not identify the existing memory.");
 
+  // Near-duplicates are surfaced as review hints, never merged automatically.
+  const relatedPhrase = `ORBIT E2E near match ${id}`;
+  const relatedSavedContent = `${relatedPhrase}: my daily notes should be short, clear, simple, and easy to find.`;
+  const relatedSaved = await apiRequest("/v1/memories", {
+    body: { content: relatedSavedContent, category: "Knowledge" },
+    cookie: newLogin.cookie,
+  });
+  assert.equal(relatedSaved.status, 201, "Could not create the saved memory for the near-duplicate test.");
+  const relatedSavedId = relatedSaved.json?.memory?.id;
+  assert.ok(typeof relatedSavedId === "string", "Saved near-duplicate fixture did not return a memory ID.");
+
+  const relatedCandidateContent = `${relatedPhrase}: my daily notes should stay clear, simple, short, and easy to find.`;
+  const relatedCandidateId = runPsql(
+    `WITH created AS (
+       INSERT INTO orbit.memories
+         (user_id, content, category, origin, status, confidence, dedupe_key)
+       VALUES (
+         ${sqlLiteral(newMe.json.user.id)}::uuid,
+         ${sqlLiteral(relatedCandidateContent)},
+         'Knowledge',
+         'stated',
+         'candidate',
+         0.8,
+         decode(md5(${sqlLiteral("near-" + id)}), 'hex')
+       )
+       RETURNING id
+     )
+     SELECT id FROM created`,
+  );
+  const relatedSearch = await apiRequest(
+    `/v1/memories?q=${encodeURIComponent(relatedPhrase)}`,
+    { cookie: newLogin.cookie },
+  );
+  assert.equal(relatedSearch.status, 200, "Near-duplicate memory search failed.");
+  const relatedCandidate = relatedSearch.json?.memories?.find((memory) => memory.id === relatedCandidateId);
+  assert.ok(relatedCandidate, "The candidate near-duplicate was missing from its owner's memory list.");
+  assert.ok(
+    relatedCandidate.similar_memories?.some((memory) => memory.id === relatedSavedId && memory.status === "confirmed"),
+    "ORBIT did not surface the similar confirmed memory as a review hint.",
+  );
+  assert.equal(relatedCandidate.status, "candidate", "Showing a near-duplicate hint must not auto-confirm or merge the candidate.");
+
   const hostileOriginWrite = await apiRequest("/v1/memories", {
     body: { content: `ORBIT E2E hostile-origin marker ${id}` },
     cookie: newLogin.cookie,
