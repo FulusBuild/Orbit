@@ -2,7 +2,7 @@ import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { fromNodeHeaders } from "better-auth/node";
 import { z } from "zod";
 import { createMemoryDedupeKey, withUser } from "@orbit/db";
-import { MEMORY_CATEGORIES } from "@orbit/context/categories";
+import { DEFAULT_MEMORY_CATEGORY, MEMORY_CATEGORIES } from "@orbit/context/categories";
 import { auth } from "../auth.js";
 import { appPool } from "../database.js";
 import { env } from "../env.js";
@@ -16,7 +16,7 @@ const listQuerySchema = z.object({
 });
 const createSchema = z.object({
   content: z.string().trim().min(1).max(10_000),
-  category: z.enum(categories).default("Personal"),
+  category: z.enum(categories).default(DEFAULT_MEMORY_CATEGORY),
 });
 const bulkSchema = z.object({
   ids: z.array(z.string().uuid()).min(1).max(100),
