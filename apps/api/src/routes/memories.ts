@@ -46,6 +46,8 @@ type MemoryRow = {
   origin: string;
   status: (typeof statuses)[number];
   confidence: number | null;
+  last_verified_at: string | null;
+  user_edited_at: string | null;
   created_at: string;
   updated_at: string;
   sources?: Array<{ sourceId: string; title: string; passageId: string; locator: unknown }>;
@@ -86,6 +88,8 @@ export async function registerMemoryRoutes(app: FastifyInstance): Promise<void> 
     const result = await withUser(appPool, session.user.id, async (db) =>
       db.query<MemoryRow>(
         `SELECT m.id, m.content, m.category, m.origin, m.status, m.confidence,
+                m.last_verified_at::text AS last_verified_at,
+                m.user_edited_at::text AS user_edited_at,
                 m.created_at::text AS created_at, m.updated_at::text AS updated_at,
                 COALESCE((
                   SELECT json_agg(json_build_object(
@@ -149,6 +153,8 @@ export async function registerMemoryRoutes(app: FastifyInstance): Promise<void> 
          VALUES (orbit.current_user_id(), $1, $2, 'user_written', 'confirmed', $3, now())
          ON CONFLICT (user_id, dedupe_key) DO NOTHING
          RETURNING id, content, category, origin, status, confidence,
+                   last_verified_at::text AS last_verified_at,
+                   user_edited_at::text AS user_edited_at,
                    created_at::text AS created_at, updated_at::text AS updated_at`,
         [parsed.data.content, parsed.data.category, dedupeKey],
       );
@@ -182,6 +188,8 @@ export async function registerMemoryRoutes(app: FastifyInstance): Promise<void> 
     const outcome = await withUser(appPool, session.user.id, async (db) => {
       const current = await db.query<MemoryRow>(
         `SELECT id, content, category, origin, status, confidence,
+                last_verified_at::text AS last_verified_at,
+                user_edited_at::text AS user_edited_at,
                 created_at::text AS created_at, updated_at::text AS updated_at
          FROM orbit.memories WHERE id = $1::uuid AND status <> 'deleted'`,
         [id.data],
@@ -191,6 +199,8 @@ export async function registerMemoryRoutes(app: FastifyInstance): Promise<void> 
       const old = current.rows[0];
       const content = parsed.data.content ?? old.content;
       const category = parsed.data.category ?? old.category;
+      // Editing is curation, not verification. Keep the original extraction
+      // origin; user_edited_at records the later user-authored change.
       const dedupeKey = createMemoryDedupeKey(content);
 
       if (content !== old.content) {
@@ -206,13 +216,17 @@ export async function registerMemoryRoutes(app: FastifyInstance): Promise<void> 
         `UPDATE orbit.memories
          SET content = $1, category = $2, status = COALESCE($3, status),
              dedupe_key = $4,
-             last_verified_at = CASE WHEN COALESCE($3, status) = 'confirmed'
+             user_edited_at = CASE WHEN $6::boolean THEN now() ELSE user_edited_at END,
+             last_verified_at = CASE WHEN $3::text = 'confirmed'
                                      THEN now() ELSE last_verified_at END,
              updated_at = now()
          WHERE id = $5::uuid
          RETURNING id, content, category, origin, status, confidence,
+                   last_verified_at::text AS last_verified_at,
+                   user_edited_at::text AS user_edited_at,
                    created_at::text AS created_at, updated_at::text AS updated_at`,
-        [content, category, parsed.data.status ?? null, dedupeKey, id.data],
+        [content, category, parsed.data.status ?? null, dedupeKey, id.data,
+         content !== old.content || category !== old.category],
       );
       return { kind: "updated" as const, memory: updated.rows[0] };
     });
