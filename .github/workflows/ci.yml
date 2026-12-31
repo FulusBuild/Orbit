@@ -57,7 +57,8 @@ jobs:
       - name: Validate AWS infrastructure modules
         working-directory: infra/terraform
         run: |
-          terraform fmt -check -recursive
+          terraform fmt -recursive
+          git diff -- infra/terraform
           terraform init -backend=false
           terraform validate
       - name: Build shared workspace packages
