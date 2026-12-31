@@ -4,6 +4,11 @@ import type { PgBoss } from "pg-boss";
 import { z } from "zod";
 import { workerPool } from "./database.js";
 import { env } from "./env.js";
+import {
+  buildPortableContextV1,
+  serializePortableContextV1,
+  type PortableRelationshipInput,
+} from "./portable-context.js";
 
 const EXPORT_QUEUE = "orbit-export-context";
 const PURGE_QUEUE = "orbit-purge-export";
@@ -27,9 +32,12 @@ type ExportMemory = {
   content: string;
   category: string;
   origin: string;
+  status: "candidate" | "confirmed" | "rejected";
   confidence: number | null;
   created_at: string;
+  updated_at: string;
   last_verified_at: string | null;
+  user_edited_at: string | null;
 };
 type ExportSource = {
   memory_id: string;
@@ -38,6 +46,8 @@ type ExportSource = {
   source_passage_id: string;
   locator: unknown;
 };
+type ExportRelationship = PortableRelationshipInput;
+
 type ExportRecord = {
   id: string;
   user_id: string;
@@ -51,25 +61,6 @@ type ExportRecord = {
 };
 
 const storage = createLocalFileStorage(env.ORBIT_STORAGE_DIR);
-
-function buildJsonExport(generatedAt: string, memories: ExportMemory[], sources: ExportSource[]) {
-  const sourceMap = groupSources(sources);
-  return JSON.stringify({
-    schemaVersion: 1,
-    product: "ORBIT",
-    generatedAt,
-    memories: memories.map((memory) => ({
-      id: memory.id,
-      content: memory.content,
-      category: memory.category,
-      origin: memory.origin,
-      confidence: memory.confidence,
-      createdAt: memory.created_at,
-      lastVerifiedAt: memory.last_verified_at,
-      sources: sourceMap.get(memory.id) ?? [],
-    })),
-  }, null, 2);
-}
 
 function buildMarkdownExport(generatedAt: string, memories: ExportMemory[], sources: ExportSource[]): string {
   const sourceMap = groupSources(sources);
@@ -182,9 +173,11 @@ export async function handleExportJob(rawData: unknown): Promise<void> {
     );
 
     const memories = await db.query<ExportMemory>(
-      `SELECT id, content, category, origin, confidence,
+      `SELECT id, content, category, origin, status, confidence,
               created_at::text AS created_at,
-              last_verified_at::text AS last_verified_at
+              updated_at::text AS updated_at,
+              last_verified_at::text AS last_verified_at,
+              user_edited_at::text AS user_edited_at
        FROM orbit.memories
        WHERE status = 'confirmed'
          AND (
@@ -224,21 +217,40 @@ export async function handleExportJob(rawData: unknown): Promise<void> {
           [ids],
         );
 
+    const relationshipRows = ids.length === 0
+      ? { rows: [] as ExportRelationship[] }
+      : await db.query<ExportRelationship>(
+          `SELECT memory_a::text AS memory_a, memory_b::text AS memory_b,
+                  kind, resolved_at::text AS resolved_at
+           FROM orbit.memory_conflicts
+           WHERE user_id = orbit.current_user_id()
+             AND memory_a = ANY($1::uuid[])
+             AND memory_b = ANY($1::uuid[])
+           ORDER BY memory_a, memory_b`,
+          [ids],
+        );
+
     return {
       kind: "ready" as const,
       record,
       selection: selection.data,
       memories: memories.rows,
       sources: sourceRows.rows,
+      relationships: relationshipRows.rows,
     };
   }, { ensureOwner: false });
 
   if (snapshot.kind !== "ready") return;
 
-  const generatedAt = new Date(snapshot.record.created_at).toISOString();
+  const generatedAt = new Date().toISOString();
   const output = snapshot.record.format === "markdown"
     ? buildMarkdownExport(generatedAt, snapshot.memories, snapshot.sources)
-    : buildJsonExport(generatedAt, snapshot.memories, snapshot.sources);
+    : serializePortableContextV1(buildPortableContextV1(
+        generatedAt,
+        snapshot.memories,
+        snapshot.sources,
+        snapshot.relationships,
+      ));
 
   let storageKey: string;
   try {
@@ -262,9 +274,11 @@ export async function handleExportJob(rawData: unknown): Promise<void> {
       if (currentExport.rowCount !== 1) return false;
 
       const currentMemories = await db.query<ExportMemory>(
-        `SELECT id, content, category, origin, confidence,
+        `SELECT id, content, category, origin, status, confidence,
                 created_at::text AS created_at,
-                last_verified_at::text AS last_verified_at
+                updated_at::text AS updated_at,
+                last_verified_at::text AS last_verified_at,
+                user_edited_at::text AS user_edited_at
          FROM orbit.memories
          WHERE status = 'confirmed'
            AND ($1::boolean = true OR id = ANY($2::uuid[]))
@@ -290,9 +304,23 @@ export async function handleExportJob(rawData: unknown): Promise<void> {
             [currentIds],
           );
 
+      const relationshipRows = currentIds.length === 0
+        ? { rows: [] as ExportRelationship[] }
+        : await db.query<ExportRelationship>(
+            `SELECT memory_a::text AS memory_a, memory_b::text AS memory_b,
+                    kind, resolved_at::text AS resolved_at
+             FROM orbit.memory_conflicts
+             WHERE user_id = orbit.current_user_id()
+               AND memory_a = ANY($1::uuid[])
+               AND memory_b = ANY($1::uuid[])
+             ORDER BY memory_a, memory_b`,
+            [currentIds],
+          );
+
       const snapshotChanged =
         JSON.stringify(currentMemories.rows) !== JSON.stringify(snapshot.memories) ||
-        JSON.stringify(sourceRows.rows) !== JSON.stringify(snapshot.sources);
+        JSON.stringify(sourceRows.rows) !== JSON.stringify(snapshot.sources) ||
+        JSON.stringify(relationshipRows.rows) !== JSON.stringify(snapshot.relationships);
       if (snapshotChanged) {
         await db.query(
           "UPDATE orbit.exports SET status = 'failed', error_code = 'EXPORT_DATA_CHANGED_DURING_GENERATION', updated_at = now() " +
