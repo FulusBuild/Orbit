@@ -69,45 +69,65 @@ try {
 }
 assert.equal(externalReachable, false, "The client on the parser-only network unexpectedly reached the public internet.");
 
-console.log("ORBIT parser sandbox client checks passed: shared-network access, parser client, auth, input limits, sanitized errors, blocked public egress, aborted-upload recovery and parser availability.");
-
-
 // A client disconnect during upload must release the parser's single-request slot.
-// This exercises the server's aborted-body path without relying on parser timing.
-const abortedUpload = await new Promise((resolve, reject) => {
-  let settled = false;
-  const finish = (value) => {
-    if (settled) return;
-    settled = true;
-    clearTimeout(deadline);
-    resolve(value);
-  };
-  const outgoing = request(new URL("/v1/parse", baseUrl), {
-    method: "POST",
-    headers: {
-      Authorization: `Bearer ${token}`,
-      "Content-Type": "application/json",
-      "Content-Length": String(1024 * 1024),
-    },
-  }, (response) => {
-    response.resume();
-    finish(`unexpected-response-${response.statusCode}`);
-  });
-  outgoing.once("error", () => finish("aborted"));
-  outgoing.once("socket", (socket) => {
-    const sendPartialBody = () => {
-      outgoing.write('{"extension":"txt","fileBase64":"');
-      setTimeout(() => outgoing.destroy(), 100);
+// A previous request can still be finishing its filesystem cleanup when this client
+// reaches the test. Retry only a bounded PARSER_BUSY response; the accepted attempt
+// must be aborted by the client, then a normal parse must prove the slot recovered.
+async function abortIncompleteUploadOnce() {
+  return new Promise((resolve, reject) => {
+    let settled = false;
+    let abortBodyTimer = null;
+    const finish = (value) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(deadline);
+      if (abortBodyTimer) clearTimeout(abortBodyTimer);
+      resolve(value);
     };
-    if (socket.connecting) socket.once("connect", sendPartialBody);
-    else sendPartialBody();
+    const outgoing = request(new URL("/v1/parse", baseUrl), {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${token}`,
+        "Content-Type": "application/json",
+        "Content-Length": String(1024 * 1024),
+      },
+    }, (response) => {
+      response.resume();
+      finish(response.statusCode === 429 ? "busy" : `unexpected-response-${response.statusCode}`);
+    });
+    outgoing.once("error", () => finish("aborted"));
+    outgoing.once("socket", (socket) => {
+      const sendPartialBody = () => {
+        outgoing.write('{"extension":"txt","fileBase64":"');
+        abortBodyTimer = setTimeout(() => outgoing.destroy(), 100);
+      };
+      if (socket.connecting) socket.once("connect", sendPartialBody);
+      else sendPartialBody();
+    });
+    const deadline = setTimeout(() => {
+      outgoing.destroy();
+      reject(new Error("Parser did not close an intentionally aborted upload."));
+    }, 5_000);
   });
-  const deadline = setTimeout(() => {
-    outgoing.destroy();
-    reject(new Error("Parser did not close an intentionally aborted upload."));
-  }, 5_000);
-});
-assert.equal(abortedUpload, "aborted", "The parser unexpectedly completed an incomplete upload.");
+}
+
+const abortUploadDeadline = Date.now() + 10_000;
+let abortedUpload = "";
+let busyResponses = 0;
+while (Date.now() < abortUploadDeadline) {
+  abortedUpload = await abortIncompleteUploadOnce();
+  if (abortedUpload === "aborted") break;
+  if (abortedUpload !== "busy") {
+    throw new Error(`The incomplete upload returned an unexpected parser response: ${abortedUpload}.`);
+  }
+  busyResponses += 1;
+  await new Promise((resolve) => setTimeout(resolve, 100));
+}
+assert.equal(
+  abortedUpload,
+  "aborted",
+  `The parser did not accept and then abort an incomplete upload within the bounded retry window (busy responses: ${busyResponses}).`,
+);
 
 await new Promise((resolve) => setTimeout(resolve, 100));
 const recoveredAfterAbort = await parseFileThroughSandbox(
@@ -118,3 +138,5 @@ const recoveredAfterAbort = await parseFileThroughSandbox(
 assert.deepEqual(recoveredAfterAbort, {
   text: "The parser remains available after an aborted upload.",
 });
+
+console.log("ORBIT parser sandbox client checks passed: shared-network access, parser client, auth, input limits, sanitized errors, blocked public egress, incomplete-upload cancellation and post-abort parser recovery.");
