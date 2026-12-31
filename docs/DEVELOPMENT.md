@@ -116,11 +116,13 @@ Then run `npm run test:storage:s3`. The test creates uniquely named, versioned t
 
 For the full PostgreSQL + storage restore rehearsal, first apply numbered migrations, Better Auth schema, pg-boss schema and queues, then provision the isolated restore roles on your disposable local database:
 
+Configure `AUTH_MIGRATION_URL` and `QUEUE_MIGRATION_URL` to use the restricted local `orbit_migrator` login described in section 4; do not substitute the administrator URL for those migration connections. Then run:
+
 ```sh
 npm run db
-AUTH_MIGRATION_URL="$DATABASE_URL" npm run auth:migrate
-QUEUE_MIGRATION_URL="$DATABASE_URL" npm run queue:migrate
-QUEUE_MIGRATION_URL="$DATABASE_URL" npm run queue:provision
+npm run auth:migrate
+npm run queue:migrate
+npm run queue:provision
 psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f scripts/queue-runtime-grants.sql
 psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f scripts/restore-runtime-grants.sql
 ```
