@@ -58,7 +58,7 @@ export default function ResetPasswordPage() {
         ) : (
           <form className="auth-form" onSubmit={submit}>
             <label>New password<input type="password" value={password} onChange={(event) => setPassword(event.target.value)} minLength={12} maxLength={128} required autoComplete="new-password"/></label>
-            {message && <p className="form-message error" role="alert">{userFacingError(new Error(message), message)}</p>}
+            {message && <p className="form-message error" role="alert">{message}</p>}
             <button className="primary-button auth-submit" disabled={busy}>{busy ? "Updating..." : "Update password"}</button>
           </form>
         )}
