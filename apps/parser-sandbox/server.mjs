@@ -99,12 +99,13 @@ async function runParser(sourcePath, extension, response) {
     ], {
       cwd: join(sourcePath, ".."),
       env: { NODE_ENV: "production", PATH: process.env.PATH ?? "/usr/local/bin:/usr/bin:/bin" },
-      stdio: ["ignore", "pipe", "ignore"],
+      stdio: ["ignore", "pipe", "pipe"],
       windowsHide: true,
       detached: true,
     });
 
     let stdout = "";
+    let stderr = "";
     let tooMuchOutput = false;
     let timedOut = false;
     let disconnected = false;
@@ -132,6 +133,10 @@ async function runParser(sourcePath, extension, response) {
       reject(new Error("PARSER_PROCESS_FAILED"));
       return;
     }
+    child.stderr?.setEncoding("utf8");
+    child.stderr?.on("data", (chunk) => {
+      if (stderr.length < 512) stderr += chunk.slice(0, 512 - stderr.length);
+    });
     child.stdout.setEncoding("utf8");
     child.stdout.on("data", (chunk) => {
       if (stdout.length + chunk.length > MAX_TEXT_CHARACTERS * 4 + 2_048) {
@@ -150,7 +155,14 @@ async function runParser(sourcePath, extension, response) {
       if (disconnected) return resolve(null);
       if (timedOut) return reject(new Error("DOCUMENT_PARSE_TIMEOUT"));
       if (tooMuchOutput) return reject(new Error("PARSED_TEXT_LIMIT_EXCEEDED"));
-      if (code !== 0) return reject(new Error("DOCUMENT_PARSE_FAILED"));
+      if (code !== 0) {
+        const safeCode =
+          stderr.match(/\\bERR_[A-Z0-9_]+\\b/u)?.[0] ??
+          stderr.match(/^([A-Z0-9_]+)$/mu)?.[1] ??
+          "DOCUMENT_PARSE_FAILED";
+        process.stderr.write(`ORBIT parser child exited with ${safeCode}.\\n`);
+        return reject(new Error(safeCode));
+      }
       let value;
       try {
         value = JSON.parse(stdout);
@@ -237,7 +249,17 @@ const server = createServer(async (request, response) => {
     if (result) send(response, 200, result);
   } catch (error) {
     const code = error instanceof Error ? error.message : "DOCUMENT_PARSE_FAILED";
-    const safeCode = new Set(["DOCUMENT_PARSE_TIMEOUT", "PARSED_TEXT_LIMIT_EXCEEDED"]).has(code)
+    const safeCodes = new Set([
+      "DOCUMENT_PARSE_TIMEOUT",
+      "PARSED_TEXT_LIMIT_EXCEEDED",
+      "DOCX_INVALID_CONTAINER",
+      "DOCX_EXPANSION_RATIO_EXCEEDED",
+      "DOCX_UNCOMPRESSED_SIZE_EXCEEDED",
+      "JSON_NOT_RECOGNISED_AS_CONVERSATION",
+      "NO_TEXT_EXTRACTED",
+      "PDF_PAGE_LIMIT_EXCEEDED",
+    ]);
+    const safeCode = safeCodes.has(code) || /^ERR_[A-Z0-9_]+$/u.test(code)
       ? code
       : "DOCUMENT_PARSE_FAILED";
     send(response, 422, { error: safeCode });
