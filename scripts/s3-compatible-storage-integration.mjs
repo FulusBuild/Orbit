@@ -138,7 +138,7 @@ async function main() {
   const suffix = randomUUID().replaceAll("-", "");
   const dataBucket = "orbit-it-data-" + suffix;
   const ledgerBucket = "orbit-it-ledger-" + suffix;
-  const traceFetch: typeof fetch = async (input, init) => {
+  const traceFetch = async (input, init) => {
     const response = await fetch(input, init);
     if ([409, 412].includes(response.status)) {
       const url = input instanceof URL ? input : new URL(typeof input === "string" ? input : input.url);
