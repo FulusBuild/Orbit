@@ -1900,12 +1900,36 @@ try {
   const sessionAfterHostileDelete = await apiRequest("/v1/me", { cookie: deletionLogin.cookie });
   assert.equal(sessionAfterHostileDelete.status, 200, "A rejected cross-origin delete request affected the current session.");
 
+  // The account must be deleted safely even while its hosted-provider request
+  // is still pending. The worker should cancel the request before user data is purged.
+  const deletionPendingMarker = `ORBIT E2E in-flight account deletion ${id}: this text must never become a saved candidate.`;
+  const deletionPendingImport = await apiRequest("/v1/imports/text", {
+    body: { title: "In-flight account deletion", text: deletionPendingMarker, confirmAiProcessing: true },
+    cookie: deletionLogin.cookie,
+    headers: { "Idempotency-Key": `orbit-inflight-account-delete-${id}` },
+  });
+  assert.equal(deletionPendingImport.status, 202, "Could not queue an import before account deletion.");
+  const deletionPendingImportId = deletionPendingImport.json?.import?.id;
+  assert.ok(typeof deletionPendingImportId === "string", "In-flight account-deletion import returned no ID.");
+  const deletionPendingAttemptId = runPsql(
+    `SELECT id FROM orbit.processing_attempts WHERE import_id = ${sqlLiteral(deletionPendingImportId)} LIMIT 1`,
+  );
+  assert.ok(deletionPendingAttemptId, "In-flight account-deletion import did not create a processing attempt.");
+  const deletionPendingProviderRequest = await aiProvider.waitForPassage(deletionPendingMarker);
+
   const accountDelete = await apiRequest("/api/auth/delete-user", {
     body: { password: oldPassword },
     cookie: deletionLogin.cookie,
     ip: "198.51.100.42",
   });
   assert.ok(accountDelete.ok, `Password-confirmed account deletion failed with HTTP ${accountDelete.status}: ${accountDelete.text.slice(0, 500)}`);
+  await aiProvider.waitForAbort(deletionPendingProviderRequest.request);
+  const deletedLateCandidate = `ORBIT E2E account deletion late response ${id}: must not be saved after deletion.`;
+  assert.throws(
+    () => aiProvider.respond(deletionPendingProviderRequest.request, deletedLateCandidate),
+    /AI_STUB_RESPONSE_NOT_PENDING/u,
+    "The provider accepted a late response after account deletion.",
+  );
   const deletedSession = await apiRequest("/v1/me", { cookie: deletionLogin.cookie });
   assert.equal(deletedSession.status, 401, "Account deletion left the previous session usable.");
 
@@ -1940,6 +1964,13 @@ try {
        (SELECT count(*) FROM orbit.file_purges WHERE user_id = ${sqlLiteral(deletionUserId)}::uuid)::text`,
   );
   assert.equal(remainingAccountData, "0:0:0:0:0", "Account deletion left active identity, memories, tombstones or purge records.");
+  const deletedCandidateCount = Number(runPsql(
+    `SELECT count(*) FROM orbit.memories
+     WHERE user_id = ${sqlLiteral(deletionUserId)}::uuid
+       AND content = ${sqlLiteral(deletedLateCandidate)}
+       AND status = 'candidate'`,
+  ));
+  assert.equal(deletedCandidateCount, 0, "Account deletion persisted a late provider response as a memory candidate.");
   await assert.rejects(
     access(deletionStoragePath),
     { code: "ENOENT" },
