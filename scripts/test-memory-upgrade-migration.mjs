@@ -233,14 +233,19 @@ try {
   const legacyUpdatedAt = "2025-06-07T08:09:10.000Z";
   const recentDeletionUserId = randomUUID();
   const recentDeletionJobId = randomUUID();
-  const recentUpdatedAt = new Date(Date.now() - 60_000).toISOString();
+  const recentUpdatedAt = new Date(Date.now() - 6 * 60_000).toISOString();
+  const freshDeletionUserId = randomUUID();
+  const freshDeletionJobId = randomUUID();
+  const freshUpdatedAt = new Date(Date.now() - 60_000).toISOString();
   await testClient.query(
     "INSERT INTO orbit.account_deletion_jobs (id, user_id, status, created_at, updated_at) " +
     "VALUES ($1::uuid, $2::uuid, 'completed', $3::timestamptz, $3::timestamptz), " +
-    "($4::uuid, $5::uuid, 'completed', $6::timestamptz, $6::timestamptz)",
+    "($4::uuid, $5::uuid, 'completed', $6::timestamptz, $6::timestamptz), " +
+    "($7::uuid, $8::uuid, 'completed', $9::timestamptz, $9::timestamptz)",
     [
       legacyDeletionJobId, legacyDeletionUserId, legacyUpdatedAt,
       recentDeletionJobId, recentDeletionUserId, recentUpdatedAt,
+      freshDeletionJobId, freshDeletionUserId, freshUpdatedAt,
     ],
   );
   execFileSync("psql", [
@@ -250,9 +255,9 @@ try {
   const fenceReceipts = await testClient.query(
     "SELECT id, storage_fence_verified_at, storage_fence_last_attempt_at, updated_at FROM orbit.account_deletion_jobs " +
     "WHERE id = ANY($1::uuid[]) ORDER BY id",
-    [[legacyDeletionJobId, recentDeletionJobId]],
+    [[legacyDeletionJobId, recentDeletionJobId, freshDeletionJobId]],
   );
-  assert.equal(fenceReceipts.rowCount, 2);
+  assert.equal(fenceReceipts.rowCount, 3);
   for (const row of fenceReceipts.rows) {
     assert.equal(
       row.storage_fence_verified_at,
@@ -269,7 +274,8 @@ try {
   }
   const oldJob = fenceReceipts.rows.find((row) => row.id === legacyDeletionJobId);
   const recentJob = fenceReceipts.rows.find((row) => row.id === recentDeletionJobId);
-  assert.ok(oldJob && recentJob);
+  const freshJob = fenceReceipts.rows.find((row) => row.id === freshDeletionJobId);
+  assert.ok(oldJob && recentJob && freshJob);
   assert.equal(
     new Date(oldJob.updated_at).toISOString(),
     new Date(legacyUpdatedAt).toISOString(),
@@ -279,6 +285,11 @@ try {
     new Date(recentJob.updated_at).toISOString(),
     new Date(recentUpdatedAt).toISOString(),
     "Migration 022 must not rewrite a recently completed job's grace-period timestamp.",
+  );
+  assert.equal(
+    new Date(freshJob.updated_at).toISOString(),
+    new Date(freshUpdatedAt).toISOString(),
+    "Migration 022 must not rewrite a just-completed job's five-minute grace-period timestamp.",
   );
   const tableSecurity = await testClient.query(
     "SELECT relrowsecurity, relforcerowsecurity FROM pg_class " +
@@ -319,6 +330,13 @@ try {
     recentDeletionJobId,
     "A failed oldest final-purge job must back off so another eligible owner can be processed.",
   );
+  const freshEligibility = await testClient.query(
+    "SELECT id FROM orbit.account_deletion_jobs " +
+    "WHERE id = $1::uuid AND status = 'completed' AND storage_fence_verified_at IS NULL " +
+    "AND COALESCE(storage_fence_last_attempt_at, updated_at) <= now() - interval '5 minutes'",
+    [freshDeletionJobId],
+  );
+  assert.equal(freshEligibility.rowCount, 0, "A newly completed deletion must remain inside its five-minute grace period.");
   await testClient.query(
     "UPDATE orbit.account_deletion_jobs SET storage_fence_last_attempt_at = now() - interval '6 minutes' " +
     "WHERE id = $1::uuid",
