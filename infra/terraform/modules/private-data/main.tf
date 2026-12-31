@@ -26,7 +26,7 @@ data "aws_iam_policy_document" "kms" {
 
     principals {
       type        = "AWS"
-      identifiers = [var.api_role_arn, var.worker_role_arn]
+      identifiers = distinct([var.api_role_arn, var.worker_role_arn])
     }
   }
 }
