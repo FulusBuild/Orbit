@@ -315,81 +315,36 @@ const memoryPressureOptions = [
   "--security-opt=no-new-privileges:true",
   "--user", "65532:65532",
 ];
-const memoryPressureProbe = `import { spawn } from "node:child_process";
-import { readFile } from "node:fs/promises";
-const readValues = async () => {
-  const rows = (await readFile("/sys/fs/cgroup/memory.events", "utf8")).trim().split(String.fromCharCode(10));
-  const events = Object.fromEntries(rows.map((line) => {
-    const [key, value] = line.trim().split(/\\s+/u);
-    return [key, Number(value)];
-  }));
-  const current = Number((await readFile("/sys/fs/cgroup/memory.current", "utf8")).trim());
-  return { events, current };
-};
-const memoryMax = Number((await readFile("/sys/fs/cgroup/memory.max", "utf8")).trim());
-const before = await readValues();
-const child = spawn("dd", [
-  "if=/dev/zero",
-  "of=/tmp/orbit-memory-pressure.bin",
-  "bs=4M",
-  "status=none",
-], {
-  stdio: ["ignore", "ignore", "ignore"],
-  windowsHide: true,
-});
-let peakMemory = before.current;
-let reachedMemoryLimit = false;
-const deadline = Date.now() + 15_000;
-while (Date.now() < deadline && child.exitCode === null && child.signalCode === null) {
-  const sample = await readValues();
-  peakMemory = Math.max(peakMemory, sample.current);
-  if (
-    (sample.events.max ?? 0) > (before.events.max ?? 0) ||
-    (sample.events.oom_kill ?? 0) > (before.events.oom_kill ?? 0)
-  ) {
-    reachedMemoryLimit = true;
-    child.kill("SIGKILL");
-    break;
+const memoryContainerName = "orbit-parser-memory-pressure";
+let memoryState;
+try {
+  docker([
+    "run", "-d", "--name", memoryContainerName,
+    ...memoryPressureOptions,
+    "--memory=256m", "--memory-swap=256m", "--cpus=0.5", "--pids-limit=16",
+    "orbit-parser-sandbox-ci",
+    "dd", "if=/dev/zero", "of=/tmp/orbit-memory-pressure.bin", "bs=4M", "status=none",
+  ], { timeout: 15_000 });
+  const deadline = Date.now() + 20_000;
+  while (Date.now() < deadline) {
+    const [inspection] = dockerJson(["inspect", memoryContainerName]);
+    memoryState = inspection.State;
+    if (memoryState.Status === "exited") break;
+    await new Promise((resolve) => setTimeout(resolve, 100));
   }
-  await new Promise((resolve) => setTimeout(resolve, 50));
+  assert.equal(
+    memoryState?.Status,
+    "exited",
+    "The disposable tmpfs writer did not stop within its memory-pressure deadline.",
+  );
+  assert.equal(
+    memoryState?.OOMKilled,
+    true,
+    `The memory cgroup did not OOM-kill the disposable tmpfs writer (exitCode=${memoryState?.ExitCode ?? "UNKNOWN"}).`,
+  );
+} finally {
+  try { docker(["rm", "-f", memoryContainerName], { timeout: 5_000 }); } catch { /* Already exited and/or removed. */ }
 }
-if (child.exitCode === null && child.signalCode === null) child.kill("SIGKILL");
-const exit = await new Promise((resolve) => {
-  if (child.exitCode !== null || child.signalCode !== null) {
-    resolve({ code: child.exitCode, signal: child.signalCode });
-  } else {
-    child.once("close", (code, signal) => resolve({ code, signal }));
-  }
-});
-const after = await readValues();
-const result = {
-  memoryMax,
-  peakMemory,
-  memoryEventsMaxDelta: (after.events.max ?? 0) - (before.events.max ?? 0),
-  oomKillDelta: (after.events.oom_kill ?? 0) - (before.events.oom_kill ?? 0),
-  reachedMemoryLimit,
-  childExitCode: exit.code,
-  childSignal: exit.signal,
-};
-process.stdout.write(JSON.stringify(result));
-if (
-  !reachedMemoryLimit ||
-  result.memoryMax !== 256 * 1024 * 1024 ||
-  (result.memoryEventsMaxDelta < 1 && result.oomKillDelta < 1)
-) process.exitCode = 5;
-`;
-const memoryPressure = JSON.parse(docker([
-  "run", "--rm", ...memoryPressureOptions,
-  "--memory=256m", "--memory-swap=256m", "--cpus=0.5", "--pids-limit=16",
-  "orbit-parser-sandbox-ci", "node", "--input-type=module", "-e", memoryPressureProbe,
-], { timeout: 25_000 }));
-assert.equal(memoryPressure.memoryMax, 256 * 1024 * 1024, "The memory-pressure probe did not receive its configured cgroup limit.");
-assert.equal(memoryPressure.reachedMemoryLimit, true, "The tmpfs writer did not reach the cgroup memory boundary.");
-assert.ok(
-  memoryPressure.memoryEventsMaxDelta >= 1 || memoryPressure.oomKillDelta >= 1,
-  "The memory cgroup did not record a memory.max boundary or OOM-kill event.",
-);
-assert.ok(memoryPressure.peakMemory > 0, "The memory-pressure probe did not record resident cgroup memory usage.");
 
 const healthAfterPressure = docker([
   "exec", containerName, "node", "--input-type=module", "-e",
