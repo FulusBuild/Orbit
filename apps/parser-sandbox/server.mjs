@@ -285,7 +285,8 @@ const server = createServer(async (request, response) => {
       typeof error.syscall === "string" && /^[A-Za-z0-9_]{1,48}$/u.test(error.syscall)
       ? error.syscall
       : "UNKNOWN";
-    const safeCode = `PARSER_${stage.toUpperCase()}_${diagnosticCode.slice(0, 52)}`.slice(0, 80);
+    const safeDiagnosticCode = diagnosticCode === "UNKNOWN" ? errorName.toUpperCase() : diagnosticCode;
+    const safeCode = `PARSER_${stage.toUpperCase()}_${safeDiagnosticCode.slice(0, 52)}`.slice(0, 80);
     process.stderr.write(
       `ORBIT parser request failed stage=${stage} name=${errorName} code=${systemCode} errno=${errno} syscall=${syscall}\\n`,
     );
