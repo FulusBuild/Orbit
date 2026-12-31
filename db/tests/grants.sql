@@ -155,5 +155,20 @@ BEGIN
     'API must not bypass the durable account and private-file deletion lifecycle';
   ASSERT NOT has_table_privilege('orbit_api','orbit.memory_tombstones','DELETE'),
     'API must not delete suppression tombstones';
-END $$;
+
+  ASSERT has_table_privilege('orbit_worker','orbit.deletion_ledger_checkpoint','SELECT'),
+    'worker must read the global online deletion-ledger checkpoint';
+  ASSERT has_column_privilege('orbit_worker','orbit.deletion_ledger_checkpoint','committed_sequence','UPDATE'),
+    'worker must advance the online deletion-ledger checkpoint';
+  ASSERT has_column_privilege('orbit_worker','orbit.deletion_ledger_checkpoint','last_digest','UPDATE'),
+    'worker must update the checkpoint digest atomically with its sequence';
+  ASSERT NOT has_table_privilege('orbit_api','orbit.deletion_ledger_checkpoint','SELECT'),
+    'API must not inspect or alter the worker online checkpoint';
+  ASSERT NOT has_table_privilege('orbit_api','orbit.deletion_ledger_checkpoint','UPDATE'),
+    'API must not advance the worker online checkpoint';
+  ASSERT NOT has_table_privilege('orbit_auth','orbit.deletion_ledger_checkpoint','SELECT'),
+    'auth runtime must not access worker ledger checkpoint state';
+  ASSERT NOT has_table_privilege('orbit_queue','orbit.deletion_ledger_checkpoint','SELECT'),
+    'queue runtime must not access worker ledger checkpoint state';
+END $;
 \echo Database privilege tests passed

@@ -204,9 +204,9 @@ test("an idempotent retry settles a pending append after its user index was writ
 test("ledger rejects checkpoints ahead of the committed head and invalid cursors", async () => {
   const store = makeStore();
   const ledger = createLedger(store.fetchImpl);
-  await ledger.appendDeletionIntent(userA);
+  const first = await ledger.appendDeletionIntent(userA);
 
-  assert.deepEqual(await ledger.listDeletionIntents(1), []);
+  assert.deepEqual(await ledger.listDeletionIntents(1, first.digest), []);
   for (const cursor of [2, -1, 1.5, Number.MAX_SAFE_INTEGER + 1]) {
     await assert.rejects(
       ledger.listDeletionIntents(cursor),
@@ -317,4 +317,35 @@ test("ledger rejects malformed hex HMAC signatures, including trailing garbage",
 
     await assert.rejects(ledger.listDeletionIntents());
   }
+});
+
+
+test("ledger verifies only the suffix after a durable digest checkpoint", async () => {
+  const store = makeStore();
+  const firstLedger = createLedger(store.fetchImpl);
+  const first = await firstLedger.appendDeletionIntent(userA);
+  const second = await firstLedger.appendDeletionIntent(userB);
+
+  const eventReads: string[] = [];
+  const fetchImpl: typeof fetch = async (input, init) => {
+    const url = input instanceof URL ? input : new URL(typeof input === "string" ? input : input.url);
+    if ((init?.method ?? "GET") === "GET" && url.pathname.includes("/ledger/events/")) {
+      eventReads.push(url.pathname);
+    }
+    return store.fetchImpl(input, init);
+  };
+  const ledger = new S3DeletionLedger({
+    bucket: "orbit-ledger-test",
+    region: "us-east-1",
+    endpoint: "https://s3.mock.invalid",
+    integrityKey,
+    fetchImpl,
+    nowProvider: () => new Date("2026-12-31T12:00:00.000Z"),
+  });
+
+  const suffix = await ledger.listDeletionIntents(first.sequence, first.digest);
+  assert.deepEqual(suffix.map((event) => event.eventId), [second.eventId]);
+  assert.deepEqual(eventReads, ["/orbit-ledger-test/ledger/events/0000000000000002.json"]);
+  await assert.rejects(ledger.listDeletionIntents(first.sequence, "b".repeat(64)));
+  assert.deepEqual(await ledger.listDeletionIntents(second.sequence, second.digest), []);
 });

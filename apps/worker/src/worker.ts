@@ -1102,39 +1102,51 @@ async function handleAccountDeletionJob(rawData: unknown): Promise<void> {
 }
 
 
-async function recoverStorageDeletionFences(): Promise<void> {
-  const userIds = await storage.listDeletingUsers();
-  let failed = false;
-  for (const userId of userIds) {
-    try {
-      await storage.deleteUserObjects(userId);
-    } catch {
-      // Keep the owner marker and retry on the next recovery interval. Do not
-      // log the owner UUID or any object key.
-      failed = true;
+type LedgerCheckpointRecord = {
+  committed_sequence: string;
+  last_digest: string;
+};
+
+type LedgerEvent = Awaited<
+  ReturnType<NonNullable<typeof deletionLedger>["listDeletionIntents"]>
+>[number];
+
+async function reconcileDeletionLedgerEvent(event: LedgerEvent): Promise<void> {
+  const client = await workerPool.connect();
+  let transactionStarted = false;
+  try {
+    await client.query("BEGIN");
+    transactionStarted = true;
+
+    // Serialize worker instances and atomically bind the durable job receipt
+    // to the checkpoint. A crash can cause a harmless replay, never a skip.
+    const checkpoint = await client.query<LedgerCheckpointRecord>(
+      "SELECT committed_sequence::text AS committed_sequence, last_digest " +
+      "FROM orbit.deletion_ledger_checkpoint WHERE singleton = true FOR UPDATE",
+    );
+    if (checkpoint.rowCount !== 1) throw new Error("DELETION_LEDGER_CHECKPOINT_MISSING");
+    const committedSequence = Number(checkpoint.rows[0].committed_sequence);
+    const lastDigest = checkpoint.rows[0].last_digest;
+    if (!Number.isSafeInteger(committedSequence) || committedSequence < 0 ||
+        !/^[a-f0-9]{64}$/u.test(lastDigest)) {
+      throw new Error("DELETION_LEDGER_CHECKPOINT_INVALID");
     }
-  }
-  if (failed) throw new Error("STORAGE_DELETION_FENCE_PURGE_FAILED");
-}
 
-async function reconcileDeletionLedgerJobs(): Promise<void> {
-  if (!deletionLedger) return;
+    // Another worker may already have committed this event while this instance
+    // was reading S3. The cursor only advances after its job receipt commits.
+    if (committedSequence >= event.sequence) {
+      if (committedSequence === event.sequence && lastDigest !== event.digest) {
+        throw new Error("DELETION_LEDGER_CHECKPOINT_MISMATCH");
+      }
+      await client.query("COMMIT");
+      transactionStarted = false;
+      return;
+    }
+    if (committedSequence !== event.sequence - 1 || lastDigest !== event.previousDigest) {
+      throw new Error("DELETION_LEDGER_CHECKPOINT_GAP");
+    }
 
-  // Complete an interrupted append reservation before reading the committed head.
-  await deletionLedger.settlePendingAppend();
-  const checkpoint = await workerPool.query<{ sequence: string; status: string }>(
-    "SELECT ledger_sequence::text AS sequence, status FROM orbit.account_deletion_jobs " +
-    "WHERE ledger_sequence IS NOT NULL ORDER BY ledger_sequence",
-  );
-  // Only advance through the contiguous prefix whose jobs can be dispatched
-  // or are already complete. A pending_auth_delete receipt means Better Auth's
-  // afterDelete hook may have been interrupted, so replay that ledger event.
-  const afterSequence = contiguousDeletionLedgerCheckpoint(checkpoint.rows);
-
-  // This verifies the full digest/signature chain through a stable ledger head.
-  const events = await deletionLedger.listDeletionIntents(afterSequence);
-  for (const event of events) {
-    const existing = await workerPool.query<{
+    const existing = await client.query<{
       id: string;
       status: string;
       user_id: string;
@@ -1156,53 +1168,91 @@ async function reconcileDeletionLedgerJobs(): Promise<void> {
         ledgerSequence: job.ledger_sequence,
         ledgerDigest: job.ledger_digest,
       }, event);
-      if (job.status === "completed") {
-        // Keep a minimal receipt mapping after orbit.users and personal data are gone.
-        await workerPool.query(
+
+      const updated = job.status === "completed"
+        ? await client.query(
           "UPDATE orbit.account_deletion_jobs SET ledger_sequence = $2::bigint, " +
-          "ledger_digest = $3, updated_at = now() WHERE id = $1::uuid",
+          "ledger_digest = $3, updated_at = now() WHERE id = $1::uuid RETURNING id",
+          [job.id, event.sequence, event.digest],
+        )
+        : await client.query(
+          "UPDATE orbit.account_deletion_jobs SET ledger_sequence = $2::bigint, ledger_digest = $3, " +
+          "status = CASE WHEN status IN ('pending_auth_delete','failed') THEN 'queued' ELSE status END, " +
+          "error_code = CASE WHEN status IN ('pending_auth_delete','failed') THEN NULL ELSE error_code END, " +
+          "updated_at = now() WHERE id = $1::uuid RETURNING id",
           [job.id, event.sequence, event.digest],
         );
-        continue;
-      }
-      await workerPool.query(
-        "UPDATE orbit.account_deletion_jobs SET ledger_sequence = $2::bigint, ledger_digest = $3, " +
-        "status = CASE WHEN status IN ('pending_auth_delete','failed') THEN 'queued' ELSE status END, " +
-        "error_code = CASE WHEN status IN ('pending_auth_delete','failed') THEN NULL ELSE error_code END, " +
-        "updated_at = now() WHERE id = $1::uuid",
-        [job.id, event.sequence, event.digest],
+      if (updated.rowCount !== 1) throw new Error("DELETION_LEDGER_JOB_MAPPING_CONFLICT");
+    } else {
+      // New jobs use the deterministic external event UUID as their primary key.
+      // The partial unique user index handles an API insert racing this upsert.
+      const reconciled = await client.query(
+        "INSERT INTO orbit.account_deletion_jobs " +
+        "(id, user_id, status, ledger_sequence, ledger_digest) " +
+        "VALUES ($1::uuid, $2::uuid, 'queued', $3::bigint, $4) " +
+        "ON CONFLICT (user_id) WHERE status <> 'completed' " +
+        "DO UPDATE SET ledger_sequence = EXCLUDED.ledger_sequence, " +
+        "ledger_digest = EXCLUDED.ledger_digest, " +
+        "status = CASE WHEN orbit.account_deletion_jobs.status IN ('pending_auth_delete','failed') " +
+        "THEN 'queued' ELSE orbit.account_deletion_jobs.status END, " +
+        "error_code = CASE WHEN orbit.account_deletion_jobs.status IN ('pending_auth_delete','failed') " +
+        "THEN NULL ELSE orbit.account_deletion_jobs.error_code END, updated_at = now() " +
+        "WHERE (orbit.account_deletion_jobs.ledger_sequence IS NULL OR " +
+        "orbit.account_deletion_jobs.ledger_sequence = EXCLUDED.ledger_sequence) " +
+        "AND (orbit.account_deletion_jobs.ledger_digest IS NULL OR " +
+        "orbit.account_deletion_jobs.ledger_digest = EXCLUDED.ledger_digest) " +
+        "RETURNING id",
+        [event.eventId, event.userId, event.sequence, event.digest],
       );
-      continue;
+      if (reconciled.rowCount !== 1) throw new Error("DELETION_LEDGER_JOB_MAPPING_CONFLICT");
     }
 
-    // New jobs use the deterministic external event UUID as their primary key.
-    // The partial unique user index makes this safe against an API insert racing us.
-    const reconciled = await workerPool.query(
-      "INSERT INTO orbit.account_deletion_jobs " +
-      "(id, user_id, status, ledger_sequence, ledger_digest) " +
-      "VALUES ($1::uuid, $2::uuid, 'queued', $3::bigint, $4) " +
-      "ON CONFLICT (user_id) WHERE status <> 'completed' " +
-      "DO UPDATE SET ledger_sequence = EXCLUDED.ledger_sequence, " +
-      "ledger_digest = EXCLUDED.ledger_digest, " +
-      "status = CASE WHEN orbit.account_deletion_jobs.status IN ('pending_auth_delete','failed') " +
-      "THEN 'queued' ELSE orbit.account_deletion_jobs.status END, updated_at = now() " +
-      "WHERE (orbit.account_deletion_jobs.ledger_sequence IS NULL OR " +
-      "orbit.account_deletion_jobs.ledger_sequence = EXCLUDED.ledger_sequence) " +
-      "AND (orbit.account_deletion_jobs.ledger_digest IS NULL OR " +
-      "orbit.account_deletion_jobs.ledger_digest = EXCLUDED.ledger_digest) " +
-      "RETURNING id",
-      [event.eventId, event.userId, event.sequence, event.digest],
+    const advanced = await client.query(
+      "UPDATE orbit.deletion_ledger_checkpoint " +
+      "SET committed_sequence = $1::bigint, last_digest = $2, updated_at = now() " +
+      "WHERE singleton = true AND committed_sequence = $3::bigint AND last_digest = $4 " +
+      "RETURNING committed_sequence",
+      [event.sequence, event.digest, committedSequence, lastDigest],
     );
-    if (reconciled.rowCount !== 1) {
-      throw new Error("DELETION_LEDGER_JOB_MAPPING_CONFLICT");
-    }
+    if (advanced.rowCount !== 1) throw new Error("DELETION_LEDGER_CHECKPOINT_ADVANCE_CONFLICT");
+
+    await client.query("COMMIT");
+    transactionStarted = false;
+  } catch (error) {
+    if (transactionStarted) await client.query("ROLLBACK").catch(() => undefined);
+    throw error;
+  } finally {
+    client.release();
   }
+}
+
+async function reconcileDeletionLedgerJobs(): Promise<void> {
+  if (!deletionLedger) return;
+
+  // Complete an interrupted append reservation before reading the committed head.
+  await deletionLedger.settlePendingAppend();
+  const checkpoint = await workerPool.query<LedgerCheckpointRecord>(
+    "SELECT committed_sequence::text AS committed_sequence, last_digest " +
+    "FROM orbit.deletion_ledger_checkpoint WHERE singleton = true",
+  );
+  if (checkpoint.rowCount !== 1) throw new Error("DELETION_LEDGER_CHECKPOINT_MISSING");
+  const afterSequence = Number(checkpoint.rows[0].committed_sequence);
+  const previousDigest = checkpoint.rows[0].last_digest;
+  if (!Number.isSafeInteger(afterSequence) || afterSequence < 0 ||
+      !/^[a-f0-9]{64}$/u.test(previousDigest)) {
+    throw new Error("DELETION_LEDGER_CHECKPOINT_INVALID");
+  }
+
+  // First use verifies the full chain from genesis. Later cycles verify only
+  // the suffix anchored by the worker-only checkpoint. Restore always full-scans.
+  const events = await deletionLedger.listDeletionIntents(afterSequence, previousDigest);
+  for (const event of events) await reconcileDeletionLedgerEvent(event);
 }
 
 async function recoverAccountDeletionJobs(): Promise<void> {
   const pending = await workerPool.query<{ id: string; user_id: string }>(
     "SELECT id, user_id FROM orbit.account_deletion_jobs " +
-    "WHERE status IN ('queued','failed') OR (status = 'running' AND updated_at < now() - interval '15 minutes') " +
+    "WHERE status IN ('pending_auth_delete','queued','failed') OR (status = 'running' AND updated_at < now() - interval '15 minutes') " +
     "ORDER BY created_at ASC LIMIT 100",
   );
   for (const job of pending.rows) {
@@ -1340,16 +1390,13 @@ async function main(): Promise<void> {
     await handleAccountDeletionJob(job.data);
   });
 
-  await recoverStorageDeletionFences().catch(() => {
-    process.stderr.write("ORBIT retained private-file deletion fences for retry.\n");
-  });
   await recoverQueuedAttempts();
   await recoverExportJobs(boss);
   await recoverSourcePurgeJobs();
   await reconcileDeletionLedgerJobs();
   await recoverAccountDeletionJobs();
   const recoveryTimer = setInterval(() => {
-    void Promise.all([recoverStorageDeletionFences(), reconcileDeletionLedgerJobs(), recoverQueuedAttempts(), recoverExportJobs(boss), recoverSourcePurgeJobs(), recoverAccountDeletionJobs()]).catch(() => {
+    void Promise.all([reconcileDeletionLedgerJobs(), recoverQueuedAttempts(), recoverExportJobs(boss), recoverSourcePurgeJobs(), recoverAccountDeletionJobs()]).catch(() => {
       process.stderr.write("ORBIT could not recover pending background tasks.\n");
     });
   }, 30_000);

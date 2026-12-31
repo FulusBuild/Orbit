@@ -241,7 +241,7 @@ BEGIN
   JOIN pg_namespace namespace ON namespace.oid = relation.relnamespace
   WHERE namespace.nspname = 'orbit'
     AND relation.relkind IN ('r','p')
-    AND relation.relname <> 'ai_global_usage';
+    AND relation.relname NOT IN ('ai_global_usage','deletion_ledger_checkpoint');
   ASSERT v_count = 15, 'The user-owned table inventory changed; classify every added or removed table';
 
   SELECT count(*) INTO v_count
@@ -249,7 +249,7 @@ BEGIN
   JOIN pg_namespace namespace ON namespace.oid = relation.relnamespace
   WHERE namespace.nspname = 'orbit'
     AND relation.relkind IN ('r','p')
-    AND relation.relname <> 'ai_global_usage'
+    AND relation.relname NOT IN ('ai_global_usage','deletion_ledger_checkpoint')
     AND (NOT relation.relrowsecurity OR NOT relation.relforcerowsecurity);
   ASSERT v_count = 0, 'Every user-owned ORBIT table must ENABLE and FORCE ROW LEVEL SECURITY';
 
@@ -258,7 +258,7 @@ BEGIN
   JOIN pg_namespace namespace ON namespace.oid = relation.relnamespace
   WHERE namespace.nspname = 'orbit'
     AND relation.relkind IN ('r','p')
-    AND relation.relname <> 'ai_global_usage'
+    AND relation.relname NOT IN ('ai_global_usage','deletion_ledger_checkpoint')
     AND relation.relowner <> 'orbit_owner'::regrole;
   ASSERT v_count = 0, 'Every user-owned ORBIT table must be owned by orbit_owner, not a runtime role';
 
@@ -267,7 +267,7 @@ BEGIN
   JOIN pg_namespace namespace ON namespace.oid = relation.relnamespace
   WHERE namespace.nspname = 'orbit'
     AND relation.relkind IN ('r','p')
-    AND relation.relname <> 'ai_global_usage'
+    AND relation.relname NOT IN ('ai_global_usage','deletion_ledger_checkpoint')
     AND NOT EXISTS (
       SELECT 1 FROM pg_attribute attribute
       WHERE attribute.attrelid = relation.oid
@@ -292,7 +292,7 @@ BEGIN
   JOIN pg_namespace namespace ON namespace.oid = relation.relnamespace
   WHERE namespace.nspname = 'orbit'
     AND relation.relkind IN ('r','p')
-    AND relation.relname <> 'ai_global_usage'
+    AND relation.relname NOT IN ('ai_global_usage','deletion_ledger_checkpoint')
     AND (
       NOT EXISTS (
         SELECT 1 FROM pg_policies policy
@@ -314,6 +314,33 @@ BEGIN
     FROM pg_class
     WHERE oid = 'orbit.ai_global_usage'::regclass
   ), 'ai_global_usage is global service-control state, not tenant data';
+
+
+  SELECT count(*) INTO v_count
+  FROM pg_class relation
+  JOIN pg_namespace namespace ON namespace.oid = relation.relnamespace
+  WHERE namespace.nspname = 'orbit'
+    AND relation.relname = 'deletion_ledger_checkpoint'
+    AND relation.relkind IN ('r','p');
+  ASSERT v_count = 1, 'The worker online deletion-ledger checkpoint table must exist exactly once';
+
+  ASSERT (
+    SELECT relation.relowner = 'orbit_owner'::regrole
+       AND NOT relation.relrowsecurity
+       AND NOT relation.relforcerowsecurity
+    FROM pg_class relation
+    WHERE relation.oid = 'orbit.deletion_ledger_checkpoint'::regclass
+  ), 'The global worker checkpoint must remain owner-controlled system state, not tenant data';
+  ASSERT has_table_privilege('orbit_worker','orbit.deletion_ledger_checkpoint','SELECT')
+     AND has_column_privilege('orbit_worker','orbit.deletion_ledger_checkpoint','committed_sequence','UPDATE')
+     AND has_column_privilege('orbit_worker','orbit.deletion_ledger_checkpoint','last_digest','UPDATE'),
+    'Only the worker requires read/update access to the online checkpoint';
+  ASSERT NOT has_table_privilege('orbit_api','orbit.deletion_ledger_checkpoint','SELECT')
+     AND NOT has_table_privilege('orbit_api','orbit.deletion_ledger_checkpoint','UPDATE'),
+    'API must not read or modify the worker checkpoint';
+  ASSERT NOT has_table_privilege('orbit_auth','orbit.deletion_ledger_checkpoint','SELECT')
+     AND NOT has_table_privilege('orbit_queue','orbit.deletion_ledger_checkpoint','SELECT'),
+    'Auth and queue runtimes must not read worker checkpoint state';
 
   ASSERT has_schema_privilege('orbit_api', 'orbit', 'USAGE'),
     'API runtime must use the application schema';

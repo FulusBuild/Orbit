@@ -359,38 +359,70 @@ export class S3DeletionLedger {
     throw new StorageError("io_error");
   }
 
-  async listDeletionIntents(afterSequence = 0): Promise<DeletionIntent[]> {
+  /**
+   * Lists and verifies the suffix after a worker-owned, transactionally
+   * committed checkpoint. With the default zero checkpoint this verifies the
+   * complete ledger from genesis; restore readers must always use that mode.
+   */
+  async listDeletionIntents(
+    afterSequence = 0,
+    previousDigest = "0".repeat(64),
+  ): Promise<DeletionIntent[]> {
     const head = await this.readJson<LedgerHead>("head.json");
     if (!head) throw new StorageError("io_error");
     const validated = assertHead(head.value);
     if (validated.pending) throw new StorageError("io_error");
-    if (!Number.isSafeInteger(afterSequence) || afterSequence < 0 ||
-        afterSequence > validated.committedSequence) {
+    if (
+      !Number.isSafeInteger(afterSequence) ||
+      afterSequence < 0 ||
+      afterSequence > validated.committedSequence ||
+      !/^[a-f0-9]{64}$/u.test(previousDigest) ||
+      (afterSequence === 0 && previousDigest !== "0".repeat(64))
+    ) {
       throw new StorageError("io_error");
     }
 
     const events: DeletionIntent[] = [];
     const seenUserIds = new Set<string>();
     const seenEventIds = new Set<string>();
-    let previousDigest = "0".repeat(64);
-    for (let sequence = 1; sequence <= validated.committedSequence; sequence += 1) {
+    let verifiedDigest = previousDigest;
+    for (
+      let sequence = afterSequence + 1;
+      sequence <= validated.committedSequence;
+      sequence += 1
+    ) {
       const stored = await this.readJson<DeletionIntent>(eventKey(sequence));
       if (!stored) throw new StorageError("io_error");
       const event = verifyIntent(stored.value, this.integrityKey, this.namespace);
       if (
         event.sequence !== sequence ||
-        event.previousDigest !== previousDigest ||
+        event.previousDigest !== verifiedDigest ||
         seenUserIds.has(event.userId) ||
         seenEventIds.has(event.eventId)
       ) {
         throw new StorageError("io_error");
       }
+
+      // Verify the immutable owner index as well. This catches a duplicate
+      // owner even when its first event predates the online checkpoint.
+      const index = await this.readJson<UserIndex>(userIndexKey(event.userId));
+      if (
+        !index ||
+        index.value.schemaVersion !== 1 ||
+        index.value.userId !== event.userId ||
+        index.value.eventId !== event.eventId ||
+        index.value.sequence !== event.sequence ||
+        index.value.digest !== event.digest
+      ) {
+        throw new StorageError("io_error");
+      }
+
       seenUserIds.add(event.userId);
       seenEventIds.add(event.eventId);
-      previousDigest = event.digest;
-      if (sequence > afterSequence) events.push(event);
+      verifiedDigest = event.digest;
+      events.push(event);
     }
-    if (previousDigest !== validated.lastDigest) throw new StorageError("io_error");
+    if (verifiedDigest !== validated.lastDigest) throw new StorageError("io_error");
     return events;
   }
 }
