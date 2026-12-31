@@ -145,6 +145,7 @@ test("S3 account purge paginates versions under only the target owner prefix", a
     const deleted: string[] = [];
     const pageRequests: URL[] = [];
     let verificationRead = false;
+    let initialPageRead = 0;
     const fetchImpl: typeof fetch = async (input, init) => {
       const details = requestDetails(input, init);
       const url = details.url;
@@ -152,6 +153,11 @@ test("S3 account purge paginates versions under only the target owner prefix", a
       if (details.method === "GET" && url.searchParams.has("versions")) {
         pageRequests.push(url);
         if (!url.searchParams.has("key-marker")) {
+          initialPageRead += 1;
+          if (initialPageRead > 1) {
+            verificationRead = true;
+            return response("<ListVersionsResult><IsTruncated>false</IsTruncated></ListVersionsResult>");
+          }
           const pageOne = "<ListVersionsResult>" +
             "<Version><Key>" + userId + "%2F" + sourceId + ".txt</Key><VersionId>v1</VersionId></Version>" +
             "<IsTruncated>true</IsTruncated>" +
