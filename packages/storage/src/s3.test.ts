@@ -155,7 +155,7 @@ test("S3 account purge paginates versions under only the target owner prefix", a
       const url = details.url;
       if (details.method === "GET" && url.searchParams.get("list-type") === "2") {
         assert.equal(url.searchParams.get("prefix"), `_orbit/deleting/${userId}`);
-        return response("<ListBucketResult><Contents><Key>_orbit/deleting/${userId}</Key></Contents></ListBucketResult>");
+        return response("<ListBucketResult><Contents><Key>_orbit/deleting/" + userId + "</Key></Contents></ListBucketResult>");
       }
       if (details.method === "GET" && url.searchParams.has("versions")) {
         pageRequests.push(url);
