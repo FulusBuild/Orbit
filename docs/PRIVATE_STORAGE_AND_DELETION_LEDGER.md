@@ -101,7 +101,7 @@ The restore runbook must also account for new deletion intents arriving while re
 ## 4. Deployment and verification checklist
 
 - [ ] Approve database and object backup frequency, retention, RPO/RTO, encryption, regions, legal-hold handling and secure expiry.
-- [ ] Set ledger COMPLIANCE retention to at least the maximum restorable backup age; document the irreversible setting and test it in a non-production AWS account first.
+- [ ] Approve `maximum_restorable_backup_age_days` and set `deletion_ledger_retention_days` to at least that value; Terraform now blocks a plan/apply when ledger retention is shorter. Document the irreversible setting and test it in a non-production AWS account first.
 - [ ] Provision the private data bucket, customer-managed KMS key, bucket policy and separate API/worker IAM roles.
 - [ ] Provision the deletion-ledger bucket in the separate security/backup account, Object Lock and reader/writer IAM roles.
 - [ ] Deploy API and worker with their separate task roles and set `ORBIT_STORAGE_DRIVER=s3`, `ORBIT_S3_BUCKET`, `ORBIT_S3_REGION` and `ORBIT_S3_KMS_KEY_ID`.
