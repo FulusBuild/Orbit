@@ -407,13 +407,12 @@ export default function HomePage() {
     setImportStatus(null);
     setActiveImportId(null);
 
-    const fingerprint = JSON.stringify({
-      title: importTitle.trim() || "Pasted text",
-      text: importText.trim(),
-    });
-    const idempotencyKey = getPendingIdempotencyKey(pendingTextImportKeysRef.current, fingerprint);
-
     try {
+      const fingerprint = JSON.stringify({
+        title: importTitle.trim() || "Pasted text",
+        text: importText.trim(),
+      });
+      const idempotencyKey = getPendingIdempotencyKey(pendingTextImportKeysRef.current, fingerprint);
       const response = await fetch(API_URL + "/v1/imports/text", {
         method: "POST",
         credentials: "include",
@@ -459,10 +458,9 @@ export default function HomePage() {
     setImportStatus(null);
     setActiveImportId(null);
 
-    const fingerprint = await fileImportFingerprint(selectedFile);
-    const idempotencyKey = getPendingIdempotencyKey(pendingFileImportKeysRef.current, fingerprint);
-
     try {
+      const fingerprint = await fileImportFingerprint(selectedFile);
+      const idempotencyKey = getPendingIdempotencyKey(pendingFileImportKeysRef.current, fingerprint);
       const form = new FormData();
       form.append("file", selectedFile);
       const response = await fetch(API_URL + "/v1/imports/file", {
@@ -711,16 +709,15 @@ export default function HomePage() {
     setNotice("");
     setActiveExportId(null);
     setActiveExportStatus(null);
-    const normalizedMemoryIds = selectedOnly
-      ? [...new Set(selectedMemoryIds)].sort()
-      : undefined;
-    const fingerprint = JSON.stringify({
-      format: exportFormat,
-      selection: normalizedMemoryIds ? { mode: "selected", memoryIds: normalizedMemoryIds } : { mode: "all_confirmed" },
-    });
-    const idempotencyKey = getPendingIdempotencyKey(pendingExportKeysRef.current, fingerprint);
-
     try {
+      const normalizedMemoryIds = selectedOnly
+        ? [...new Set(selectedMemoryIds)].sort()
+        : undefined;
+      const fingerprint = JSON.stringify({
+        format: exportFormat,
+        selection: normalizedMemoryIds ? { mode: "selected", memoryIds: normalizedMemoryIds } : { mode: "all_confirmed" },
+      });
+      const idempotencyKey = getPendingIdempotencyKey(pendingExportKeysRef.current, fingerprint);
       const response = await fetch(API_URL + "/v1/exports", {
         method: "POST",
         credentials: "include",
