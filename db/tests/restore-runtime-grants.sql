@@ -55,10 +55,68 @@ BEGIN
 END
 $restore_role_contract$;
 
--- Exercise the SECURITY DEFINER cleanup using the restore identity. The
--- missing UUID is intentional: this proves the function can compare the
--- ledger UUID to Better Auth's string ID column without requiring a fixture.
+-- Create a minimal Better Auth user using the actual generated authn.user
+-- column metadata. The ID type comes from the Better Auth migration, not an
+-- assumption in this test.
+DO $auth_fixture$
+DECLARE
+  fixture_id uuid := 'f4000000-0000-4000-8000-000000000001';
+  column_row record;
+  column_names text[] := ARRAY[]::text[];
+  value_expressions text[] := ARRAY[]::text[];
+  normalized_name text;
+  value_expression text;
+BEGIN
+  FOR column_row IN
+    SELECT column_name, data_type, is_nullable, column_default
+    FROM information_schema.columns
+    WHERE table_schema = 'authn' AND table_name = 'user'
+    ORDER BY ordinal_position
+  LOOP
+    normalized_name := lower(replace(column_row.column_name, '_', ''));
+    value_expression := NULL;
+
+    IF normalized_name = 'id' THEN
+      ASSERT column_row.data_type = 'uuid',
+        'Better Auth user IDs must remain UUID-compatible with the deletion ledger';
+      value_expression := format('%L::uuid', fixture_id);
+    ELSIF column_row.column_default IS NOT NULL OR column_row.is_nullable = 'YES' THEN
+      CONTINUE;
+    ELSIF normalized_name = 'name' THEN
+      value_expression := quote_literal('ORBIT restore fixture');
+    ELSIF normalized_name = 'email' THEN
+      value_expression := quote_literal('orbit-restore-fixture@example.invalid');
+    ELSIF normalized_name = 'emailverified' THEN
+      value_expression := 'false';
+    ELSIF column_row.data_type LIKE 'timestamp%' THEN
+      value_expression := 'now()';
+    ELSIF column_row.data_type = 'boolean' THEN
+      value_expression := 'false';
+    ELSIF column_row.data_type IN ('text', 'character varying', 'character') THEN
+      value_expression := quote_literal('restore-fixture');
+    ELSE
+      RAISE EXCEPTION 'Unsupported required authn.user column: % (%)',
+        column_row.column_name, column_row.data_type;
+    END IF;
+
+    column_names := array_append(column_names, quote_ident(column_row.column_name));
+    value_expressions := array_append(value_expressions, value_expression);
+  END LOOP;
+
+  ASSERT array_length(column_names, 1) > 0,
+    'Better Auth user schema must exist and expose required columns';
+  EXECUTE format(
+    'INSERT INTO authn."user" (%s) VALUES (%s)',
+    array_to_string(column_names, ', '),
+    array_to_string(value_expressions, ', ')
+  );
+  INSERT INTO orbit.users(id) VALUES (fixture_id);
+END
+$auth_fixture$;
+
+-- Execute the actual restricted cleanup path under the restore identity.
 SET ROLE orbit_restore_worker;
+SELECT set_config('orbit.user_id', 'f4000000-0000-4000-8000-000000000001', true);
 DO $auth_cleanup$
 DECLARE
   deleted boolean;
@@ -66,10 +124,41 @@ BEGIN
   deleted := orbit.delete_auth_user_for_ledger(
     'f4000000-0000-4000-8000-000000000001'::uuid
   );
-  ASSERT deleted IS FALSE,
-    'auth cleanup should return false when the Better Auth user is already absent';
+  ASSERT deleted IS TRUE,
+    'auth cleanup must delete the Better Auth identity through the SECURITY DEFINER function';
 END
 $auth_cleanup$;
+DELETE FROM orbit.users WHERE id = orbit.current_user_id();
+RESET ROLE;
+
+DO $verify_auth_cleanup$
+BEGIN
+  ASSERT NOT EXISTS (
+    SELECT 1 FROM authn."user"
+    WHERE id = 'f4000000-0000-4000-8000-000000000001'::uuid
+  ), 'restore auth cleanup must remove the Better Auth identity';
+  ASSERT NOT EXISTS (
+    SELECT 1 FROM orbit.users
+    WHERE id = 'f4000000-0000-4000-8000-000000000001'::uuid
+  ), 'restore worker must delete the owner row under inherited RLS';
+END
+$verify_auth_cleanup$;
+
+-- Execute the same active/archived queue purge SQL as the restore runner under
+-- the dedicated queue identity. No fixture jobs are needed to validate the
+-- column, schema and DELETE privileges for the user-data predicate.
+SET ROLE orbit_restore_queue;
+DELETE FROM pgboss.job
+WHERE data->>'userId' = 'f4000000-0000-4000-8000-000000000001';
+DO $archive_cleanup$
+BEGIN
+  IF to_regclass('pgboss.archive') IS NOT NULL THEN
+    EXECUTE
+      'DELETE FROM pgboss.archive WHERE data->>''userId'' = $1'
+      USING 'f4000000-0000-4000-8000-000000000001';
+  END IF;
+END
+$archive_cleanup$;
 RESET ROLE;
 
 -- Prove inherited RLS policy applicability, not just table-level grants.
