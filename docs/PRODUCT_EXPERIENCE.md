@@ -77,7 +77,7 @@ On narrow screens use a compact, persistent navigation pattern with labels. Do n
 
 ## Memory presentation
 
-Use readable cards or list rows, not dense tables. Show the memory first, category and review state second, source access nearby. Distinguish candidate from confirmed memories visually and textually. Make editing and deletion predictable.
+Use readable cards or list rows, not dense tables. Show the memory first, category and review state second, source access nearby. Distinguish candidate, confirmed and rejected decisions visually and textually. Keep original origin separate from the later 'Edited by you' signal: an edit must not silently change a candidate into confirmed context. Rejected decisions remain visible to the owner and may be explicitly confirmed again. Make editing and deletion predictable.\n\nWhen a source or import is deleted, explain that its original material and source links are removed. Remove only unreviewed, unedited candidate memories that depend solely on the deleted source; retain rejected decisions, confirmed memories and user-edited context without stale source links.
 
 Suggested starter categories: Personal, Preferences, Goals, Knowledge, Decisions, Projects and Relationships. Categories are optional organisation aids, not required fields in the user's workflow.
 
