@@ -549,7 +549,7 @@ server.listen(${aiRelayPort}, "127.0.0.1");
     ORBIT_STORAGE_DIR: "/tmp/orbit-e2e-storage",
     PARSER_SANDBOX_URL: `http://${options.parserContainer}:8080`,
     PARSER_SANDBOX_AUTH_TOKEN: options.parserToken,
-    PARSER_SANDBOX_TIMEOUT_MS: "1000",
+    PARSER_SANDBOX_TIMEOUT_MS: String(options.parserTimeoutMs ?? 1000),
     AI_PROCESSING_ENABLED: "true",
     AI_API_BASE_URL: aiBaseUrl,
     AI_API_KEY: options.aiApiKey,
@@ -672,6 +672,102 @@ async function waitForParserContainer(containerName, timeoutMs = 20_000) {
     await delay(100);
   }
   throw new Error("The actual parser sandbox container did not recover to a healthy state.");
+}
+
+function startParserChildWatcher(containerName, markerPath) {
+  const parserScript = Buffer.from("parser-child.js", "utf8").toString("base64");
+  const requestPrefix = Buffer.from("orbit-parser-request-", "utf8").toString("base64");
+  const source = `import { readdir, readFile, writeFile } from "node:fs/promises";
+const parserName = Buffer.from("${parserScript}", "base64").toString("utf8");
+const requestName = Buffer.from("${requestPrefix}", "base64").toString("utf8");
+const marker = ${JSON.stringify(markerPath)};
+const deadline = Date.now() + 20_000;
+while (Date.now() < deadline) {
+  for (const pid of await readdir("/proc")) {
+    if (!/^[0-9]+$/u.test(pid)) continue;
+    try {
+      const command = await readFile("/proc/" + pid + "/cmdline", "utf8");
+      if (command.includes(parserName) && command.includes(requestName)) {
+        await writeFile(marker, pid, { mode: 0o600, flag: "wx" });
+        process.exit(0);
+      }
+    } catch {
+      // Processes may exit while /proc is being inspected.
+    }
+  }
+  await new Promise((resolve) => setTimeout(resolve, 5));
+}
+process.exit(2);
+`;
+  dockerCall(["exec", "-d", containerName, "node", "--input-type=module", "-e", source], 5_000);
+}
+
+async function waitForParserChildMarker(containerName, markerPath, timeoutMs = 20_000) {
+  const probe = `import { readFile } from "node:fs/promises";
+try {
+  const pid = (await readFile(${JSON.stringify(markerPath)}, "utf8")).trim();
+  if (/^[0-9]+$/u.test(pid)) process.stdout.write(pid);
+  else process.exitCode = 1;
+} catch {
+  process.exitCode = 1;
+}
+`;
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    try {
+      const pid = dockerCall(["exec", containerName, "node", "--input-type=module", "-e", probe], 3_000);
+      if (/^[0-9]+$/u.test(pid)) return Number(pid);
+    } catch {
+      // The watcher is still waiting for the parser child to appear.
+    }
+    await delay(20);
+  }
+  throw new Error("The real parser sandbox did not start its isolated parser child.");
+}
+
+async function waitForParserIdle(containerName, timeoutMs = 20_000) {
+  const parserScript = Buffer.from("parser-child.js", "utf8").toString("base64");
+  const requestPrefix = Buffer.from("orbit-parser-request-", "utf8").toString("base64");
+  const probe = `import { readdir, readFile } from "node:fs/promises";
+const parserName = Buffer.from("${parserScript}", "base64").toString("utf8");
+const requestName = Buffer.from("${requestPrefix}", "base64").toString("utf8");
+let childActive = false;
+for (const pid of await readdir("/proc")) {
+  if (!/^[0-9]+$/u.test(pid)) continue;
+  try {
+    const command = await readFile("/proc/" + pid + "/cmdline", "utf8");
+    if (command.includes(parserName) && command.includes(requestName)) {
+      childActive = true;
+      break;
+    }
+  } catch {
+    // Processes may exit while /proc is being inspected.
+  }
+}
+const entries = await readdir("/tmp");
+const requestActive = entries.some((name) => name.startsWith(requestName));
+process.stdout.write(childActive || requestActive ? "BUSY" : "IDLE");
+`;
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    try {
+      const state = dockerCall(["exec", containerName, "node", "--input-type=module", "-e", probe], 3_000);
+      if (state === "IDLE") return;
+    } catch {
+      // Retry while the server is restarting or cleaning up a cancelled request.
+    }
+    await delay(50);
+  }
+  throw new Error("The real parser sandbox did not clean up its request directory and parser child.");
+}
+
+function buildSlowConversationFixture(marker) {
+  // The large ignored array makes JSON parsing observable, while the only
+  // extracted passage remains small enough to complete successfully.
+  return Buffer.from(JSON.stringify({
+    messages: [{ role: "user", content: marker }],
+    ignored: new Array(3_500_000).fill(0),
+  }), "utf8");
 }
 
 async function stopChild(child) {
@@ -1614,6 +1710,210 @@ try {
       recoveryAttemptId,
       (attempt) => attempt.status === "completed" && attempt.attemptCount === 1,
       "successful parser extraction after service recovery",
+    );
+
+    // Abrupt worker death while a real parser child is active must close the
+    // HTTP request, terminate the isolated child and leave a recoverable claim.
+    const restartMarker = `ORBIT E2E parser worker restart ${id}: restore the archive setting after worker recovery.`;
+    const restartMarkerPath = `/tmp/orbit-e2e-parser-child-restart-${id}.marker`;
+    dockerCall(["exec", parserContainerName, "rm", "-f", restartMarkerPath]);
+    startParserChildWatcher(parserContainerName, restartMarkerPath);
+    const restartUpload = await uploadFileRequest(
+      "actual-parser-worker-restart.json",
+      buildSlowConversationFixture(restartMarker),
+      secondLogin.cookie,
+      `orbit-real-parser-worker-restart-${id}`,
+    );
+    assert.equal(restartUpload.status, 202, "Could not queue the real-parser worker-restart fixture.");
+    const restartImportId = restartUpload.json?.import?.id;
+    assert.ok(typeof restartImportId === "string", "Worker-restart import returned no ID.");
+    const restartAttemptId = runPsql(
+      `SELECT id FROM orbit.processing_attempts WHERE import_id = ${sqlLiteral(restartImportId)} LIMIT 1`,
+    );
+    assert.ok(restartAttemptId, "Worker-restart import did not create a processing attempt.");
+    await waitForProcessingAttempt(
+      restartAttemptId,
+      (attempt) => attempt.status === "running" && attempt.errorCode === "SOURCE_PARSING",
+      "worker entering the real parser before an abrupt restart",
+    );
+    const parserChildPid = await waitForParserChildMarker(parserContainerName, restartMarkerPath);
+    assert.ok(parserChildPid > 0, "Parser child watcher returned an invalid process ID.");
+    dockerCall(["pause", parserContainerName]);
+    parserWasPaused = true;
+    runPsql(
+      `UPDATE orbit.processing_attempts
+       SET updated_at = now() - interval '16 minutes'
+       WHERE id = ${sqlLiteral(restartAttemptId)} AND status = 'running' AND claim_token IS NOT NULL`,
+    );
+    realParserWorker.kill("SIGKILL");
+    await new Promise((resolve, reject) => {
+      if (realParserWorker.exitCode !== null || realParserWorker.signalCode !== null) {
+        resolve();
+        return;
+      }
+      const timeout = setTimeout(() => reject(new Error("The killed real-parser worker container did not exit.")), 10_000);
+      realParserWorker.once("close", () => {
+        clearTimeout(timeout);
+        resolve();
+      });
+    });
+    assert.ok(
+      realParserWorker.exitCode !== null || realParserWorker.signalCode !== null,
+      "The real-parser worker container remained alive after SIGKILL.",
+    );
+    realParserWorker = null;
+    realParserWorkerOutput = "";
+
+    dockerCall(["unpause", parserContainerName]);
+    parserWasPaused = false;
+    await waitForParserContainer(parserContainerName);
+    await waitForParserIdle(parserContainerName);
+
+    realParserWorker = startRealSandboxWorker({
+      containerName: `orbit-e2e-real-parser-worker-restarted-${id}`,
+      parserContainer: parserContainerName,
+      parserNetwork: parserNetworkName,
+      parserToken: realParserToken,
+      storageRoot,
+      aiBaseUrl: aiProvider.baseUrl,
+      aiApiKey: aiProviderKey,
+      parserTimeoutMs: 10_000,
+    });
+    realParserWorker.stdout.setEncoding("utf8").on("data", (chunk) => { realParserWorkerOutput += chunk; });
+    realParserWorker.stderr.setEncoding("utf8").on("data", (chunk) => { realParserWorkerOutput += chunk; });
+    await waitForWorker(realParserWorker, () => realParserWorkerOutput);
+
+    const restartedProviderRequest = await aiProvider.waitForPassage(restartMarker);
+    const restartedCandidate = `ORBIT E2E recovered worker candidate ${id}: retain the archive setting.`;
+    aiProvider.respond(restartedProviderRequest.request, restartedCandidate);
+    const restartedAttempt = await waitForProcessingAttempt(
+      restartAttemptId,
+      (attempt) => attempt.status === "completed" && attempt.attemptCount === 2,
+      "durable parser attempt recovery after the worker process died",
+    );
+    assert.equal(restartedAttempt.errorCode, "", "Recovered parser extraction retained an error code.");
+    const restartedCandidateCount = Number(runPsql(
+      `SELECT count(*) FROM orbit.memories
+       WHERE user_id = ${sqlLiteral(secondMe.json.user.id)}::uuid
+         AND content = ${sqlLiteral(restartedCandidate)}
+         AND status = 'candidate'`,
+    ));
+    assert.equal(restartedCandidateCount, 1, "The replacement worker did not persist exactly one recovered candidate.");
+
+    // Delete a source while its actual parser child is active. The worker's
+    // database monitor must abort the private HTTP request and the parser
+    // service must remove the child and request-scoped temporary directory.
+    const sourceDeleteMarker = `ORBIT E2E actual parser source deletion ${id}: never process this after deletion.`;
+    const sourceDeleteMarkerPath = `/tmp/orbit-e2e-parser-child-delete-${id}.marker`;
+    dockerCall(["exec", parserContainerName, "rm", "-f", sourceDeleteMarkerPath]);
+    startParserChildWatcher(parserContainerName, sourceDeleteMarkerPath);
+    const sourceDeleteUpload = await uploadFileRequest(
+      "actual-parser-source-delete.json",
+      buildSlowConversationFixture(sourceDeleteMarker),
+      secondLogin.cookie,
+      `orbit-real-parser-source-delete-${id}`,
+    );
+    assert.equal(sourceDeleteUpload.status, 202, "Could not queue the actual-parser source-deletion fixture.");
+    const sourceDeleteImportId = sourceDeleteUpload.json?.import?.id;
+    assert.ok(typeof sourceDeleteImportId === "string", "Source-deletion import returned no ID.");
+    const sourceDeleteAttemptId = runPsql(
+      `SELECT id FROM orbit.processing_attempts WHERE import_id = ${sqlLiteral(sourceDeleteImportId)} LIMIT 1`,
+    );
+    const sourceDeleteSourceId = runPsql(
+      `SELECT id FROM orbit.sources WHERE import_id = ${sqlLiteral(sourceDeleteImportId)} LIMIT 1`,
+    );
+    assert.ok(sourceDeleteAttemptId && sourceDeleteSourceId, "Actual-parser source-deletion fixture is missing its attempt or source.");
+    await waitForProcessingAttempt(
+      sourceDeleteAttemptId,
+      (attempt) => attempt.status === "running" && attempt.errorCode === "SOURCE_PARSING",
+      "worker entering actual parsing before source deletion",
+    );
+    await waitForParserChildMarker(parserContainerName, sourceDeleteMarkerPath);
+    dockerCall(["pause", parserContainerName]);
+    parserWasPaused = true;
+    const sourceDeletedDuringParse = await apiRequest(`/v1/sources/${sourceDeleteSourceId}`, {
+      method: "DELETE",
+      cookie: secondLogin.cookie,
+    });
+    assert.equal(sourceDeletedDuringParse.status, 202, "Could not delete a source while its real parser child was active.");
+    const sourceDeleteCancelled = await waitForProcessingAttempt(
+      sourceDeleteAttemptId,
+      (attempt) => attempt.status === "cancelled" && attempt.attemptCount === 1,
+      "worker cancellation after deleting a source during real parsing",
+    );
+    assert.equal(sourceDeleteCancelled.errorCode, "SOURCE_DELETED");
+    await delay(750);
+    dockerCall(["unpause", parserContainerName]);
+    parserWasPaused = false;
+    await waitForParserContainer(parserContainerName);
+    await waitForParserIdle(parserContainerName);
+    assert.equal(
+      Number(runPsql(`SELECT count(*) FROM orbit.source_passages WHERE source_id = ${sqlLiteral(sourceDeleteSourceId)}::uuid`)),
+      0,
+      "The real parser persisted passages after its source was deleted.",
+    );
+    assert.equal(
+      aiProvider.countPassageRequests(sourceDeleteMarker),
+      0,
+      "The worker sent source text to the hosted AI provider after deleting the source during real parsing.",
+    );
+
+    // Consent revocation during a real parser child must trigger the same
+    // cancellation boundary even though the source itself remains present.
+    const consentDeleteMarker = `ORBIT E2E actual parser consent revocation ${id}: do not parse after consent is withdrawn.`;
+    const consentDeleteMarkerPath = `/tmp/orbit-e2e-parser-child-consent-${id}.marker`;
+    dockerCall(["exec", parserContainerName, "rm", "-f", consentDeleteMarkerPath]);
+    startParserChildWatcher(parserContainerName, consentDeleteMarkerPath);
+    const consentDeleteUpload = await uploadFileRequest(
+      "actual-parser-consent-revoke.json",
+      buildSlowConversationFixture(consentDeleteMarker),
+      secondLogin.cookie,
+      `orbit-real-parser-consent-revoke-${id}`,
+    );
+    assert.equal(consentDeleteUpload.status, 202, "Could not queue the actual-parser consent-revocation fixture.");
+    const consentDeleteImportId = consentDeleteUpload.json?.import?.id;
+    assert.ok(typeof consentDeleteImportId === "string", "Consent-revocation import returned no ID.");
+    const consentDeleteAttemptId = runPsql(
+      `SELECT id FROM orbit.processing_attempts WHERE import_id = ${sqlLiteral(consentDeleteImportId)} LIMIT 1`,
+    );
+    const consentDeleteSourceId = runPsql(
+      `SELECT id FROM orbit.sources WHERE import_id = ${sqlLiteral(consentDeleteImportId)} LIMIT 1`,
+    );
+    assert.ok(consentDeleteAttemptId && consentDeleteSourceId, "Actual-parser consent-revocation fixture is missing its attempt or source.");
+    await waitForProcessingAttempt(
+      consentDeleteAttemptId,
+      (attempt) => attempt.status === "running" && attempt.errorCode === "SOURCE_PARSING",
+      "worker entering actual parsing before consent revocation",
+    );
+    await waitForParserChildMarker(parserContainerName, consentDeleteMarkerPath);
+    dockerCall(["pause", parserContainerName]);
+    parserWasPaused = true;
+    const consentRevokedDuringParse = await apiRequest("/v1/ai-processing-consent", {
+      method: "DELETE",
+      cookie: secondLogin.cookie,
+    });
+    assert.equal(consentRevokedDuringParse.status, 200, "Could not revoke consent while the real parser child was active.");
+    assert.equal(consentRevokedDuringParse.json?.revoked, true, "Active consent was not revoked during real parsing.");
+    const consentDeleteCancelled = await waitForProcessingAttempt(
+      consentDeleteAttemptId,
+      (attempt) => attempt.status === "cancelled" && attempt.attemptCount === 1,
+      "worker cancellation after consent revocation during real parsing",
+    );
+    assert.equal(consentDeleteCancelled.errorCode, "AI_CONSENT_REVOKED");
+    await delay(750);
+    dockerCall(["unpause", parserContainerName]);
+    parserWasPaused = false;
+    await waitForParserContainer(parserContainerName);
+    await waitForParserIdle(parserContainerName);
+    assert.equal(
+      Number(runPsql(`SELECT count(*) FROM orbit.source_passages WHERE source_id = ${sqlLiteral(consentDeleteSourceId)}::uuid`)),
+      0,
+      "The real parser persisted passages after AI-processing consent was revoked.",
+    );
+    assert.equal(
+      aiProvider.countPassageRequests(consentDeleteMarker),
+      0,
+      "The worker sent source text to the hosted AI provider after consent was revoked during real parsing.",
     );
   } finally {
     if (parserWasPaused) {
