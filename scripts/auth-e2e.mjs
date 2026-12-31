@@ -431,6 +431,46 @@ try {
   });
   assert.equal(hostileOriginWrite.status, 403, "Memory writes accepted an untrusted origin.");
 
+  const hostileMemoryPatch = await apiRequest(`/v1/memories/${firstMemoryId}`, {
+    method: "PATCH",
+    body: { content: `${firstMemoryContent} attacker mutation` },
+    cookie: newLogin.cookie,
+    origin: "https://attacker.example",
+  });
+  assert.equal(hostileMemoryPatch.status, 403, "Memory updates accepted an untrusted origin.");
+
+  const hostileMemoryDelete = await apiRequest(`/v1/memories/${firstMemoryId}`, {
+    method: "DELETE",
+    cookie: newLogin.cookie,
+    origin: "https://attacker.example",
+  });
+  assert.equal(hostileMemoryDelete.status, 403, "Memory deletion accepted an untrusted origin.");
+
+  const originBulkCandidateId = runPsql(
+    `INSERT INTO orbit.memories
+       (user_id, content, category, origin, status, confidence, dedupe_key)
+     VALUES (
+       ${sqlLiteral(newMe.json.user.id)}::uuid,
+       ${sqlLiteral(`ORBIT E2E hostile bulk candidate ${id}`)},
+       'Projects',
+       'stated',
+       'candidate',
+       0.8,
+       decode(${sqlLiteral(id)}, 'hex')
+     )
+     RETURNING id`,
+  );
+  const hostileMemoryBulk = await apiRequest("/v1/memories/bulk", {
+    body: { ids: [originBulkCandidateId], action: "reject" },
+    cookie: newLogin.cookie,
+    origin: "https://attacker.example",
+  });
+  assert.equal(hostileMemoryBulk.status, 403, "Bulk memory decisions accepted an untrusted origin.");
+  const originBulkCandidateStatus = runPsql(
+    `SELECT status FROM orbit.memories WHERE id = ${sqlLiteral(originBulkCandidateId)}::uuid`,
+  );
+  assert.equal(originBulkCandidateStatus, "candidate", "A blocked bulk request changed memory state.");
+
   const updatedMemoryContent = `${firstMemoryContent} after review`;
   const updatedMemory = await apiRequest(`/v1/memories/${firstMemoryId}`, {
     method: "PATCH",
