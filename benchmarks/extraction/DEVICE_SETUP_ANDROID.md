@@ -1,4 +1,6 @@
-# First device benchmark: Android + Termux
+# Historical device benchmark: Android + Termux
+
+> **Parked experiment — not part of active V1 work.** This procedure is retained only as a reproducibility record for the earlier local-model exploration. Do not download a model, prepare a private corpus or run this benchmark as part of normal ORBIT development. The active product uses a hosted AI provider through the provider-neutral adapter; see [the benchmark status](README.md) and [current product decisions](../../docs/DECISIONS.md).
 
 This is an experiment, not a production model decision. The initial candidate is Liquid AI **LFM2.5-1.2B-Instruct-GGUF, Q4_K_M**. The official GGUF is listed at about 731 MB, and the publisher recommends LFM2.5 for on-device use and data extraction. It is licensed under the LFM Open License, which includes a commercial-use revenue condition; reassess the licence before choosing it for ORBIT production.
 
