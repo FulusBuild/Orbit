@@ -14,9 +14,9 @@ data "aws_iam_policy_document" "kms" {
   }
 
   statement {
-    sid       = "AllowLedgerWorkloadsAndRestore"
-    effect    = "Allow"
-    actions   = [
+    sid    = "AllowLedgerWorkloads"
+    effect = "Allow"
+    actions = [
       "kms:Decrypt",
       "kms:Encrypt",
       "kms:GenerateDataKey",
@@ -26,7 +26,19 @@ data "aws_iam_policy_document" "kms" {
 
     principals {
       type        = "AWS"
-      identifiers = [var.api_role_arn, var.worker_role_arn, var.restore_role_arn]
+      identifiers = [var.api_role_arn, var.worker_role_arn]
+    }
+  }
+
+  statement {
+    sid       = "AllowRestoreLedgerDecryptOnly"
+    effect    = "Allow"
+    actions   = ["kms:Decrypt", "kms:DescribeKey"]
+    resources = ["*"]
+
+    principals {
+      type        = "AWS"
+      identifiers = [var.restore_role_arn]
     }
   }
 }
