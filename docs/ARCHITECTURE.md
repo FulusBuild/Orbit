@@ -59,7 +59,9 @@ Each stage is committed once per import, chunk, extractor version and stage. Ret
 
 ## 4. Memory model and review
 
-Store content, category, origin, confidence, review status, timestamps, deterministic dedupe key and source provenance. Origin values are `stated`, `inferred`, `user_written`; review statuses are `candidate`, `confirmed`, `rejected`, `deleted`. They are independent fields.
+Store content, canonical category, origin, confidence, review status, timestamps, deterministic dedupe key and source provenance. Origin values are `stated`, `inferred`, `user_written`; review statuses are `candidate`, `confirmed`, `rejected`, `deleted`. They are independent fields.
+
+`user_edited_at` records the latest user change to memory content/category without rewriting the original origin. `last_verified_at` records explicit user confirmation, not arbitrary edits. These fields must remain semantically separate: an edit must not be represented as verification, and an extracted statement must not become `user_written` merely because the user curated it.
 
 Exact duplicates are blocked by database-enforced deterministic keys. Use `pg_trgm` to suggest near-duplicates for user review. Do not silently merge. V1 supports manually marking and resolving conflicts; the system must not decide which conflicting fact is true.
 
@@ -67,7 +69,7 @@ Use PostgreSQL full-text search for memory search. No embeddings or pgvector in 
 
 ## 5. Export
 
-Generate Markdown and JSON context packs asynchronously. Only confirmed memories are eligible, including confirmed user-written memories. Enforce this in both API and worker. Export requests require an idempotency key and request hash; reusing a key with a different request must fail. Generated files are private and downloads use short-lived access capabilities.
+Generate Markdown and JSON context packs asynchronously. Only confirmed memories are eligible, including confirmed user-written memories. Enforce this in both API and worker. JSON is serialized through the shared `@orbit/context` contract and validated against the versioned Portable Context Format V1 runtime schema; the public JSON Schema is `schemas/portable-context-v1.schema.json`. It carries stable memory IDs, canonical category, origin, review state, confidence, timestamps, source references and selected relationships, but not raw source text or persistence-specific fields. Markdown remains a human-readable document. Export requests require an idempotency key and request hash; reusing a key with a different request must fail. Generated files are private and downloads use short-lived access capabilities.
 
 ## 6. Deletion and retention
 
@@ -75,7 +77,7 @@ Deletion is a lifecycle operation, not only a row delete.
 
 - Memory: remove active content and source links, exclude it from search/export, retain a minimal suppression tombstone.
 - Rejection: preserve the review decision and suppress re-extraction; do not treat it as deletion.
-- Source: purge original file, parsed text, passages/excerpts, metadata and links. Memories with other independent support may remain. A memory supported only by the deleted source is removed unless it was manually written and the user elects to retain it.
+- Source: purge original file, parsed text, passages/excerpts, metadata and links. Unreviewed, unedited extracted memories supported only by the deleted source are removed. Confirmed or user-edited extracted memories and user-written memories survive as context, but their source links are removed when the source is purged; the system must not leave dangling references or imply the deleted evidence remains inspectable.
 - Import: remove associated source material and pending work.
 - Export: revoke access and purge generated output.
 - Account: revoke sessions, block new work, invalidate jobs and purge active data/files.
@@ -133,7 +135,7 @@ Never trust a client-supplied user ID or scope. Enforce authorization server-sid
 
 ### 11.3 Portability and format
 
-The portable format should be versioned, documented and independent of a particular AI provider or application. It should preserve stable identifiers where appropriate, content, category/type, provenance, timestamps, review/trust status and relevant relationships without leaking internal database details. Define compatibility and migration rules before publishing a stable contract. Existing Markdown and JSON exports are useful user exports but are not yet a complete integration protocol.
+The portable format should be versioned, documented and independent of a particular AI provider or application. It should preserve stable identifiers where appropriate, content, category/type, provenance, timestamps, review/trust status and relevant relationships without leaking internal database details. Define compatibility and migration rules before publishing a stable contract. The JSON export now implements Portable Context Format V1 as a versioned user-controlled snapshot. It is a portable data contract, not a live integration protocol: no external client authentication, delegated access, import contract, incremental synchronization or write-back is implemented.
 
 ### 11.4 Trust and lifecycle
 
