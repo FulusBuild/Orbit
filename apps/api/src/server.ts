@@ -111,10 +111,15 @@ app.setNotFoundHandler((_request, reply) => {
   return reply.code(404).send({ error: "This ORBIT endpoint does not exist." });
 });
 
-app.setErrorHandler((error, request, reply) => {
+app.setErrorHandler((error: unknown, request, reply) => {
   request.log.error({ code: "UNHANDLED_API_ERROR" }, "An API request failed.");
-  const status = error.statusCode && error.statusCode >= 400 && error.statusCode < 500
-    ? error.statusCode
+  const statusCode =
+    typeof error === "object" && error !== null && "statusCode" in error &&
+    typeof error.statusCode === "number"
+      ? error.statusCode
+      : undefined;
+  const status = statusCode && statusCode >= 400 && statusCode < 500
+    ? statusCode
     : 500;
   return reply.code(status).send({
     error: status === 500 ? "Something went wrong. Please try again." : "The request could not be processed.",
