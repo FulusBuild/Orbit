@@ -132,6 +132,15 @@ END $rls_guard$;
 SELECT set_config('orbit.user_id','00000000-0000-4000-8000-00000000000a',true);
 UPDATE orbit.memories SET status = 'rejected'
 WHERE content = 'private preference';
+DO $rejection_tombstone_assert$
+DECLARE n integer;
+BEGIN
+  SELECT count(*) INTO n
+  FROM orbit.memory_tombstones
+  WHERE user_id = '00000000-0000-4000-8000-00000000000a'
+    AND dedupe_key = decode('01','hex');
+  ASSERT n = 1, 'rejecting a memory did not create a suppression tombstone';
+END $rejection_tombstone_assert$;
 INSERT INTO orbit.memories(user_id,content,origin,status,dedupe_key)
   VALUES (orbit.current_user_id(),'private preference','stated','candidate',decode('01','hex'));
 DO $$
