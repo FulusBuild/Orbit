@@ -152,6 +152,7 @@ async function apiRequest(path, options = {}) {
     ...(options.ip ? { "x-forwarded-for": options.ip } : {}),
     ...(options.cookie ? { Cookie: options.cookie } : {}),
     ...(options.body !== undefined ? { "Content-Type": "application/json" } : {}),
+    ...(options.headers ?? {}),
   };
   const response = await fetch(`${apiBase}${path}`, {
     method: options.method ?? (options.body === undefined ? "GET" : "POST"),
@@ -612,6 +613,104 @@ try {
     cookie: newLogin.cookie,
   });
   assert.equal(deletedImport.status, 202, "The owner could not delete their imported file.");
+
+  // Verify pasted-text imports, source provenance, idempotency and consent revocation.
+  const pastedText = `ORBIT E2E pasted text ${id}. This sentence is retained as source provenance.`;
+  const textImportKey = `orbit-text-import-${id}`;
+  const textImport = await apiRequest("/v1/imports/text", {
+    body: { title: "ORBIT E2E notes", text: pastedText, confirmAiProcessing: true },
+    cookie: newLogin.cookie,
+    headers: { "Idempotency-Key": textImportKey },
+  });
+  assert.equal(textImport.status, 202, `Pasted-text import failed: ${textImport.text.slice(0, 400)}`);
+  const textImportId = textImport.json?.import?.id;
+  assert.ok(typeof textImportId === "string", "Pasted-text import returned no import ID.");
+
+  const duplicateTextImport = await apiRequest("/v1/imports/text", {
+    body: { title: "ORBIT E2E notes", text: pastedText, confirmAiProcessing: true },
+    cookie: newLogin.cookie,
+    headers: { "Idempotency-Key": textImportKey },
+  });
+  assert.equal(duplicateTextImport.status, 200, "An identical pasted-text retry was not idempotent.");
+  assert.equal(duplicateTextImport.json?.import?.id, textImportId, "Pasted-text retry created a second import.");
+
+  const conflictingTextImport = await apiRequest("/v1/imports/text", {
+    body: { title: "ORBIT E2E notes", text: pastedText + " changed", confirmAiProcessing: true },
+    cookie: newLogin.cookie,
+    headers: { "Idempotency-Key": textImportKey },
+  });
+  assert.equal(conflictingTextImport.status, 409, "Different pasted text reused an idempotency key.");
+
+  const unconsentedTextImport = await apiRequest("/v1/imports/text", {
+    body: { title: "No consent", text: "This should not be processed.", confirmAiProcessing: false },
+    cookie: newLogin.cookie,
+    headers: { "Idempotency-Key": `orbit-text-no-consent-${id}` },
+  });
+  assert.equal(unconsentedTextImport.status, 400, "Pasted-text import accepted missing AI-processing consent.");
+
+  const hostileTextImport = await apiRequest("/v1/imports/text", {
+    body: { title: "Hostile origin", text: "This request should be rejected.", confirmAiProcessing: true },
+    cookie: newLogin.cookie,
+    origin: "https://attacker.example",
+    headers: { "Idempotency-Key": `orbit-text-hostile-origin-${id}` },
+  });
+  assert.equal(hostileTextImport.status, 403, "Pasted-text import accepted an untrusted origin.");
+
+  const sourceAndPassage = runPsql(
+    `SELECT s.id || ':' || p.id
+     FROM orbit.sources s
+     JOIN orbit.source_passages p ON p.source_id = s.id AND p.user_id = s.user_id
+     WHERE s.user_id = ${sqlLiteral(newMe.json.user.id)}
+       AND s.import_id = ${sqlLiteral(textImportId)}
+     ORDER BY p.id LIMIT 1`,
+  );
+  const [textSourceId, textPassageId] = sourceAndPassage.split(":");
+  assert.ok(textSourceId && textPassageId, "Pasted text did not produce a source passage.");
+  const passageView = await apiRequest(
+    `/v1/sources/${textSourceId}/passages/${textPassageId}`,
+    { cookie: newLogin.cookie },
+  );
+  assert.equal(passageView.status, 200, "The owner could not inspect the pasted-text source passage.");
+  assert.ok(passageView.json?.source?.text_excerpt?.includes(pastedText), "Source inspection did not return the original pasted text.");
+
+  const textImportList = await apiRequest("/v1/imports", { cookie: newLogin.cookie });
+  assert.ok(
+    textImportList.json?.imports?.some((item) => item.id === textImportId && item.sourceCount === 1),
+    "The import history did not include the pasted-text import.",
+  );
+
+  const deletedTextImport = await apiRequest(`/v1/imports/${textImportId}`, {
+    method: "DELETE",
+    cookie: newLogin.cookie,
+  });
+  assert.equal(deletedTextImport.status, 202, "Pasted-text import deletion failed.");
+  const deletedTextImportRead = await apiRequest(`/v1/imports/${textImportId}`, { cookie: newLogin.cookie });
+  assert.equal(deletedTextImportRead.status, 404, "Deleted pasted text remained in import history.");
+  const remainingTextSources = Number(runPsql(
+    `SELECT count(*) FROM orbit.sources WHERE import_id = ${sqlLiteral(textImportId)}`,
+  ));
+  assert.equal(remainingTextSources, 0, "Deleting pasted text left source rows behind.");
+
+  const pendingText = `ORBIT E2E consent revocation ${id}. This import must not reach the AI provider.`;
+  const pendingTextImport = await apiRequest("/v1/imports/text", {
+    body: { title: "Consent revocation test", text: pendingText, confirmAiProcessing: true },
+    cookie: newLogin.cookie,
+    headers: { "Idempotency-Key": `orbit-consent-revoke-${id}` },
+  });
+  assert.equal(pendingTextImport.status, 202, "Could not create a queued import for the consent-revocation test.");
+  const pendingTextImportId = pendingTextImport.json?.import?.id;
+  const consentRevoked = await apiRequest("/v1/ai-processing-consent", {
+    method: "DELETE",
+    cookie: newLogin.cookie,
+  });
+  assert.equal(consentRevoked.status, 200, "AI-processing consent revocation failed.");
+  assert.equal(consentRevoked.json?.revoked, true, "The existing AI-processing consent was not revoked.");
+  const pendingImportState = await apiRequest(`/v1/imports/${pendingTextImportId}`, { cookie: newLogin.cookie });
+  assert.equal(pendingImportState.json?.import?.status, "failed", "Consent revocation did not stop the pending import.");
+  const pendingAttemptStatus = runPsql(
+    `SELECT status FROM orbit.processing_attempts WHERE import_id = ${sqlLiteral(pendingTextImportId)} LIMIT 1`,
+  );
+  assert.equal(pendingAttemptStatus, "cancelled", "Consent revocation left the pending extraction attempt active.");
 
   // Simulate an abrupt worker exit after it claimed the file-purge records.
   const expectedPurgeCount = Number(runPsql(
