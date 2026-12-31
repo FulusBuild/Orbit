@@ -40,7 +40,7 @@ async function runParser(extension: string, content: string | Buffer) {
     const filePath = join(directory, "fixture." + extension);
     await writeFile(filePath, content, "utf8");
     const result = spawnSync(process.execPath, [
-      "--max-old-space-size=192",
+      "--max-old-space-size=384",
       "--import",
       "tsx",
       parserPath,
