@@ -1721,6 +1721,7 @@ try {
     );
   }
 
+  process.stdout.write("ORBIT E2E checkpoint: authentication, memory ownership, upload validation and source-purge setup passed.\\n");
   // Acceptance journey for a brand-new person: sign up, understand the hosted-AI
   // disclosure, paste information, review an AI suggestion, inspect its source,
   // confirm it, find it, export it, and remove the exported/source information.
@@ -2007,6 +2008,7 @@ try {
     "Deleting import history erased context that the user had explicitly confirmed.",
   );
 
+  process.stdout.write("ORBIT E2E checkpoint: first-use signup, import, review, search, export and source-deletion journey passed.\\n");
   // Exercise the real worker process against the actual isolated parser container.
   // The ordinary host worker is paused so it cannot consume these queue deliveries
   // through the controlled HTTP stub.
@@ -2387,6 +2389,7 @@ try {
     await waitForParserContainer(parserContainerName);
   }
 
+  process.stdout.write("ORBIT E2E checkpoint: real parser-container success, timeout, unavailable-service and worker-restart cases passed.\\n");
   // Deleting a file while the isolated parser is processing it must cancel
   // the worker's HTTP request before any passages reach the AI provider.
   const parserCancellationMarker = `ORBIT E2E in-flight parser cancellation ${id}: do not extract after deletion.`;
@@ -2952,6 +2955,7 @@ try {
   );
   assert.equal(consentCancelledImportState.json?.import?.status, "failed", "The import remained active after AI-processing consent was revoked.");
 
+  process.stdout.write("ORBIT E2E checkpoint: parser cancellation, source deletion and AI-consent revocation cases passed.\\n");
   // Confirmed-only export generation, request idempotency, private downloads
   // and asynchronous file deletion are exercised with the real worker.
   const exportMemoryContent = `ORBIT E2E confirmed export ${id}`;
@@ -3097,6 +3101,7 @@ try {
   const deletedExportDownload = await apiRequest(`/v1/exports/${exportId}/download`, { cookie: newLogin.cookie });
   assert.equal(deletedExportDownload.status, 404, "A deleted export remained downloadable.");
 
+  process.stdout.write("ORBIT E2E checkpoint: confirmed-only export, download ownership and asynchronous export purge passed.\\n");
   // Exercise password-confirmed account deletion while the real worker is online.
   const deletionEmail = `orbit-e2e-delete-${id}@example.test`;
   const deletionSignup = await apiRequest("/api/auth/sign-up/email", {
