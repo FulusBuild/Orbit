@@ -1,6 +1,5 @@
 import { createHash, createHmac } from "node:crypto";
-import type { PrivateFileStorage } from "./index.js";
-import { StorageError } from "./index.js";
+import { StorageError, type PrivateFileStorage } from "./contract.js";
 
 type AwsCredentials = {
   accessKeyId: string;
