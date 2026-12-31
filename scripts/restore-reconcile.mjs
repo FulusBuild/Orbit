@@ -4,6 +4,7 @@ import { Pool } from "pg";
 import { createPrivateFileStorage, S3DeletionLedger } from "@orbit/storage";
 import { verifyDatabaseIdentity, verifyRestoreBucketIdentity } from "./restore-target-verification.mjs";
 import { reconcileDeletionIntents } from "./restore-reconcile-core.mjs";
+import { resolveRestoreS3Mode } from "./restore-s3-configuration.mjs";
 
 loadDotEnv({ path: resolve(process.cwd(), ".env"), override: false });
 
@@ -132,6 +133,12 @@ async function main() {
     throw new Error("RESTORE_DATA_AND_LEDGER_BUCKETS_MUST_BE_DISTINCT");
   }
 
+  const restoreS3Mode = resolveRestoreS3Mode({
+    allowLocalS3: process.env.ORBIT_RESTORE_ALLOW_LOCAL_S3 === "true",
+    nodeEnv: process.env.NODE_ENV,
+    dataEndpoint: process.env.ORBIT_S3_ENDPOINT_URL,
+    ledgerEndpoint: process.env.ORBIT_DELETION_LEDGER_ENDPOINT_URL,
+  });
   const config = {
     manifestPath: required("ORBIT_RESTORE_MANIFEST_PATH"),
     backupId: required("ORBIT_RESTORE_BACKUP_ID"),
@@ -150,9 +157,9 @@ async function main() {
       clusterName: required("ORBIT_RESTORE_EXPECTED_QUEUE_CLUSTER_NAME"),
     },
     storageRegion: required("ORBIT_S3_REGION"),
-    storageKmsKeyId: required("ORBIT_S3_KMS_KEY_ID"),
+    storageKmsKeyId: restoreS3Mode.localTestMode ? undefined : required("ORBIT_S3_KMS_KEY_ID"),
     ledgerRegion: required("ORBIT_DELETION_LEDGER_REGION"),
-    ledgerKmsKeyId: required("ORBIT_DELETION_LEDGER_KMS_KEY_ID"),
+    ledgerKmsKeyId: restoreS3Mode.localTestMode ? undefined : required("ORBIT_DELETION_LEDGER_KMS_KEY_ID"),
     ledgerHmacKey: required("ORBIT_DELETION_LEDGER_HMAC_KEY"),
   };
   verifyRestoreBucketIdentity(
