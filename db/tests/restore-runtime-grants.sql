@@ -27,6 +27,11 @@ BEGIN
     'restore worker must inherit worker grants';
   ASSERT NOT pg_has_role('orbit_restore_worker', 'orbit_worker', 'SET'),
     'restore worker must not be able to SET ROLE to orbit_worker';
+  ASSERT has_database_privilege('orbit_restore_worker', current_database(), 'CONNECT'),
+    'restore worker must connect to the fenced restore database';
+  ASSERT has_database_privilege('orbit_restore_queue', current_database(), 'CONNECT'),
+    'restore queue must connect to the fenced restore database';
+
   ASSERT pg_has_role('orbit_restore_queue', 'orbit_queue', 'USAGE'),
     'restore queue must inherit queue grants';
   ASSERT NOT pg_has_role('orbit_restore_queue', 'orbit_queue', 'SET'),

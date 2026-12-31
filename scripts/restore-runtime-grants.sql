@@ -31,4 +31,11 @@ ALTER ROLE orbit_restore_queue
 GRANT orbit_worker TO orbit_restore_worker WITH INHERIT TRUE, SET FALSE;
 GRANT orbit_queue TO orbit_restore_queue WITH INHERIT TRUE, SET FALSE;
 
+-- Restore roles must be able to connect to the isolated database where this
+-- script is applied. Do not run this script against a live application DB.
+SELECT format(
+  'GRANT CONNECT ON DATABASE %I TO orbit_restore_worker, orbit_restore_queue',
+  current_database()
+) \gexec
+
 COMMIT;

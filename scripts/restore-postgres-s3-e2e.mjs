@@ -309,6 +309,10 @@ async function main() {
       "CREATE DATABASE " + quoteIdentifier(stagingDatabase) + " TEMPLATE " + quoteIdentifier("orbit"),
     );
     databaseCreated = true;
+    await maintenancePool.query(
+      "GRANT CONNECT ON DATABASE " + quoteIdentifier(stagingDatabase) +
+      " TO orbit_restore_worker, orbit_restore_queue",
+    );
 
     for (const [role, password] of [
       ["orbit_restore_worker", workerPassword],
