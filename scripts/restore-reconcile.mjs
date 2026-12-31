@@ -1,0 +1,222 @@
+import { config as loadDotEnv } from "dotenv";
+import { mkdir, rename, writeFile } from "node:fs/promises";
+import { dirname, resolve } from "node:path";
+import { randomUUID } from "node:crypto";
+import { Pool } from "pg";
+import { createPrivateFileStorage, S3DeletionLedger } from "@orbit/storage";
+
+loadDotEnv({ path: resolve(process.cwd(), ".env"), override: false });
+
+function required(name) {
+  const value = process.env[name];
+  if (!value) throw new Error("RESTORE_CONFIG_MISSING_" + name);
+  return value;
+}
+
+function uuid(value) {
+  if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(value)) {
+    throw new Error("LEDGER_EVENT_INVALID_USER_ID");
+  }
+}
+
+function lastCheckpoint(events) {
+  const last = events.at(-1);
+  return last
+    ? { sequence: last.sequence, digest: last.digest }
+    : { sequence: 0, digest: "0".repeat(64) };
+}
+
+async function writeManifest(path, manifest) {
+  if (!path) {
+    process.stdout.write(JSON.stringify(manifest) + "\n");
+    return;
+  }
+  const destination = resolve(path);
+  await mkdir(dirname(destination), { recursive: true, mode: 0o700 });
+  const temporary = destination + "." + randomUUID() + ".tmp";
+  await writeFile(temporary, JSON.stringify(manifest, null, 2) + "\n", {
+    encoding: "utf8",
+    mode: 0o600,
+    flag: "wx",
+  });
+  await rename(temporary, destination);
+}
+
+async function purgeQueueJobs(pool, userId) {
+  const columns = await pool.query(
+    "SELECT table_name FROM information_schema.columns " +
+    "WHERE table_schema = 'pgboss' AND column_name = 'data' " +
+    "AND table_name IN ('job','archive')",
+  );
+  const tables = new Set(columns.rows.map((row) => row.table_name));
+  if (!tables.has("job")) throw new Error("RESTORE_QUEUE_SCHEMA_UNSUPPORTED");
+
+  const active = await pool.query(
+    "DELETE FROM pgboss.job WHERE data->>'userId' = $1",
+    [userId],
+  );
+  let archived = 0;
+  if (tables.has("archive")) {
+    const result = await pool.query(
+      "DELETE FROM pgboss.archive WHERE data->>'userId' = $1",
+      [userId],
+    );
+    archived = result.rowCount ?? 0;
+  }
+
+  const remaining = await pool.query(
+    "SELECT count(*)::int AS count FROM pgboss.job WHERE data->>'userId' = $1",
+    [userId],
+  );
+  if (remaining.rows[0]?.count !== 0) throw new Error("RESTORE_QUEUE_JOB_REMAINS");
+  return { active: active.rowCount ?? 0, archived };
+}
+
+async function purgeDatabaseUser(pool, event) {
+  const client = await pool.connect();
+  let transactionStarted = false;
+  try {
+    await client.query("BEGIN");
+    transactionStarted = true;
+    await client.query("SELECT set_config('orbit.user_id', $1, true)", [event.userId]);
+    await client.query("SELECT set_config('orbit.account_deleting', 'true', true)");
+
+    // The SECURITY DEFINER function deletes Better Auth identity/session rows
+    // without giving the worker direct authn schema/table privileges.
+    await client.query("SELECT orbit.delete_auth_user_for_ledger($1::uuid)", [event.userId]);
+    await client.query("DELETE FROM orbit.users WHERE id = orbit.current_user_id()");
+
+    const existing = await client.query(
+      "SELECT id FROM orbit.account_deletion_jobs WHERE user_id = $1::uuid " +
+      "ORDER BY CASE WHEN ledger_sequence = $2::bigint THEN 0 " +
+      "WHEN status <> 'completed' THEN 1 ELSE 2 END, created_at DESC LIMIT 1 FOR UPDATE",
+      [event.userId, event.sequence],
+    );
+
+    if (existing.rowCount) {
+      await client.query(
+        "UPDATE orbit.account_deletion_jobs SET status = 'completed', error_code = NULL, " +
+        "claim_token = NULL, ledger_sequence = $2::bigint, ledger_digest = $3, updated_at = now() " +
+        "WHERE id = $1::uuid",
+        [existing.rows[0].id, event.sequence, event.digest],
+      );
+    } else {
+      await client.query(
+        "INSERT INTO orbit.account_deletion_jobs " +
+        "(id, user_id, status, ledger_sequence, ledger_digest) " +
+        "VALUES ($1::uuid, $2::uuid, 'completed', $3::bigint, $4) " +
+        "ON CONFLICT (id) DO UPDATE SET status = 'completed', error_code = NULL, " +
+        "claim_token = NULL, ledger_sequence = EXCLUDED.ledger_sequence, " +
+        "ledger_digest = EXCLUDED.ledger_digest, updated_at = now()",
+        [event.eventId, event.userId, event.sequence, event.digest],
+      );
+    }
+
+    const remaining = await client.query(
+      "SELECT count(*)::int AS count FROM orbit.users WHERE id = $1::uuid",
+      [event.userId],
+    );
+    if (remaining.rows[0]?.count !== 0) throw new Error("RESTORE_ORBIT_USER_REMAINS");
+
+    await client.query("COMMIT");
+    transactionStarted = false;
+  } catch (error) {
+    if (transactionStarted) await client.query("ROLLBACK").catch(() => undefined);
+    throw error;
+  } finally {
+    client.release();
+  }
+}
+
+async function main() {
+  if (process.env.ORBIT_RESTORE_TARGET !== "staging" ||
+      process.env.ORBIT_RESTORE_FENCED !== "true") {
+    throw new Error("RESTORE_REFUSED_UNLESS_TARGET_STAGING_AND_TRAFFIC_FENCED");
+  }
+  if (process.env.ORBIT_STORAGE_DRIVER !== "s3") {
+    throw new Error("RESTORE_REQUIRES_PRIVATE_S3_STORAGE");
+  }
+
+  const workerPool = new Pool({ connectionString: required("WORKER_DATABASE_URL"), max: 2 });
+  const queuePool = new Pool({ connectionString: required("QUEUE_DATABASE_URL"), max: 1 });
+
+  const storage = createPrivateFileStorage({
+    driver: "s3",
+    bucket: required("ORBIT_S3_BUCKET"),
+    region: required("ORBIT_S3_REGION"),
+    endpoint: process.env.ORBIT_S3_ENDPOINT_URL,
+    forcePathStyle: process.env.ORBIT_S3_FORCE_PATH_STYLE === "true",
+    kmsKeyId: required("ORBIT_S3_KMS_KEY_ID"),
+  });
+  const ledger = new S3DeletionLedger({
+    bucket: required("ORBIT_DELETION_LEDGER_BUCKET"),
+    region: required("ORBIT_DELETION_LEDGER_REGION"),
+    endpoint: process.env.ORBIT_DELETION_LEDGER_ENDPOINT_URL,
+    integrityKey: required("ORBIT_DELETION_LEDGER_HMAC_KEY"),
+  });
+
+  const startedAt = new Date().toISOString();
+  const manifest = {
+    schemaVersion: 1,
+    status: "running",
+    backupId: required("ORBIT_RESTORE_BACKUP_ID"),
+    startedAt,
+    completedAt: null,
+    ledgerHighWater: null,
+    eventCount: 0,
+    deletedUserCount: 0,
+    queueJobsPurged: 0,
+    failureCount: 0,
+  };
+
+  const processed = new Set();
+  try {
+    // A pending writer reservation, incomplete chain, missing event or invalid
+    // HMAC makes listDeletionIntents fail closed. Restore is read-only on ledger.
+    let stable = false;
+    for (let round = 0; round < 10; round += 1) {
+      const events = await ledger.listDeletionIntents();
+      for (const event of events) {
+        if (processed.has(event.eventId)) continue;
+        uuid(event.userId);
+        await storage.markUserDeleting(event.userId);
+        await storage.deleteUserObjects(event.userId);
+        const queueCounts = await purgeQueueJobs(queuePool, event.userId);
+        await purgeDatabaseUser(workerPool, event);
+        processed.add(event.eventId);
+        manifest.deletedUserCount += 1;
+        manifest.queueJobsPurged += queueCounts.active + queueCounts.archived;
+      }
+
+      const confirmation = await ledger.listDeletionIntents();
+      const highWater = lastCheckpoint(confirmation);
+      manifest.ledgerHighWater = highWater;
+      manifest.eventCount = confirmation.length;
+      if (confirmation.length === processed.size) {
+        stable = true;
+        break;
+      }
+    }
+
+    if (!stable) throw new Error("RESTORE_LEDGER_HEAD_DID_NOT_STABILIZE");
+    manifest.status = "reconciled";
+    manifest.completedAt = new Date().toISOString();
+    await writeManifest(process.env.ORBIT_RESTORE_MANIFEST_PATH, manifest);
+    process.stdout.write("ORBIT restore reconciliation complete. Keep traffic fenced until operator verification and promotion.\n");
+  } catch (error) {
+    manifest.status = "failed";
+    manifest.failureCount += 1;
+    manifest.completedAt = new Date().toISOString();
+    await writeManifest(process.env.ORBIT_RESTORE_MANIFEST_PATH, manifest).catch(() => undefined);
+    throw error;
+  } finally {
+    await queuePool.end().catch(() => undefined);
+    await workerPool.end().catch(() => undefined);
+  }
+}
+
+main().catch((error) => {
+  const message = error instanceof Error ? error.message : "UNKNOWN_RESTORE_FAILURE";
+  process.stderr.write("ORBIT restore reconciliation failed: " + message + "\n");
+  process.exitCode = 1;
+});
