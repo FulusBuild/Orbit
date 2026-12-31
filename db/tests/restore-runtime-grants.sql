@@ -55,6 +55,23 @@ BEGIN
 END
 $restore_role_contract$;
 
+-- Exercise the SECURITY DEFINER cleanup using the restore identity. The
+-- missing UUID is intentional: this proves the function can compare the
+-- ledger UUID to Better Auth's string ID column without requiring a fixture.
+SET ROLE orbit_restore_worker;
+DO $auth_cleanup$
+DECLARE
+  deleted boolean;
+BEGIN
+  deleted := orbit.delete_auth_user_for_ledger(
+    'f4000000-0000-4000-8000-000000000001'::uuid
+  );
+  ASSERT deleted IS FALSE,
+    'auth cleanup should return false when the Better Auth user is already absent';
+END
+$auth_cleanup$;
+RESET ROLE;
+
 -- Prove inherited RLS policy applicability, not just table-level grants.
 -- The fixture is rolled back at the end of this test.
 INSERT INTO orbit.users(id)
