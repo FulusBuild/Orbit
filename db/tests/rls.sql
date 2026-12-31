@@ -209,7 +209,7 @@ BEGIN
   ASSERT duplicate_claim = 0, 'a second recovery process claimed the same observed attempt version';
 END $recovery_claim_assert$;
 
-SELECT set_config('orbit.user_id','',true);
+SELECT set_config('orbit.user_id','00000000-0000-4000-8000-00000000000a',true);
 DO $$
 DECLARE n integer;
 BEGIN
