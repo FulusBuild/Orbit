@@ -447,18 +447,21 @@ try {
   assert.equal(hostileMemoryDelete.status, 403, "Memory deletion accepted an untrusted origin.");
 
   const originBulkCandidateId = runPsql(
-    `INSERT INTO orbit.memories
-       (user_id, content, category, origin, status, confidence, dedupe_key)
-     VALUES (
-       ${sqlLiteral(newMe.json.user.id)}::uuid,
-       ${sqlLiteral(`ORBIT E2E hostile bulk candidate ${id}`)},
-       'Projects',
-       'stated',
-       'candidate',
-       0.8,
-       decode(${sqlLiteral(id)}, 'hex')
+    `WITH created AS (
+       INSERT INTO orbit.memories
+         (user_id, content, category, origin, status, confidence, dedupe_key)
+       VALUES (
+         ${sqlLiteral(newMe.json.user.id)}::uuid,
+         ${sqlLiteral(`ORBIT E2E hostile bulk candidate ${id}`)},
+         'Projects',
+         'stated',
+         'candidate',
+         0.8,
+         decode(${sqlLiteral(id)}, 'hex')
+       )
+       RETURNING id
      )
-     RETURNING id`,
+     SELECT id FROM created`,
   );
   const hostileMemoryBulk = await apiRequest("/v1/memories/bulk", {
     body: { ids: [originBulkCandidateId], action: "reject" },
@@ -860,18 +863,21 @@ try {
 
   const candidateContent = `ORBIT E2E unconfirmed candidate ${id}`;
   const candidateId = runPsql(
-    `INSERT INTO orbit.memories
-       (user_id, content, category, origin, status, confidence, dedupe_key)
-     VALUES (
-       ${sqlLiteral(newMe.json.user.id)}::uuid,
-       ${sqlLiteral(candidateContent)},
-       'Projects',
-       'stated',
-       'candidate',
-       0.8,
-       decode(${sqlLiteral(id)}, 'hex')
+    `WITH created AS (
+       INSERT INTO orbit.memories
+         (user_id, content, category, origin, status, confidence, dedupe_key)
+       VALUES (
+         ${sqlLiteral(newMe.json.user.id)}::uuid,
+         ${sqlLiteral(candidateContent)},
+         'Projects',
+         'stated',
+         'candidate',
+         0.8,
+         decode(${sqlLiteral(id)}, 'hex')
+       )
+       RETURNING id
      )
-     RETURNING id`,
+     SELECT id FROM created`,
   );
   assert.ok(candidateId, "Could not prepare an unconfirmed candidate for export checks.");
 
