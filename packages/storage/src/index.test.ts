@@ -126,6 +126,7 @@ test("account deletion fences future local writes and removes orphaned files", a
 
     await storage.markUserDeleting(userId);
     await storage.markUserDeleting(userId);
+    assert.deepEqual(await storage.listDeletingUsers(), [userId]);
     await assert.rejects(
       storage.putSource({
         userId,
