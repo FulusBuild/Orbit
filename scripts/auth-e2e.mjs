@@ -258,6 +258,105 @@ async function startAiProviderStub(apiKey) {
   };
 }
 
+async function startParserSandboxStub(authToken) {
+  const requests = [];
+  const server = createServer((request, response) => {
+    if (request.method === "GET" && request.url === "/healthz") {
+      response.writeHead(200, { "Content-Type": "application/json" }).end(JSON.stringify({ status: "ok" }));
+      return;
+    }
+    if (request.method !== "POST" || request.url !== "/v1/parse") {
+      request.resume();
+      response.writeHead(404).end();
+      return;
+    }
+    if (request.headers.authorization !== `Bearer ${authToken}`) {
+      request.resume();
+      response.writeHead(401).end();
+      return;
+    }
+
+    const chunks = [];
+    let totalBytes = 0;
+    request.on("data", (chunk) => {
+      totalBytes += chunk.length;
+      if (totalBytes > 15 * 1024 * 1024) {
+        response.writeHead(413).end();
+        request.destroy();
+        return;
+      }
+      chunks.push(chunk);
+    });
+    request.on("end", () => {
+      let payload;
+      try {
+        payload = JSON.parse(Buffer.concat(chunks).toString("utf8"));
+        if (typeof payload.extension !== "string" || typeof payload.fileBase64 !== "string") {
+          throw new Error("PARSER_STUB_REQUEST_INVALID");
+        }
+      } catch {
+        response.writeHead(400).end();
+        return;
+      }
+      const requestRecord = {
+        response,
+        extension: payload.extension,
+        sourceText: Buffer.from(payload.fileBase64, "base64").toString("utf8"),
+        clientAborted: false,
+        responded: false,
+      };
+      response.once("close", () => {
+        if (!response.writableEnded) requestRecord.clientAborted = true;
+      });
+      requests.push(requestRecord);
+    });
+    request.on("aborted", () => {});
+  });
+
+  await new Promise((resolve, reject) => {
+    server.once("error", reject);
+    server.listen(0, "127.0.0.1", resolve);
+  });
+  const address = server.address();
+  if (!address || typeof address === "string") throw new Error("PARSER_STUB_ADDRESS_UNAVAILABLE");
+
+  async function waitForText(marker, timeoutMs = 20_000) {
+    const deadline = Date.now() + timeoutMs;
+    while (Date.now() < deadline) {
+      const match = requests.find((item) => item.sourceText.includes(marker));
+      if (match) return match;
+      await delay(50);
+    }
+    throw new Error("Timed out waiting for the worker to submit the uploaded file to the parser sandbox.");
+  }
+
+  async function waitForAbort(parserRequest, timeoutMs = 10_000) {
+    const deadline = Date.now() + timeoutMs;
+    while (Date.now() < deadline) {
+      if (parserRequest.clientAborted) return;
+      await delay(50);
+    }
+    throw new Error("Timed out waiting for the worker to abort its parser sandbox request.");
+  }
+
+  async function close() {
+    for (const item of requests) {
+      if (!item.responded && !item.response.destroyed && !item.response.writableEnded) {
+        item.responded = true;
+        item.response.writeHead(503).end();
+      }
+    }
+    await new Promise((resolve) => server.close(() => resolve()));
+  }
+
+  return {
+    url: `http://127.0.0.1:${address.port}`,
+    waitForText,
+    waitForAbort,
+    close,
+  };
+}
+
 async function waitForMessage(predicate, description, timeoutMs = 12_000) {
   const deadline = Date.now() + timeoutMs;
   while (Date.now() < deadline) {
@@ -420,10 +519,17 @@ async function waitForApi(child) {
 const smtp = await startSmtpSink();
 const aiProviderKey = "orbit-e2e-local-provider-secret";
 const aiProvider = await startAiProviderStub(aiProviderKey);
+const parserSandboxToken = "orbit-e2e-parser-sandbox-token-that-is-long-enough";
+const parserSandbox = await startParserSandboxStub(parserSandboxToken);
 const aiProviderEnv = {
   AI_API_BASE_URL: aiProvider.baseUrl,
   AI_API_KEY: aiProviderKey,
   AI_MODEL: "orbit-e2e-local-model",
+};
+const parserSandboxEnv = {
+  PARSER_SANDBOX_URL: parserSandbox.url,
+  PARSER_SANDBOX_AUTH_TOKEN: parserSandboxToken,
+  PARSER_SANDBOX_TIMEOUT_MS: "45000",
 };
 const storageRoot = await mkdtemp(join(tmpdir(), "orbit-e2e-storage-"));
 let worker = null;
@@ -1121,6 +1227,7 @@ try {
       NODE_ENV: "test",
       ORBIT_STORAGE_DIR: storageRoot,
       ...aiProviderEnv,
+      ...parserSandboxEnv,
     },
     stdio: ["ignore", "pipe", "pipe"],
   });
@@ -1140,6 +1247,56 @@ try {
       "A source file remained after its purge job completed.",
     );
   }
+
+  // Deleting a file while the isolated parser is processing it must cancel
+  // the worker's HTTP request before any passages reach the AI provider.
+  const parserCancellationMarker = `ORBIT E2E in-flight parser cancellation ${id}: do not extract after deletion.`;
+  const parserCancellationUpload = await uploadFileRequest(
+    "parser-cancellation.txt",
+    Buffer.from(parserCancellationMarker),
+    secondLogin.cookie,
+    `orbit-parser-cancel-${id}`,
+  );
+  assert.equal(parserCancellationUpload.status, 202, "Could not create the parser cancellation upload.");
+  const parserCancellationImportId = parserCancellationUpload.json?.import?.id;
+  assert.ok(typeof parserCancellationImportId === "string", "Parser cancellation upload returned no import ID.");
+  const parserCancellationAttemptId = runPsql(
+    `SELECT id FROM orbit.processing_attempts WHERE import_id = ${sqlLiteral(parserCancellationImportId)} LIMIT 1`,
+  );
+  const parserCancellationSourceId = runPsql(
+    `SELECT id FROM orbit.sources WHERE import_id = ${sqlLiteral(parserCancellationImportId)} LIMIT 1`,
+  );
+  assert.ok(parserCancellationAttemptId && parserCancellationSourceId, "Parser cancellation upload is missing its source or attempt.");
+
+  const pendingParserRequest = await parserSandbox.waitForText(parserCancellationMarker);
+  assert.equal(pendingParserRequest.extension, "txt", "Worker sent the wrong file extension to the parser sandbox.");
+  const deleteDuringParse = await apiRequest(`/v1/sources/${parserCancellationSourceId}`, {
+    method: "DELETE",
+    cookie: secondLogin.cookie,
+  });
+  assert.equal(deleteDuringParse.status, 202, "Could not delete a source while the parser sandbox was processing it.");
+  await parserSandbox.waitForAbort(pendingParserRequest);
+
+  const parserCancellationDeadline = Date.now() + 10_000;
+  let parserCancellationState = "";
+  while (Date.now() < parserCancellationDeadline) {
+    parserCancellationState = runPsql(
+      `SELECT status FROM orbit.processing_attempts WHERE id = ${sqlLiteral(parserCancellationAttemptId)}`,
+    );
+    if (parserCancellationState === "cancelled") break;
+    await delay(50);
+  }
+  assert.equal(parserCancellationState, "cancelled", "Deleting a source did not cancel the parser-backed processing attempt.");
+  const parserCancellationPassageCount = Number(runPsql(
+    `SELECT count(*) FROM orbit.source_passages
+     WHERE source_id = ${sqlLiteral(parserCancellationSourceId)}`,
+  ));
+  assert.equal(parserCancellationPassageCount, 0, "A parser result was persisted after its source was deleted.");
+  assert.equal(
+    aiProvider.countPassageRequests(parserCancellationMarker),
+    0,
+    "The worker sent source text to the hosted AI provider after source deletion during parsing.",
+  );
 
   // Prove a worker that resumes after stale-claim recovery cannot persist its old provider response.
   const claimFenceMarker = `ORBIT E2E claim fence source ${id}: preserve private family archive preferences.`;
@@ -1854,6 +2011,7 @@ try {
   await stopChild(worker2);
   await stopChild(worker);
   await stopChild(api);
+  await parserSandbox.close();
   await aiProvider.close();
   await new Promise((resolve) => smtp.close(() => resolve()));
   await rm(storageRoot, { recursive: true, force: true });
