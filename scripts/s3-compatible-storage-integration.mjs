@@ -69,9 +69,11 @@ async function removeBucket(client) {
     if (xmlValue(xml, "IsTruncated") === "true") {
       throw new Error("S3_INTEGRATION_CLEANUP_REQUIRES_PAGINATION");
     }
-    for (const match of xml.matchAll(/<(Version|DeleteMarker)(?:\\s[^>]*)?>([\\s\\S]*?)<\\/\\1>/g)) {
-      const keyValue = xmlValue(match[2], "Key");
-      const versionId = xmlValue(match[2], "VersionId");
+    const versionBlocks = xml.matchAll(new RegExp("<(Version|DeleteMarker)>([\\\\s\\\\S]*?)</\\\\1>", "g"));
+    for (const match of versionBlocks) {
+      const block = match[2];
+      const keyValue = xmlValue(block, "Key");
+      const versionId = xmlValue(block, "VersionId");
       if (keyValue === undefined || versionId === undefined) {
         throw new Error("S3_INTEGRATION_CLEANUP_MALFORMED_VERSION");
       }
