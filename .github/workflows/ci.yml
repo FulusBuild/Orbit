@@ -192,6 +192,9 @@ jobs:
           AI_INPUT_COST_MICROUSD_PER_MILLION_TOKENS: "1"
           AI_OUTPUT_COST_MICROUSD_PER_MILLION_TOKENS: "1"
           AI_GLOBAL_MAX_DAILY_COST_MICROUSD: "1000000"
+          PARSER_SANDBOX_CONTAINER: orbit-parser-ci
+          PARSER_SANDBOX_NETWORK: orbit-parser-ci
+          PARSER_SANDBOX_AUTH_TOKEN: orbit-ci-parser-token-0123456789abcdef0123456789abcdef
         run: node scripts/auth-e2e.mjs
 
       - name: Test worker parser child

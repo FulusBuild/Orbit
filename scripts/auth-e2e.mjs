@@ -166,7 +166,7 @@ async function startAiProviderStub(apiKey) {
 
   await new Promise((resolve, reject) => {
     server.once("error", reject);
-    server.listen(0, "127.0.0.1", resolve);
+    server.listen(0, "0.0.0.0", resolve);
   });
   const address = server.address();
   if (!address || typeof address === "string") throw new Error("AI_STUB_ADDRESS_UNAVAILABLE");
@@ -484,6 +484,170 @@ async function waitForSourcePurges(worker, getOutput, userId, expectedCount, tim
   throw new Error(`Source purges did not complete after worker restart simulation. Expected ${expectedCount}. Output:\\n${getOutput().slice(-5000)}`);
 }
 
+async function waitForProcessingAttempt(attemptId, predicate, description, timeoutMs = 15_000) {
+  const deadline = Date.now() + timeoutMs;
+  let last = null;
+  while (Date.now() < deadline) {
+    const value = runPsql(
+      `SELECT status || '|' || attempt_count::text || '|' || coalesce(error_code, '')
+       FROM orbit.processing_attempts WHERE id = ${sqlLiteral(attemptId)}::uuid`,
+    );
+    const [status, attemptCount, errorCode] = value.split("|");
+    last = { status, attemptCount: Number(attemptCount), errorCode };
+    if (predicate(last)) return last;
+    await delay(50);
+  }
+  throw new Error(`Timed out waiting for ${description}. Last attempt state: ${JSON.stringify(last)}.`);
+}
+
+function dockerCall(args, timeoutMs = 20_000) {
+  return execFileSync("docker", args, {
+    encoding: "utf8",
+    timeout: timeoutMs,
+    maxBuffer: 128 * 1024,
+  }).trim();
+}
+
+function hostGatewayUrl(value) {
+  const url = new URL(value);
+  if (url.hostname === "127.0.0.1" || url.hostname === "localhost") {
+    url.hostname = "host.docker.internal";
+  }
+  return url.toString();
+}
+
+function startRealSandboxWorker(options) {
+  if (!process.env.WORKER_DATABASE_URL || !process.env.QUEUE_DATABASE_URL) {
+    throw new Error("Real parser worker E2E requires WORKER_DATABASE_URL and QUEUE_DATABASE_URL.");
+  }
+
+  const aiBaseUrl = hostGatewayUrl(options.aiBaseUrl);
+  const values = {
+    NODE_ENV: "test",
+    WORKER_DATABASE_URL: hostGatewayUrl(process.env.WORKER_DATABASE_URL),
+    QUEUE_DATABASE_URL: hostGatewayUrl(process.env.QUEUE_DATABASE_URL),
+    ORBIT_STORAGE_DIR: "/tmp/orbit-e2e-storage",
+    PARSER_SANDBOX_URL: `http://${options.parserContainer}:8080`,
+    PARSER_SANDBOX_AUTH_TOKEN: options.parserToken,
+    PARSER_SANDBOX_TIMEOUT_MS: "1000",
+    AI_PROCESSING_ENABLED: "true",
+    AI_API_BASE_URL: aiBaseUrl,
+    AI_API_KEY: options.aiApiKey,
+    AI_MODEL: "orbit-e2e-local-model",
+    AI_INPUT_COST_MICROUSD_PER_MILLION_TOKENS: process.env.AI_INPUT_COST_MICROUSD_PER_MILLION_TOKENS ?? "1",
+    AI_OUTPUT_COST_MICROUSD_PER_MILLION_TOKENS: process.env.AI_OUTPUT_COST_MICROUSD_PER_MILLION_TOKENS ?? "1",
+    AI_GLOBAL_MAX_DAILY_COST_MICROUSD: process.env.AI_GLOBAL_MAX_DAILY_COST_MICROUSD ?? "1000000",
+    AI_MAX_IMPORT_CHARACTERS: "50000",
+    AI_MAX_INPUT_CHARACTERS: "50000",
+    AI_MAX_OUTPUT_TOKENS: "2000",
+    AI_TIMEOUT_MS: "45000",
+    WORKER_CONCURRENCY: "1",
+  };
+
+  const createArgs = [
+    "create",
+    "--rm",
+    "--name", options.containerName,
+    "--network", "bridge",
+    "--add-host", "host.docker.internal:host-gateway",
+    "--mount", `type=bind,source=${process.cwd()},target=/repo,readonly`,
+    "--mount", `type=bind,source=${options.storageRoot},target=/tmp/orbit-e2e-storage`,
+    "--workdir", "/repo",
+  ];
+  for (const [key, value] of Object.entries(values)) {
+    if (typeof value === "string" && value.length > 0) createArgs.push("--env", `${key}=${value}`);
+  }
+  createArgs.push("node:22-bookworm-slim", "node", "apps/worker/dist/worker.js");
+
+  dockerCall(createArgs, 30_000);
+  dockerCall(["network", "connect", options.parserNetwork, options.containerName], 15_000);
+
+  const child = spawn("docker", ["start", "--attach", options.containerName], {
+    cwd: process.cwd(),
+    stdio: ["ignore", "pipe", "pipe"],
+    windowsHide: true,
+  });
+  const nativeKill = child.kill.bind(child);
+  child.kill = (signal = "SIGTERM") => {
+    const args = signal === "SIGSTOP"
+      ? ["pause", options.containerName]
+      : signal === "SIGCONT"
+        ? ["unpause", options.containerName]
+        : signal === "SIGKILL"
+          ? ["kill", options.containerName]
+          : ["stop", "--time=5", options.containerName];
+    try {
+      dockerCall(args, signal === "SIGTERM" ? 10_000 : 5_000);
+      return true;
+    } catch {
+      return nativeKill(signal);
+    }
+  };
+  return child;
+}
+
+async function cancelPendingExtractionRetry(attemptId) {
+  const boss = new PgBoss({
+    connectionString: process.env.QUEUE_DATABASE_URL,
+    schema: "pgboss",
+    migrate: false,
+    supervise: false,
+    schedule: false,
+  });
+  await boss.start();
+  try {
+    const deadline = Date.now() + 10_000;
+    let jobIds = [];
+    while (Date.now() < deadline) {
+      const rows = runPsql(
+        `SELECT id::text || '|' || state
+         FROM pgboss.job
+         WHERE name = 'orbit-extract-memories'
+           AND data->>'attemptId' = ${sqlLiteral(attemptId)}
+         ORDER BY createdon DESC`,
+      );
+      jobIds = rows.split(/\\r?\\n/u).filter(Boolean).map((row) => {
+        const [id, state] = row.split("|");
+        return { id, state };
+      });
+      if (jobIds.length > 0 && jobIds.every((job) => ["retry", "created", "cancelled", "failed", "completed"].includes(job.state))) {
+        break;
+      }
+      await delay(50);
+    }
+    const pending = jobIds.filter((job) => ["retry", "created"].includes(job.state)).map((job) => job.id);
+    if (pending.length > 0) {
+      await boss.cancel("orbit-extract-memories", pending);
+    }
+    const stillPending = Number(runPsql(
+      `SELECT count(*) FROM pgboss.job
+       WHERE name = 'orbit-extract-memories'
+         AND data->>'attemptId' = ${sqlLiteral(attemptId)}
+         AND state IN ('created','retry')`,
+    ));
+    assert.equal(stillPending, 0, "A parser-failure extraction retry remained scheduled after its E2E assertion.");
+  } finally {
+    await boss.stop();
+  }
+}
+
+async function waitForParserContainer(containerName, timeoutMs = 20_000) {
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    try {
+      const output = dockerCall([
+        "exec", containerName, "node", "--input-type=module", "-e",
+        "const response = await fetch('http://127.0.0.1:8080/healthz', { signal: AbortSignal.timeout(1000) }); if (!response.ok) process.exitCode = 1; else process.stdout.write('HTTP_' + response.status);",
+      ], 3_000);
+      if (output === "HTTP_200") return;
+    } catch {
+      // Retry until the service resumes and starts accepting requests.
+    }
+    await delay(100);
+  }
+  throw new Error("The actual parser sandbox container did not recover to a healthy state.");
+}
+
 async function stopChild(child) {
   if (!child || child.exitCode !== null) return;
   child.kill("SIGTERM");
@@ -536,6 +700,8 @@ let worker = null;
 let worker2 = null;
 let workerOutput = "";
 let worker2Output = "";
+let realParserWorker = null;
+let realParserWorkerOutput = "";
 let workerPaused = false;
 const api = spawn(process.execPath, ["apps/api/dist/server.js"], {
   cwd: process.cwd(),
@@ -1246,6 +1412,199 @@ try {
       { code: "ENOENT" },
       "A source file remained after its purge job completed.",
     );
+  }
+
+  // Exercise the real worker process against the actual isolated parser container.
+  // The ordinary host worker is paused so it cannot consume these queue deliveries
+  // through the controlled HTTP stub.
+  const parserContainerName = process.env.PARSER_SANDBOX_CONTAINER ?? "orbit-parser-ci";
+  const parserNetworkName = process.env.PARSER_SANDBOX_NETWORK ?? "orbit-parser-ci";
+  const realParserToken = process.env.PARSER_SANDBOX_AUTH_TOKEN ?? "";
+  assert.ok(realParserToken.length >= 32, "The real parser sandbox token is required for worker/container E2E.");
+  worker.kill("SIGSTOP");
+  workerPaused = true;
+
+  let parserWasPaused = false;
+  let parserWasStopped = false;
+  try {
+    realParserWorker = startRealSandboxWorker({
+      containerName: `orbit-e2e-real-parser-worker-${id}`,
+      parserContainer: parserContainerName,
+      parserNetwork: parserNetworkName,
+      parserToken: realParserToken,
+      storageRoot,
+      aiBaseUrl: aiProvider.baseUrl,
+      aiApiKey: aiProviderKey,
+    });
+    realParserWorker.stdout.setEncoding("utf8").on("data", (chunk) => { realParserWorkerOutput += chunk; });
+    realParserWorker.stderr.setEncoding("utf8").on("data", (chunk) => { realParserWorkerOutput += chunk; });
+    await waitForWorker(realParserWorker, () => realParserWorkerOutput);
+
+    const realParserMarker = `ORBIT E2E actual parser container success ${id}: preserve the selected family archive settings.`;
+    const realParserUpload = await uploadFileRequest(
+      "actual-parser-container.txt",
+      Buffer.from(realParserMarker + "\\n"),
+      secondLogin.cookie,
+      `orbit-real-parser-success-${id}`,
+    );
+    assert.equal(realParserUpload.status, 202, "Could not queue the real parser-container success fixture.");
+    const realParserImportId = realParserUpload.json?.import?.id;
+    assert.ok(typeof realParserImportId === "string", "Real parser-container import returned no import ID.");
+    const realParserAttemptId = runPsql(
+      `SELECT id FROM orbit.processing_attempts WHERE import_id = ${sqlLiteral(realParserImportId)} LIMIT 1`,
+    );
+    const realParserSourceId = runPsql(
+      `SELECT id FROM orbit.sources WHERE import_id = ${sqlLiteral(realParserImportId)} LIMIT 1`,
+    );
+    assert.ok(realParserAttemptId && realParserSourceId, "Real parser-container import is missing its attempt or source.");
+
+    const realParserProviderRequest = await aiProvider.waitForPassage(realParserMarker);
+    const parsedPassageCount = Number(runPsql(
+      `SELECT count(*) FROM orbit.source_passages WHERE source_id = ${sqlLiteral(realParserSourceId)}::uuid`,
+    ));
+    assert.ok(parsedPassageCount > 0, "The real parser sandbox did not persist extracted source passages.");
+    const realParserCandidate = `ORBIT E2E actual parser candidate ${id}: retain the private archive settings.`;
+    aiProvider.respond(realParserProviderRequest.request, realParserCandidate);
+    const realParserCompleted = await waitForProcessingAttempt(
+      realParserAttemptId,
+      (attempt) => attempt.status === "completed" && attempt.attemptCount === 1,
+      "actual parser-container extraction completion",
+    );
+    assert.equal(realParserCompleted.errorCode, "", "Successful real parser extraction retained an error code.");
+    const realParserCandidateCount = Number(runPsql(
+      `SELECT count(*) FROM orbit.memories
+       WHERE user_id = ${sqlLiteral(secondMe.json.user.id)}::uuid
+         AND content = ${sqlLiteral(realParserCandidate)}
+         AND status = 'candidate'`,
+    ));
+    assert.equal(realParserCandidateCount, 1, "The real parser-container worker did not persist exactly one AI candidate.");
+
+    // A frozen parser service leaves the TCP request unanswered. The actual
+    // worker-side timeout must fail the import and abort the HTTP request.
+    dockerCall(["pause", parserContainerName]);
+    parserWasPaused = true;
+    const timeoutMarker = `ORBIT E2E real parser timeout ${id}: no extraction should run while the parser is frozen.`;
+    const timeoutUpload = await uploadFileRequest(
+      "actual-parser-timeout.txt",
+      Buffer.from(timeoutMarker + "\\n"),
+      secondLogin.cookie,
+      `orbit-real-parser-timeout-${id}`,
+    );
+    assert.equal(timeoutUpload.status, 202, "Could not queue the parser-timeout fixture.");
+    const timeoutImportId = timeoutUpload.json?.import?.id;
+    assert.ok(typeof timeoutImportId === "string", "Parser-timeout import returned no ID.");
+    const timeoutAttemptId = runPsql(
+      `SELECT id FROM orbit.processing_attempts WHERE import_id = ${sqlLiteral(timeoutImportId)} LIMIT 1`,
+    );
+    const timeoutSourceId = runPsql(
+      `SELECT id FROM orbit.sources WHERE import_id = ${sqlLiteral(timeoutImportId)} LIMIT 1`,
+    );
+    assert.ok(timeoutAttemptId && timeoutSourceId, "Parser-timeout fixture is missing its source or attempt.");
+    await waitForProcessingAttempt(
+      timeoutAttemptId,
+      (attempt) => attempt.status === "running" && attempt.errorCode === "SOURCE_PARSING",
+      "worker entering the actual parser timeout path",
+    );
+    const timeoutStartedAt = Date.now();
+    const timedOutAttempt = await waitForProcessingAttempt(
+      timeoutAttemptId,
+      (attempt) => attempt.status === "failed" && attempt.attemptCount === 1,
+      "worker parser HTTP timeout failure",
+    );
+    assert.ok(Date.now() - timeoutStartedAt >= 850, "The actual worker did not wait for its configured parser timeout.");
+    assert.equal(timedOutAttempt.errorCode, "DOCUMENT_PARSE_FAILED");
+    const timeoutPassageCount = Number(runPsql(
+      `SELECT count(*) FROM orbit.source_passages WHERE source_id = ${sqlLiteral(timeoutSourceId)}::uuid`,
+    ));
+    assert.equal(timeoutPassageCount, 0, "The timed-out parser request persisted source passages.");
+    assert.equal(aiProvider.countPassageRequests(timeoutMarker), 0, "The timed-out parser request reached the hosted AI provider.");
+    const timeoutImportState = await apiRequest(`/v1/imports/${timeoutImportId}`, { cookie: secondLogin.cookie });
+    assert.equal(timeoutImportState.json?.import?.status, "failed", "The parser-timeout import was not marked failed.");
+    await cancelPendingExtractionRetry(timeoutAttemptId);
+    dockerCall(["unpause", parserContainerName]);
+    parserWasPaused = false;
+    await waitForParserContainer(parserContainerName);
+
+    // A stopped real parser service must produce a bounded unavailable failure,
+    // not a local-parser fallback or a false successful import.
+    dockerCall(["stop", "--time=5", parserContainerName]);
+    parserWasStopped = true;
+    const unavailableMarker = `ORBIT E2E real parser unavailable ${id}: this source must remain unprocessed.`;
+    const unavailableUpload = await uploadFileRequest(
+      "actual-parser-unavailable.txt",
+      Buffer.from(unavailableMarker + "\\n"),
+      secondLogin.cookie,
+      `orbit-real-parser-unavailable-${id}`,
+    );
+    assert.equal(unavailableUpload.status, 202, "Could not queue the parser-unavailable fixture.");
+    const unavailableImportId = unavailableUpload.json?.import?.id;
+    assert.ok(typeof unavailableImportId === "string", "Parser-unavailable import returned no ID.");
+    const unavailableAttemptId = runPsql(
+      `SELECT id FROM orbit.processing_attempts WHERE import_id = ${sqlLiteral(unavailableImportId)} LIMIT 1`,
+    );
+    const unavailableSourceId = runPsql(
+      `SELECT id FROM orbit.sources WHERE import_id = ${sqlLiteral(unavailableImportId)} LIMIT 1`,
+    );
+    assert.ok(unavailableAttemptId && unavailableSourceId, "Parser-unavailable fixture is missing its source or attempt.");
+    await waitForProcessingAttempt(
+      unavailableAttemptId,
+      (attempt) => attempt.status === "running" && attempt.errorCode === "SOURCE_PARSING",
+      "worker entering the actual parser-unavailable path",
+    );
+    const unavailableAttempt = await waitForProcessingAttempt(
+      unavailableAttemptId,
+      (attempt) => attempt.status === "failed" && attempt.attemptCount === 1,
+      "worker parser-unavailable failure",
+    );
+    assert.equal(unavailableAttempt.errorCode, "DOCUMENT_PARSE_FAILED");
+    const unavailablePassageCount = Number(runPsql(
+      `SELECT count(*) FROM orbit.source_passages WHERE source_id = ${sqlLiteral(unavailableSourceId)}::uuid`,
+    ));
+    assert.equal(unavailablePassageCount, 0, "The unavailable parser persisted source passages.");
+    assert.equal(aiProvider.countPassageRequests(unavailableMarker), 0, "The unavailable parser request reached the hosted AI provider.");
+    const unavailableImportState = await apiRequest(`/v1/imports/${unavailableImportId}`, { cookie: secondLogin.cookie });
+    assert.equal(unavailableImportState.json?.import?.status, "failed", "The parser-unavailable import was not marked failed.");
+    await cancelPendingExtractionRetry(unavailableAttemptId);
+    dockerCall(["start", parserContainerName]);
+    parserWasStopped = false;
+    await waitForParserContainer(parserContainerName);
+
+    // The same worker and parser service recover after the bounded failure paths.
+    const recoveryMarker = `ORBIT E2E real parser recovered ${id}: restore the saved archive preference.`;
+    const recoveryUpload = await uploadFileRequest(
+      "actual-parser-recovery.txt",
+      Buffer.from(recoveryMarker + "\\n"),
+      secondLogin.cookie,
+      `orbit-real-parser-recovery-${id}`,
+    );
+    assert.equal(recoveryUpload.status, 202, "Could not queue the parser-recovery fixture.");
+    const recoveryImportId = recoveryUpload.json?.import?.id;
+    assert.ok(typeof recoveryImportId === "string", "Parser-recovery import returned no ID.");
+    const recoveryAttemptId = runPsql(
+      `SELECT id FROM orbit.processing_attempts WHERE import_id = ${sqlLiteral(recoveryImportId)} LIMIT 1`,
+    );
+    const recoveryProviderRequest = await aiProvider.waitForPassage(recoveryMarker);
+    const recoveryCandidate = `ORBIT E2E parser recovered candidate ${id}: preserve the archive setting.`;
+    aiProvider.respond(recoveryProviderRequest.request, recoveryCandidate);
+    await waitForProcessingAttempt(
+      recoveryAttemptId,
+      (attempt) => attempt.status === "completed" && attempt.attemptCount === 1,
+      "successful parser extraction after service recovery",
+    );
+  } finally {
+    if (parserWasPaused) {
+      try { dockerCall(["unpause", parserContainerName]); } catch { /* Best-effort cleanup before job failure reporting. */ }
+    }
+    if (parserWasStopped) {
+      try { dockerCall(["start", parserContainerName]); } catch { /* Best-effort cleanup before job failure reporting. */ }
+    }
+    await stopChild(realParserWorker);
+    realParserWorker = null;
+    if (workerPaused && worker && worker.exitCode === null) {
+      worker.kill("SIGCONT");
+      workerPaused = false;
+    }
+    await waitForParserContainer(parserContainerName);
   }
 
   // Deleting a file while the isolated parser is processing it must cancel
@@ -2156,6 +2515,7 @@ try {
   process.exitCode = 1;
 } finally {
   if (workerPaused && worker && worker.exitCode === null) worker.kill("SIGCONT");
+  await stopChild(realParserWorker);
   await stopChild(worker2);
   await stopChild(worker);
   await stopChild(api);
