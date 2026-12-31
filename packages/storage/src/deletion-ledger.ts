@@ -240,6 +240,12 @@ export class S3DeletionLedger {
     const pending = head.value.pending;
     if (!pending) return true;
     const verified = verifyIntent(pending, this.integrityKey);
+    if (
+      verified.sequence !== head.value.committedSequence + 1 ||
+      verified.previousDigest !== head.value.lastDigest
+    ) {
+      throw new StorageError("io_error");
+    }
     const expectedEventKey = eventKey(verified.sequence);
 
     await this.ensureImmutableObject(expectedEventKey, verified);
@@ -282,6 +288,18 @@ export class S3DeletionLedger {
         if (event.userId !== userId || event.eventId !== eventId || event.digest !== value.digest) {
           throw new StorageError("io_error");
         }
+        const committedHead = await this.ensureHead();
+        if (committedHead.value.pending) {
+          await this.commitPending(committedHead);
+          continue;
+        }
+        if (
+          committedHead.value.committedSequence < event.sequence ||
+          (committedHead.value.committedSequence === event.sequence &&
+            committedHead.value.lastDigest !== event.digest)
+        ) {
+          throw new StorageError("io_error");
+        }
         return event;
       }
 
@@ -310,9 +328,7 @@ export class S3DeletionLedger {
       const reservedEtag = await this.putJson(
         "head.json",
         reserved,
-        head.value.committedSequence === 0 && head.etag === undefined
-          ? { ifNoneMatch: "*" }
-          : { ifMatch: head.etag },
+        { ifMatch: head.etag },
       );
       if (!reservedEtag) continue;
 
