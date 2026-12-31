@@ -111,7 +111,7 @@ Before beta:
 
 ## 10. Deferred architecture
 
-OAuth authorization server and MCP adapter belong in a separate future architecture document. Also deferred: native apps, chatbot, knowledge graph, embeddings, pgvector, offline write sync, E2EE and multi-service decomposition.
+OAuth authorization and MCP protocol selection remain future decisions; the proposed permission, client identity, scope, token, revocation and audit controls are documented in [CONNECT_PERMISSION_MODEL.md](CONNECT_PERMISSION_MODEL.md), which does not authorize implementation. Also deferred: native apps, chatbot, knowledge graph, embeddings, pgvector, offline write sync, E2EE and multi-service decomposition.
 
 ## 11. Long-term architecture direction: portable context
 
