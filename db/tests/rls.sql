@@ -173,6 +173,40 @@ BEGIN
   ASSERT n = 1, 'worker cannot recover account deletion jobs without owner context';
 END $$;
 
+-- Multiple workers and overlapping recovery timers may observe the same
+-- queued attempt. The recovery claim uses the observed status + timestamp
+-- as a compare-and-set lease so only one worker can enqueue that row version.
+DO $recovery_claim_assert$
+DECLARE
+  observed_status text;
+  observed_updated_at timestamptz;
+  first_claim integer;
+  duplicate_claim integer;
+BEGIN
+  SELECT status, updated_at INTO observed_status, observed_updated_at
+  FROM orbit.processing_attempts
+  WHERE id = '20000000-0000-4000-8000-000000000001';
+
+  UPDATE orbit.processing_attempts
+  SET status = 'queued', updated_at = updated_at + interval '1 microsecond'
+  WHERE id = '20000000-0000-4000-8000-000000000001'
+    AND status = observed_status
+    AND updated_at = observed_updated_at
+    AND (status = 'queued' OR (status = 'running' AND updated_at < now() - interval '15 minutes'));
+  GET DIAGNOSTICS first_claim = ROW_COUNT;
+
+  UPDATE orbit.processing_attempts
+  SET status = 'queued', updated_at = now()
+  WHERE id = '20000000-0000-4000-8000-000000000001'
+    AND status = observed_status
+    AND updated_at = observed_updated_at
+    AND (status = 'queued' OR (status = 'running' AND updated_at < now() - interval '15 minutes'));
+  GET DIAGNOSTICS duplicate_claim = ROW_COUNT;
+
+  ASSERT first_claim = 1, 'first queued-attempt recovery claim did not win';
+  ASSERT duplicate_claim = 0, 'a second recovery process claimed the same observed attempt version';
+END $recovery_claim_assert$;
+
 SELECT set_config('orbit.user_id','00000000-0000-4000-8000-00000000000a',true);
 DO $$
 DECLARE n integer;
