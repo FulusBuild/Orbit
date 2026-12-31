@@ -99,7 +99,12 @@ async function runParser(sourcePath, extension, response) {
       extension,
     ], {
       cwd: join(sourcePath, ".."),
-      env: { NODE_ENV: "production", PATH: process.env.PATH ?? "/usr/local/bin:/usr/bin:/bin" },
+      env: {
+        NODE_ENV: "production",
+        PATH: process.env.PATH ?? "/usr/local/bin:/usr/bin:/bin",
+        HOME: join(sourcePath, ".."),
+        TMPDIR: tmpdir(),
+      },
       stdio: ["ignore", "pipe", "pipe"],
       windowsHide: true,
       detached: true,
