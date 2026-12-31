@@ -14,6 +14,10 @@ BEGIN
     'worker role must not create schemas';
   ASSERT NOT has_database_privilege('orbit_queue',current_database(),'CREATE'),
     'queue runtime role must not create schemas';
+  ASSERT NOT has_database_privilege('orbit_auth',current_database(),'CREATE'),
+    'auth runtime role must not create schemas';
+  ASSERT NOT has_database_privilege('orbit_owner',current_database(),'CREATE'),
+    'application object owner must not create databases or schemas at database scope';
   ASSERT NOT has_database_privilege('orbit_migrator',current_database(),'CREATE'),
     'migration role must relinquish database CREATE after provisioning queues';
 
@@ -78,6 +82,8 @@ BEGIN
     'API must not inspect global account deletion queue metadata';
   ASSERT has_table_privilege('orbit_worker','orbit.users','DELETE'),
     'worker must cascade-delete the user''s application data after file purge';
+  ASSERT NOT has_table_privilege('orbit_api','orbit.users','DELETE'),
+    'API must not bypass the durable account and private-file deletion lifecycle';
   ASSERT NOT has_table_privilege('orbit_api','orbit.memory_tombstones','DELETE'),
     'API must not delete suppression tombstones';
 END $$;

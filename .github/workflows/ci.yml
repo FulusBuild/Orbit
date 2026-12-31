@@ -107,6 +107,14 @@ jobs:
       - name: Verify database grants and role boundaries
         run: psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f db/tests/grants.sql
 
+      - name: Inventory database roles, ownership, RLS and all ACLs
+        run: psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f db/tests/security_inventory.sql
+
+      - name: Verify transaction-local RLS context across pooled connection reuse
+        env:
+          APP_DATABASE_URL: postgresql://orbit_api:api-test@localhost:5432/orbit
+        run: npm run test:db:pool
+
       - name: Verify queue runtime permissions
         env:
           QUEUE_DATABASE_URL: postgresql://orbit_queue:queue-test@localhost:5432/orbit
