@@ -297,3 +297,24 @@ test("ledger rejects duplicate signed deletion intents for the same user", async
 
   await assert.rejects(ledger.listDeletionIntents());
 });
+
+test("ledger rejects malformed hex HMAC signatures, including trailing garbage", async () => {
+  for (const malformed of ["g".repeat(64), "a".repeat(63), "a".repeat(64) + "zz"]) {
+    const store = makeStore();
+    const ledger = createLedger(store.fetchImpl);
+    await ledger.appendDeletionIntent(userA);
+
+    const key = "ledger/events/0000000000000001.json";
+    const stored = store.objects.get(key);
+    assert.ok(stored);
+    const event = JSON.parse(stored.body.toString("utf8")) as { signature: string };
+    event.signature = malformed;
+    const body = Buffer.from(JSON.stringify(event));
+    store.objects.set(key, {
+      body,
+      etag: '"' + createHash("md5").update(body).digest("hex") + '"',
+    });
+
+    await assert.rejects(ledger.listDeletionIntents());
+  }
+});

@@ -121,13 +121,11 @@ function verifyIntent(value: unknown, key: Buffer, namespace: string): DeletionI
     previousDigest: candidate.previousDigest,
   };
   const digest = sha256(canonicalIntent(unsigned));
-  const expected = createHmac("sha256", key).update(digest).digest();
-  let received: Buffer;
-  try {
-    received = Buffer.from(candidate.signature, "hex");
-  } catch {
+  if (!/^[a-f0-9]{64}$/u.test(candidate.signature)) {
     throw new StorageError("io_error");
   }
+  const expected = createHmac("sha256", key).update(digest).digest();
+  const received = Buffer.from(candidate.signature, "hex");
   if (
     digest !== candidate.digest ||
     received.length !== expected.length ||
