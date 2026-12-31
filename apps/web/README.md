@@ -1,13 +1,13 @@
 # ORBIT Web
 
-Next.js web application with a first-run welcome screen, Better Auth sign-in/sign-up/password recovery, memory browsing/search, manual memory creation and basic memory review/edit/delete actions.
+The Next.js web application provides the welcome and account flows, memory browsing/search, manual memory creation, candidate review, source inspection, pasted-text and supported-file imports, import progress/history, confirmed-memory exports and account/privacy controls.
 
-Copy .env.example to .env.local and configure NEXT_PUBLIC_API_URL. The default local API URL is http://localhost:4000.
-
-Run from the repository root after installing dependencies:
+Set `NEXT_PUBLIC_API_URL=http://localhost:4000` in `.env.local` (see `.env.example`). Run from the repository root after installing dependencies and completing the PostgreSQL/auth setup:
 
 ```sh
 npm run dev:web
 ```
 
-Document upload, automatic AI extraction, source inspection, export and full privacy/account controls are not yet implemented. Do not treat the current UI as a production-ready application.
+See [development setup](../../docs/DEVELOPMENT.md) for the complete environment and service startup instructions.
+
+The interface is still being tested and simplified. The full first-use acceptance journey and usability evaluation have not yet passed. Do not treat the current UI as production-ready.
