@@ -1,4 +1,5 @@
 import { timingSafeEqual } from "node:crypto";
+import { writeSync } from "node:fs";
 import { spawn } from "node:child_process";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -264,10 +265,8 @@ const server = createServer(async (request, response) => {
     const diagnosticCode = /^[A-Z][A-Z0-9_]{0,79}$/u.test(code)
       ? code
       : systemCode;
-    process.stdout.write(`ORBIT parser request failed at ${stage}: ${diagnosticCode}.\\n`);
-    const safeCode = diagnosticCode !== "UNKNOWN"
-      ? diagnosticCode
-      : "DOCUMENT_PARSE_FAILED";
+    const safeCode = `PARSER_${stage.toUpperCase()}_${diagnosticCode.slice(0, 52)}`.slice(0, 80);
+    writeSync(2, `ORBIT parser request failed at ${stage}: ${diagnosticCode}.\\n`);
     send(response, 422, { error: safeCode });
   } finally {
     if (directory) await rm(directory, { recursive: true, force: true }).catch(() => undefined);
