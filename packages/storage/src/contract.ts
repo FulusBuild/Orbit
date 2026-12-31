@@ -24,4 +24,6 @@ export type PrivateFileStorage = {
   markUserDeleting(userId: string): Promise<void>;
   /** Removes every stored object (including orphaned/unindexed files) for a fenced account. */
   deleteUserObjects(userId: string): Promise<void>;
+  /** Lists permanently fenced accounts whose owner-prefix purge must be retried. */
+  listDeletingUsers(): Promise<string[]>;
 };
