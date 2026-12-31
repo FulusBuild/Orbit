@@ -50,8 +50,7 @@ AS $function$
 DECLARE
   deleted_count integer;
 BEGIN
-  -- Better Auth stores generated UUID identifiers in its text ID column.
-  DELETE FROM authn."user" WHERE id = p_user_id::text;
+  DELETE FROM authn."user" WHERE id = p_user_id;
   GET DIAGNOSTICS deleted_count = ROW_COUNT;
   RETURN deleted_count > 0;
 END
