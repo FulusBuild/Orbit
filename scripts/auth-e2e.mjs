@@ -457,7 +457,7 @@ try {
          'stated',
          'candidate',
          0.8,
-         decode(${sqlLiteral(id)}, 'hex')
+         decode(md5(${sqlLiteral("bulk-" + id)}), 'hex')
        )
        RETURNING id
      )
@@ -873,7 +873,7 @@ try {
          'stated',
          'candidate',
          0.8,
-         decode(${sqlLiteral(id)}, 'hex')
+         decode(md5(${sqlLiteral("export-" + id)}), 'hex')
        )
        RETURNING id
      )
