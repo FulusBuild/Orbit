@@ -10,10 +10,12 @@ const userA = "10000000-0000-4000-8000-000000000001";
 const userB = "10000000-0000-4000-8000-000000000002";
 const integrityKey = Buffer.from("test-only-integrity-secret-with-at-least-thirty-two-bytes", "utf8");
 
-function makeStore(options: { failNextEventPut?: boolean } = {}) {
+function makeStore(options: { failNextEventPut?: boolean; failHeadCommitAfterIndex?: boolean } = {}) {
   const objects = new Map<string, { body: Buffer; etag: string }>();
   let failNextEventPut = options.failNextEventPut ?? false;
   let eventPutFailed = false;
+  let headPutCount = 0;
+  let headCommitFailed = false;
 
   const fetchImpl: typeof fetch = async (input, init) => {
     const url = input instanceof URL ? input : new URL(typeof input === "string" ? input : input.url);
@@ -31,6 +33,13 @@ function makeStore(options: { failNextEventPut?: boolean } = {}) {
     if (failNextEventPut && key.includes("/events/") && !eventPutFailed) {
       eventPutFailed = true;
       throw new Error("simulated connection loss while writing immutable event");
+    }
+    if (key === "ledger/head.json") {
+      headPutCount += 1;
+      if (options.failHeadCommitAfterIndex && headPutCount === 3 && !headCommitFailed) {
+        headCommitFailed = true;
+        throw new Error("simulated connection loss while committing the ledger head");
+      }
     }
     if (headers.get("if-none-match") === "*" && current) {
       return new Response(null, { status: 412 });
@@ -148,4 +157,19 @@ test("deletion ledger rejects tampered event content and a wrong integrity key",
     nowProvider: () => new Date("2026-12-31T12:00:00.000Z"),
   });
   await assert.rejects(wrongKeyLedger.listDeletionIntents());
+});
+
+test("an idempotent retry settles a pending append after its user index was written", async () => {
+  const store = makeStore({ failHeadCommitAfterIndex: true });
+  const ledger = createLedger(store.fetchImpl);
+
+  await assert.rejects(ledger.appendDeletionIntent(userA));
+  assert.ok(store.objects.has("ledger/events/0000000000000001.json"));
+  assert.ok(store.objects.has("ledger/by-user/" + userA + ".json"));
+
+  const retry = await ledger.appendDeletionIntent(userA);
+  assert.equal(retry.sequence, 1);
+  const events = await ledger.listDeletionIntents();
+  assert.equal(events.length, 1);
+  assert.equal(events[0].eventId, retry.eventId);
 });
