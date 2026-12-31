@@ -55,13 +55,19 @@ Navigation must work well on small phone screens. Avoid dashboard clutter, techn
 
 ## Memories
 
-A memory is a concise piece of information the user may want to find or reuse later. It includes content, category, origin, confidence where applicable, review status, timestamps and source provenance.
+A memory is a concise piece of information the user may want to find or reuse later. It includes content, category, origin, confidence where applicable, review status, timestamps, source provenance and user-curation metadata.
+
+- `origin` describes where the statement came from; editing an extracted memory does not rewrite its original `stated` or `inferred` origin.
+- `user_edited_at` records when the user last changed content or category. It is distinct from `last_verified_at`.
+- `last_verified_at` changes only when the user explicitly confirms the memory (or creates a user-written memory). A category/content edit alone is not verification.
+- Confirmation and editing make an extracted memory user-curated. Deleting its original source later removes the source and passage references but does not silently erase the retained context.
 
 - Origins: `stated`, `inferred`, `user_written`.
 - Review statuses: `candidate`, `confirmed`, `rejected`, `deleted`.
 - Origin and review status are independent.
 - Users can create, edit, confirm, reject and delete memories individually or in bulk where appropriate.
-- Users can inspect the original supporting passage and source.
+- Users can inspect the original supporting passage and source while it exists.
+- Deleting a source or import removes its raw material, passages and source links. An unreviewed, unedited extraction supported only by that source is removed; a confirmed or user-edited memory is retained without a dangling source link. User-written memories are independent of imported sources.
 - Categories are helpful defaults, not mandatory filing work: Personal, Preferences, Goals, Knowledge, Decisions, Projects and Relationships. Users should not have to choose a category during import.
 
 ## Import and AI
@@ -96,6 +102,9 @@ Users can search using ordinary words and phrases. Search results should show co
 
 - Markdown and JSON context packs.
 - Only confirmed memories are exportable, including confirmed user-written memories.
+- JSON uses the versioned, application-neutral [Portable Context Format V1](PORTABLE_CONTEXT_FORMAT.md) defined by [its JSON Schema](../schemas/portable-context-v1.schema.json).
+- The portable JSON contract preserves stable memory IDs, category, origin, review state, confidence, timestamps, source references and relationships between included memories. It does not expose raw source text or internal database fields.
+- Selected exports contain relationships only when both related memories are included.
 - Export eligibility is enforced by the API and worker, not just the UI.
 - Export requests are idempotent.
 - Users can select what to include and can delete generated exports.
