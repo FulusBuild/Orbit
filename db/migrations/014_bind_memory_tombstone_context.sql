@@ -15,18 +15,24 @@ BEGIN
 
   IF TG_OP = 'DELETE' THEN
     INSERT INTO orbit.memory_tombstones (user_id, dedupe_key)
-    VALUES (OLD.user_id, OLD.dedupe_key)
+    SELECT OLD.user_id, OLD.dedupe_key
+    WHERE EXISTS (
+      SELECT 1 FROM orbit.users WHERE id = OLD.user_id
+    )
     ON CONFLICT DO NOTHING;
     RETURN OLD;
   END IF;
 
-  IF OLD.dedupe_key IS DISTINCT FROM NEW.dedupe_key THEN
+  IF OLD.dedupe_key IS DISTINCT FROM NEW.dedupe_key
+     AND EXISTS (SELECT 1 FROM orbit.users WHERE id = OLD.user_id) THEN
     INSERT INTO orbit.memory_tombstones (user_id, dedupe_key)
     VALUES (OLD.user_id, OLD.dedupe_key)
     ON CONFLICT DO NOTHING;
   END IF;
 
-  IF NEW.status IN ('rejected','deleted') AND OLD.status IS DISTINCT FROM NEW.status THEN
+  IF NEW.status IN ('rejected','deleted')
+     AND OLD.status IS DISTINCT FROM NEW.status
+     AND EXISTS (SELECT 1 FROM orbit.users WHERE id = NEW.user_id) THEN
     INSERT INTO orbit.memory_tombstones (user_id, dedupe_key)
     VALUES (NEW.user_id, NEW.dedupe_key)
     ON CONFLICT DO NOTHING;
