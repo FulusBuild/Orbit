@@ -214,8 +214,9 @@ try {
 
   process.stdout.write("Memory upgrade migration regression passed: legacy category mapping, conservative edit backfill, origin/status/content/verification preservation, canonical default and invalid-category rejection.\\n");
 
-  // Exercise the delayed deletion-fence upgrade against a pre-existing job.
-  // The migration must backfill it correctly even though the table forces RLS.
+  // Exercise the delayed deletion-fence upgrade against both an old and a
+  // recently completed job. The old periodic marker sweep had no per-owner
+  // success receipt, so neither row may be grandfathered as already purged.
   await testClient.query("CREATE SCHEMA IF NOT EXISTS authn");
   for (const migration of [
     "019_external_deletion_ledger.sql",
@@ -230,25 +231,54 @@ try {
   const legacyDeletionUserId = randomUUID();
   const legacyDeletionJobId = randomUUID();
   const legacyUpdatedAt = "2025-06-07T08:09:10.000Z";
+  const recentDeletionUserId = randomUUID();
+  const recentDeletionJobId = randomUUID();
+  const recentUpdatedAt = new Date(Date.now() - 60_000).toISOString();
   await testClient.query(
     "INSERT INTO orbit.account_deletion_jobs (id, user_id, status, created_at, updated_at) " +
-    "VALUES ($1::uuid, $2::uuid, 'completed', $3::timestamptz, $3::timestamptz)",
-    [legacyDeletionJobId, legacyDeletionUserId, legacyUpdatedAt],
+    "VALUES ($1::uuid, $2::uuid, 'completed', $3::timestamptz, $3::timestamptz), " +
+    "($4::uuid, $5::uuid, 'completed', $6::timestamptz, $6::timestamptz)",
+    [
+      legacyDeletionJobId, legacyDeletionUserId, legacyUpdatedAt,
+      recentDeletionJobId, recentDeletionUserId, recentUpdatedAt,
+    ],
   );
   execFileSync("psql", [
     testUrl.toString(), "-v", "ON_ERROR_STOP=1", "-f",
     join(migrationDirectory, "022_deletion_fence_final_purge.sql"),
   ], { cwd: root, stdio: "inherit" });
-  const legacyFenceReceipt = await testClient.query(
-    "SELECT storage_fence_verified_at, updated_at FROM orbit.account_deletion_jobs WHERE id = $1::uuid",
-    [legacyDeletionJobId],
+  const fenceReceipts = await testClient.query(
+    "SELECT id, storage_fence_verified_at, updated_at FROM orbit.account_deletion_jobs " +
+    "WHERE id = ANY($1::uuid[]) ORDER BY id",
+    [[legacyDeletionJobId, recentDeletionJobId]],
   );
-  assert.equal(legacyFenceReceipt.rowCount, 1);
+  assert.equal(fenceReceipts.rowCount, 2);
+  for (const row of fenceReceipts.rows) {
+    assert.equal(
+      row.storage_fence_verified_at,
+      null,
+      "Migration 022 must leave completed jobs unacknowledged because earlier sweeps did not persist a receipt.",
+    );
+  }
+  const oldJob = fenceReceipts.rows.find((row) => row.id === legacyDeletionJobId);
+  const recentJob = fenceReceipts.rows.find((row) => row.id === recentDeletionJobId);
+  assert.ok(oldJob && recentJob);
   assert.equal(
-    new Date(legacyFenceReceipt.rows[0].storage_fence_verified_at).toISOString(),
-    new Date(legacyFenceReceipt.rows[0].updated_at).toISOString(),
-    "Migration 022 must grandfather completed legacy jobs under forced RLS.",
+    new Date(oldJob.updated_at).toISOString(),
+    new Date(legacyUpdatedAt).toISOString(),
+    "Migration 022 must not rewrite a legacy deletion job's retry timestamp.",
   );
+  assert.equal(
+    new Date(recentJob.updated_at).toISOString(),
+    new Date(recentUpdatedAt).toISOString(),
+    "Migration 022 must not rewrite a recently completed job's grace-period timestamp.",
+  );
+  const tableSecurity = await testClient.query(
+    "SELECT relrowsecurity, relforcerowsecurity FROM pg_class " +
+    "WHERE oid = 'orbit.account_deletion_jobs'::regclass",
+  );
+  assert.equal(tableSecurity.rows[0]?.relrowsecurity, true, "Migration 022 must keep RLS enabled.");
+  assert.equal(tableSecurity.rows[0]?.relforcerowsecurity, true, "Migration 022 must keep forced RLS enabled.");
   const fenceIndex = await testClient.query(
     "SELECT pg_get_expr(indpred, indrelid) AS predicate, indisvalid " +
     "FROM pg_index WHERE indexrelid = 'orbit.account_deletion_jobs_fence_recheck_idx'::regclass",
@@ -257,7 +287,8 @@ try {
   assert.equal(fenceIndex.rows[0].indisvalid, true);
   assert.match(fenceIndex.rows[0].predicate, /completed/u);
   assert.match(fenceIndex.rows[0].predicate, /storage_fence_verified_at IS NULL/u);
-  process.stdout.write("Deletion-fence migration regression passed: legacy completed jobs are grandfathered under forced RLS and the final-purge index is valid.\\n");
+  process.stdout.write("Deletion-fence migration regression passed: legacy and recent completed jobs remain eligible for a delayed final purge under forced RLS.\\n");
+
 } finally {
   if (testClient) await testClient.end().catch(() => undefined);
   if (databaseCreated) {
