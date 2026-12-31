@@ -69,40 +69,59 @@ function authorized(request) {
   return provided.length === expected.length && timingSafeEqual(provided, expected);
 }
 
-async function readJsonBody(request, response) {
+function readJsonBody(request, response) {
   const declaredLength = Number(request.headers["content-length"] ?? "0");
   if (Number.isFinite(declaredLength) && declaredLength > MAX_BODY_BYTES) {
     request.resume();
     send(response, 413, { error: "SOURCE_FILE_TOO_LARGE" });
-    return null;
+    return Promise.resolve(null);
   }
 
-  const chunks = [];
-  let total = 0;
-  let tooLarge = false;
-  for await (const chunk of request) {
-    if (tooLarge) continue;
-    const buffer = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
-    total += buffer.length;
-    if (total > MAX_BODY_BYTES) {
-      tooLarge = true;
-      chunks.length = 0;
-      continue;
-    }
-    chunks.push(buffer);
-  }
-  if (tooLarge) {
-    send(response, 413, { error: "SOURCE_FILE_TOO_LARGE" });
-    return null;
-  }
-  try {
-    return JSON.parse(Buffer.concat(chunks, total).toString("utf8"));
-  } catch {
-    send(response, 400, { error: "PARSER_REQUEST_INVALID" });
-    return null;
-  }
+  return new Promise((resolve) => {
+    const chunks = [];
+    let total = 0;
+    let settled = false;
+
+    request.on("data", (value) => {
+      if (settled) return;
+      const chunk = Buffer.isBuffer(value) ? value : Buffer.from(value);
+      total += chunk.length;
+      if (total > MAX_BODY_BYTES) {
+        settled = true;
+        chunks.length = 0;
+        send(response, 413, { error: "SOURCE_FILE_TOO_LARGE" });
+        request.resume();
+        resolve(null);
+        return;
+      }
+      chunks.push(chunk);
+    });
+
+    request.once("end", () => {
+      if (settled) return;
+      settled = true;
+      try {
+        resolve(JSON.parse(Buffer.concat(chunks, total).toString("utf8")));
+      } catch {
+        send(response, 400, { error: "PARSER_REQUEST_INVALID" });
+        resolve(null);
+      }
+    });
+
+    request.once("error", () => {
+      if (settled) return;
+      settled = true;
+      send(response, 400, { error: "PARSER_REQUEST_INVALID" });
+      resolve(null);
+    });
+
+    request.once("aborted", () => {
+      if (settled) return;
+      settled = true;
+      resolve(null);
+    });
+  });
 }
-
 function killProcessGroup(child) {
   if (!child.pid) return;
   try {
