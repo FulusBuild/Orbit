@@ -43,6 +43,16 @@ variable "deletion_ledger_retention_days" {
   }
 }
 
+variable "maximum_restorable_backup_age_days" {
+  description = "Approved maximum age in days of any database or object backup that may be restored. No default."
+  type        = number
+
+  validation {
+    condition     = var.maximum_restorable_backup_age_days >= 1 && floor(var.maximum_restorable_backup_age_days) == var.maximum_restorable_backup_age_days
+    error_message = "Maximum restorable backup age must be a positive whole number of days."
+  }
+}
+
 variable "ledger_restore_role_arn" {
   description = "Read-only restore operator role ARN in the security/backup account."
   type        = string
