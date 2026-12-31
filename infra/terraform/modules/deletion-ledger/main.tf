@@ -37,6 +37,10 @@ resource "aws_kms_key" "ledger" {
   deletion_window_in_days = 30
   policy                  = data.aws_iam_policy_document.kms.json
 
+  lifecycle {
+    prevent_destroy = true
+  }
+
   tags = {
     Application = "ORBIT"
     DataClass   = "deletion-ledger"
@@ -44,7 +48,7 @@ resource "aws_kms_key" "ledger" {
 }
 
 resource "aws_kms_alias" "ledger" {
-  name          = "alias/orbit-deletion-ledger"
+  name          = "alias/orbit-deletion-ledger-${replace(var.bucket_name, ".", "-")}"
   target_key_id = aws_kms_key.ledger.key_id
 }
 
@@ -52,6 +56,10 @@ resource "aws_s3_bucket" "ledger" {
   bucket              = var.bucket_name
   object_lock_enabled = true
   force_destroy       = false
+
+  lifecycle {
+    prevent_destroy = true
+  }
 
   tags = {
     Application = "ORBIT"
