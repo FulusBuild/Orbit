@@ -80,6 +80,14 @@ BEGIN
     'API must insert the owner ID when creating its durable account deletion job';
   ASSERT has_column_privilege('orbit_api','orbit.account_deletion_jobs','status','INSERT'),
     'API must insert the initial account deletion state';
+  ASSERT has_column_privilege('orbit_api','orbit.account_deletion_jobs','id','INSERT'),
+    'API must use the deterministic external ledger event UUID as the new job ID';
+  ASSERT has_column_privilege('orbit_api','orbit.account_deletion_jobs','id','UPDATE'),
+    'API must be able to rebind a non-completed job to its durable ledger event ID';
+  ASSERT has_column_privilege('orbit_api','orbit.account_deletion_jobs','ledger_sequence','INSERT'),
+    'API must attach the committed external ledger sequence to its deletion job';
+  ASSERT has_column_privilege('orbit_api','orbit.account_deletion_jobs','ledger_digest','INSERT'),
+    'API must attach the verified ledger event digest to its deletion job';
   ASSERT has_column_privilege('orbit_api','orbit.account_deletion_jobs','id','SELECT'),
     'API must read only the deletion job ID returned by its own lifecycle operation';
   ASSERT has_column_privilege('orbit_api','orbit.account_deletion_jobs','user_id','SELECT'),
@@ -92,10 +100,22 @@ BEGIN
     'API must not inspect global account deletion queue metadata';
   ASSERT has_table_privilege('orbit_worker','orbit.account_deletion_jobs','SELECT'),
     'worker must recover account deletion jobs';
+  ASSERT has_column_privilege('orbit_worker','orbit.account_deletion_jobs','id','INSERT'),
+    'worker must materialize an account deletion job from an external ledger event';
+  ASSERT has_column_privilege('orbit_worker','orbit.account_deletion_jobs','ledger_sequence','INSERT'),
+    'worker must store the reconciled ledger sequence';
+  ASSERT has_column_privilege('orbit_worker','orbit.account_deletion_jobs','ledger_digest','INSERT'),
+    'worker must store the verified ledger digest';
   ASSERT has_table_privilege('orbit_worker','orbit.account_deletion_jobs','UPDATE'),
     'worker must complete or retry account deletion jobs';
   ASSERT has_column_privilege('orbit_worker','orbit.account_deletion_jobs','claim_token','UPDATE'),
     'worker must claim and fence account deletion executions';
+  ASSERT has_function_privilege('orbit_worker','orbit.delete_auth_user_for_ledger(uuid)','EXECUTE'),
+    'worker must execute the ledger-authorized auth identity cleanup function';
+  ASSERT NOT has_function_privilege('orbit_api','orbit.delete_auth_user_for_ledger(uuid)','EXECUTE'),
+    'API must not execute the worker-only auth identity cleanup function';
+  ASSERT NOT has_table_privilege('orbit_worker','authn."user"','DELETE'),
+    'worker must not directly delete auth identity rows';
   ASSERT NOT has_table_privilege('orbit_api','orbit.account_deletion_jobs','INSERT'),
     'API must not insert worker-only account deletion metadata columns';
   ASSERT has_column_privilege('orbit_api','orbit.account_deletion_jobs','user_id','INSERT'),
