@@ -164,7 +164,33 @@ data "aws_iam_policy_document" "api" {
   }
 
   statement {
-    sid       = "ListVersionsWithinUuidOwnerPrefixes"
+    sid       = "CheckOwnDeletionFence"
+    effect    = "Allow"
+    actions   = ["s3:ListBucket"]
+    resources = [aws_s3_bucket.private_data.arn]
+
+    condition {
+      test     = "StringLike"
+      variable = "s3:prefix"
+      values   = ["_orbit/deleting/*"]
+    }
+  }
+
+  statement {
+    sid       = "CheckOwnDeletionFence"
+    effect    = "Allow"
+    actions   = ["s3:ListBucket"]
+    resources = [aws_s3_bucket.private_data.arn]
+
+    condition {
+      test     = "StringLike"
+      variable = "s3:prefix"
+      values   = ["_orbit/deleting/*"]
+    }
+  }
+
+  statement {
+    sid       = "ListVersionsWithinOwnerAndDeletionPrefixes"
     effect    = "Allow"
     actions   = ["s3:ListBucketVersions"]
     resources = [aws_s3_bucket.private_data.arn]
