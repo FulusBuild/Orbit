@@ -19,7 +19,7 @@ INSERT INTO orbit.users(id) VALUES (orbit.current_user_id()) ON CONFLICT DO NOTH
 INSERT INTO orbit.memories(user_id,content,origin,status,dedupe_key)
   VALUES (orbit.current_user_id(),'private preference','stated','candidate',decode('01','hex'));
 
-DO $
+DO $category_contract$
 DECLARE default_category text;
 BEGIN
   SELECT category INTO default_category
@@ -35,7 +35,7 @@ BEGIN
   EXCEPTION WHEN check_violation THEN
     NULL;
   END;
-END $;
+END $category_contract$;
 
 INSERT INTO orbit.ai_processing_consents(user_id,consent_version)
   VALUES (orbit.current_user_id(),'test-consent-v1');
