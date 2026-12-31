@@ -54,6 +54,7 @@ export default function HomePage() {
   const user = sessionState.data?.user;
   const [section, setSection] = useState<Section>("Home");
   const [query, setQuery] = useState("");
+  const [isOnline, setIsOnline] = useState<boolean | null>(null);
   const [debouncedQuery, setDebouncedQuery] = useState("");
   const [memories, setMemories] = useState<Memory[]>([]);
   const [loadingMemories, setLoadingMemories] = useState(false);
@@ -101,6 +102,17 @@ export default function HomePage() {
   const [activeImportId, setActiveImportId] = useState<string | null>(null);
   const [importStatus, setImportStatus] = useState<ImportStatus | null>(null);
   const [importStatusMessage, setImportStatusMessage] = useState("");
+
+  useEffect(() => {
+    const updateConnectionStatus = () => setIsOnline(navigator.onLine);
+    updateConnectionStatus();
+    window.addEventListener("online", updateConnectionStatus);
+    window.addEventListener("offline", updateConnectionStatus);
+    return () => {
+      window.removeEventListener("online", updateConnectionStatus);
+      window.removeEventListener("offline", updateConnectionStatus);
+    };
+  }, []);
 
   useEffect(() => {
     const loadPublicConfig = async () => {
@@ -753,6 +765,7 @@ export default function HomePage() {
     return (
       <main className="public-home">
         <a className="brand public-brand" href="/"><span className="brand-mark">O</span>ORBIT</a>
+        {isOnline === false && <p className="offline-banner" role="status">Your device reports that it is offline. Connect to the internet to sign in or create an account.</p>}
         <div className="public-copy">
           <p className="eyebrow">A PLACE FOR WHAT MATTERS</p>
           <h1>Your digital life.<br/><em>Your context. Your control.</em></h1>
@@ -788,6 +801,7 @@ export default function HomePage() {
           </button>
         </header>
 
+        {isOnline === false && <div className="offline-banner" role="status">Your device reports that it is offline. ORBIT needs a connection to load or save information. Actions that failed are not saved automatically; retry them after reconnecting.</div>}
         {notice && <div className="notice" role="status">{notice}<button onClick={() => setNotice("")} aria-label="Dismiss message">×</button></div>}
         {loadError && <div className="notice error" role="alert">{loadError}</div>}
         {sourcePreview && <div className="source-backdrop" role="presentation" onClick={() => setSourcePreview(null)}><section ref={sourceDialogRef} className="source-dialog" role="dialog" aria-modal="true" aria-labelledby="source-dialog-title" aria-describedby="source-dialog-excerpt" tabIndex={-1} onClick={(event) => event.stopPropagation()}><button className="source-close" onClick={() => setSourcePreview(null)} aria-label="Close source">×</button><p className="eyebrow">ORIGINAL SOURCE</p><h2 id="source-dialog-title">{sourcePreview.title}</h2><p id="source-dialog-excerpt" className="source-excerpt">{sourcePreview.text_excerpt}</p><button className="secondary-button" onClick={() => setSourcePreview(null)}>Close</button></section></div>}
