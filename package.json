@@ -20,6 +20,7 @@
     "test:db:pool": "npm run test:pool --workspace @orbit/db",
     "test:ai": "npm run build --workspace @orbit/context && npm run test --workspace @orbit/ai",
     "queue:smoke": "tsx scripts/check-queue-runtime.ts",
+    "restore:reconcile": "npm run build:storage && node scripts/restore-reconcile.mjs",
     "build:storage": "npm run build --workspace @orbit/storage",
     "test:storage": "npm run test --workspace @orbit/storage",
     "test:worker": "npm run build --workspace @orbit/context && npm run test --workspace @orbit/worker",
