@@ -1572,11 +1572,9 @@ try {
       `SELECT id FROM orbit.sources WHERE import_id = ${sqlLiteral(unavailableImportId)} LIMIT 1`,
     );
     assert.ok(unavailableAttemptId && unavailableSourceId, "Parser-unavailable fixture is missing its source or attempt.");
-    await waitForProcessingAttempt(
-      unavailableAttemptId,
-      (attempt) => attempt.status === "running" && attempt.errorCode === "SOURCE_PARSING",
-      "worker entering the actual parser-unavailable path",
-    );
+    // A refused TCP connection can fail so quickly that the transient
+    // SOURCE_PARSING state is not observable from the polling loop. Assert the
+    // durable terminal state and its side effects instead.
     const unavailableAttempt = await waitForProcessingAttempt(
       unavailableAttemptId,
       (attempt) => attempt.status === "failed" && attempt.attemptCount === 1,
