@@ -1,6 +1,8 @@
 import { z } from "zod";
 import { MEMORY_CATEGORIES } from "./categories.js";
 
+const dateTimeSchema = z.string().datetime({ offset: true });
+
 export const PORTABLE_CONTEXT_FORMAT = "application/vnd.orbit.context+json" as const;
 export const PORTABLE_CONTEXT_SCHEMA_VERSION = 1 as const;
 
@@ -8,21 +10,21 @@ export const portableContextV1Schema = z.object({
   format: z.literal(PORTABLE_CONTEXT_FORMAT),
   schemaVersion: z.literal(PORTABLE_CONTEXT_SCHEMA_VERSION),
   product: z.literal("ORBIT"),
-  generatedAt: z.string().min(1),
+  generatedAt: dateTimeSchema,
   memories: z.array(z.object({
     id: z.string().uuid(),
-    content: z.string().min(1),
+    content: dateTimeSchema,
     category: z.enum(MEMORY_CATEGORIES),
     origin: z.enum(["stated", "inferred", "user_written"]),
     reviewStatus: z.enum(["candidate", "confirmed", "rejected"]),
     confidence: z.number().min(0).max(1).nullable(),
-    createdAt: z.string().min(1),
-    updatedAt: z.string().min(1),
-    lastVerifiedAt: z.string().min(1).nullable(),
-    userEditedAt: z.string().min(1).nullable(),
+    createdAt: dateTimeSchema,
+    updatedAt: dateTimeSchema,
+    lastVerifiedAt: dateTimeSchema.nullable(),
+    userEditedAt: dateTimeSchema.nullable(),
     sources: z.array(z.object({
       id: z.string().uuid(),
-      title: z.string().min(1),
+      title: dateTimeSchema,
       passageId: z.string().uuid(),
       locator: z.unknown(),
     }).strict()),
@@ -31,7 +33,7 @@ export const portableContextV1Schema = z.object({
     memoryIds: z.tuple([z.string().uuid(), z.string().uuid()]),
     kind: z.enum(["duplicate", "conflict"]),
     status: z.enum(["open", "resolved"]),
-    resolvedAt: z.string().min(1).nullable(),
+    resolvedAt: dateTimeSchema.nullable(),
   }).strict()),
 }).strict().superRefine((context, ctx) => {
   const memoryIds = new Set(context.memories.map((memory) => memory.id));
