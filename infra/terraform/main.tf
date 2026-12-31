@@ -1,3 +1,9 @@
+data "aws_caller_identity" "application" {}
+
+data "aws_caller_identity" "ledger" {
+  provider = aws.ledger
+}
+
 module "private_data" {
   source = "./modules/private-data"
 
@@ -19,12 +25,35 @@ resource "terraform_data" "deletion_ledger_retention_guard" {
   input = {
     retention_days                     = var.deletion_ledger_retention_days
     maximum_restorable_backup_age_days = var.maximum_restorable_backup_age_days
+    application_account_id              = data.aws_caller_identity.application.account_id
+    ledger_account_id                   = data.aws_caller_identity.ledger.account_id
   }
 
   lifecycle {
     precondition {
       condition     = var.deletion_ledger_retention_days >= var.maximum_restorable_backup_age_days
       error_message = "Deletion-ledger COMPLIANCE retention must be at least the maximum restorable database/object backup age."
+    }
+
+    precondition {
+      condition     = data.aws_caller_identity.application.account_id != data.aws_caller_identity.ledger.account_id
+      error_message = "The deletion-ledger provider must resolve to a different AWS account from the application provider."
+    }
+
+    precondition {
+      condition = try(
+        split(":", var.ledger_account_role_arn)[4] == data.aws_caller_identity.ledger.account_id,
+        false
+      )
+      error_message = "ledger_account_role_arn must be a role in the account actually selected by the ledger provider."
+    }
+
+    precondition {
+      condition = alltrue([
+        for role_arn in [var.api_role_arn, var.worker_role_arn, var.ledger_restore_role_arn] :
+        try(split(":", role_arn)[4] == data.aws_caller_identity.application.account_id, false)
+      ])
+      error_message = "API, worker and staging restore roles must all belong to the application AWS account."
     }
 
     precondition {

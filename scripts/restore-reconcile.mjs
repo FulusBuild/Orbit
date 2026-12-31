@@ -19,6 +19,25 @@ function uuid(value) {
   }
 }
 
+async function verifyDatabaseIdentity(pool, label, expected) {
+  if (!expected.database || !expected.role.startsWith("orbit_restore_") ||
+      !expected.clusterName.startsWith("orbit-staging-")) {
+    throw new Error("RESTORE_EXPECTED_" + label + "_IDENTITY_INVALID");
+  }
+
+  const result = await pool.query(
+    "SELECT current_database() AS database_name, current_user AS role_name, " +
+    "current_setting('cluster_name', true) AS cluster_name",
+  );
+  const actual = result.rows[0];
+  if (!actual ||
+      actual.database_name !== expected.database ||
+      actual.role_name !== expected.role ||
+      actual.cluster_name !== expected.clusterName) {
+    throw new Error("RESTORE_DATABASE_IDENTITY_MISMATCH_" + label);
+  }
+}
+
 function lastCheckpoint(events) {
   const last = events.at(-1);
   return last
@@ -162,31 +181,79 @@ async function main() {
     throw new Error("RESTORE_DATA_AND_LEDGER_BUCKETS_MUST_BE_DISTINCT");
   }
 
-  const manifestPath = required("ORBIT_RESTORE_MANIFEST_PATH");
-  const workerPool = new Pool({ connectionString: required("WORKER_DATABASE_URL"), max: 2 });
-  const queuePool = new Pool({ connectionString: required("QUEUE_DATABASE_URL"), max: 1 });
+  const config = {
+    manifestPath: required("ORBIT_RESTORE_MANIFEST_PATH"),
+    backupId: required("ORBIT_RESTORE_BACKUP_ID"),
+    expectedDataBucket: required("ORBIT_RESTORE_EXPECTED_DATA_BUCKET"),
+    expectedLedgerBucket: required("ORBIT_RESTORE_EXPECTED_LEDGER_BUCKET"),
+    workerDatabaseUrl: required("ORBIT_RESTORE_WORKER_DATABASE_URL"),
+    queueDatabaseUrl: required("ORBIT_RESTORE_QUEUE_DATABASE_URL"),
+    workerIdentity: {
+      database: required("ORBIT_RESTORE_EXPECTED_WORKER_DATABASE"),
+      role: required("ORBIT_RESTORE_EXPECTED_WORKER_ROLE"),
+      clusterName: required("ORBIT_RESTORE_EXPECTED_WORKER_CLUSTER_NAME"),
+    },
+    queueIdentity: {
+      database: required("ORBIT_RESTORE_EXPECTED_QUEUE_DATABASE"),
+      role: required("ORBIT_RESTORE_EXPECTED_QUEUE_ROLE"),
+      clusterName: required("ORBIT_RESTORE_EXPECTED_QUEUE_CLUSTER_NAME"),
+    },
+    storageRegion: required("ORBIT_S3_REGION"),
+    storageKmsKeyId: required("ORBIT_S3_KMS_KEY_ID"),
+    ledgerRegion: required("ORBIT_DELETION_LEDGER_REGION"),
+    ledgerKmsKeyId: required("ORBIT_DELETION_LEDGER_KMS_KEY_ID"),
+    ledgerHmacKey: required("ORBIT_DELETION_LEDGER_HMAC_KEY"),
+  };
+  if (restoreBucket !== config.expectedDataBucket ||
+      ledgerBucket !== config.expectedLedgerBucket) {
+    throw new Error("RESTORE_BUCKET_IDENTITY_MISMATCH");
+  }
+  if (config.workerIdentity.role === config.queueIdentity.role) {
+    throw new Error("RESTORE_DATABASE_ROLES_MUST_BE_DISTINCT");
+  }
+
+  const workerPool = new Pool({
+    connectionString: config.workerDatabaseUrl,
+    max: 2,
+    connectionTimeoutMillis: 10_000,
+    application_name: "orbit-restore-reconcile-worker",
+  });
+  const queuePool = new Pool({
+    connectionString: config.queueDatabaseUrl,
+    max: 1,
+    connectionTimeoutMillis: 10_000,
+    application_name: "orbit-restore-reconcile-queue",
+  });
+
+  try {
+    await verifyDatabaseIdentity(workerPool, "WORKER", config.workerIdentity);
+    await verifyDatabaseIdentity(queuePool, "QUEUE", config.queueIdentity);
+  } catch (error) {
+    await Promise.allSettled([queuePool.end(), workerPool.end()]);
+    throw error;
+  }
 
   const storage = createPrivateFileStorage({
     driver: "s3",
     bucket: restoreBucket,
-    region: required("ORBIT_S3_REGION"),
+    region: config.storageRegion,
     endpoint: process.env.ORBIT_S3_ENDPOINT_URL,
     forcePathStyle: process.env.ORBIT_S3_FORCE_PATH_STYLE === "true",
-    kmsKeyId: required("ORBIT_S3_KMS_KEY_ID"),
+    kmsKeyId: config.storageKmsKeyId,
   });
   const ledger = new S3DeletionLedger({
     bucket: ledgerBucket,
-    region: required("ORBIT_DELETION_LEDGER_REGION"),
+    region: config.ledgerRegion,
     endpoint: process.env.ORBIT_DELETION_LEDGER_ENDPOINT_URL,
-    kmsKeyId: required("ORBIT_DELETION_LEDGER_KMS_KEY_ID"),
-    integrityKey: required("ORBIT_DELETION_LEDGER_HMAC_KEY"),
+    kmsKeyId: config.ledgerKmsKeyId,
+    integrityKey: config.ledgerHmacKey,
   });
 
   const startedAt = new Date().toISOString();
   const manifest = {
     schemaVersion: 1,
     status: "running",
-    backupId: required("ORBIT_RESTORE_BACKUP_ID"),
+    backupId: config.backupId,
     startedAt,
     completedAt: null,
     ledgerHighWater: null,
@@ -230,14 +297,14 @@ async function main() {
     manifest.status = "reconciled";
     manifest.completedAt = new Date().toISOString();
     manifest.resultDigest = digestManifest(manifest);
-    await writeManifest(manifestPath, manifest);
+    await writeManifest(config.manifestPath, manifest);
     process.stdout.write("ORBIT restore reconciliation complete. Keep traffic fenced until operator verification and promotion.\n");
   } catch (error) {
     manifest.status = "failed";
     manifest.failureCount += 1;
     manifest.completedAt = new Date().toISOString();
     manifest.resultDigest = digestManifest(manifest);
-    await writeManifest(manifestPath, manifest).catch(() => undefined);
+    await writeManifest(config.manifestPath, manifest).catch(() => undefined);
     throw error;
   } finally {
     await queuePool.end().catch(() => undefined);
