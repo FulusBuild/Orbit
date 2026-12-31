@@ -1102,6 +1102,22 @@ async function handleAccountDeletionJob(rawData: unknown): Promise<void> {
 }
 
 
+async function recoverStorageDeletionFences(): Promise<void> {
+  const userIds = await storage.listDeletingUsers();
+  let failed = false;
+  for (const userId of userIds) {
+    try {
+      // Catch uploads whose process died after PUT but before the post-upload
+      // marker check could remove the late object version.
+      await storage.deleteUserObjects(userId);
+    } catch {
+      // Keep the permanent marker and retry during the next sweep.
+      failed = true;
+    }
+  }
+  if (failed) throw new Error("STORAGE_DELETION_FENCE_PURGE_FAILED");
+}
+
 type LedgerCheckpointRecord = {
   committed_sequence: string;
   last_digest: string;
@@ -1389,6 +1405,9 @@ async function main(): Promise<void> {
     await handleAccountDeletionJob(job.data);
   });
 
+  await recoverStorageDeletionFences().catch(() => {
+    process.stderr.write("ORBIT retained private-file deletion fences for retry.\\n");
+  });
   await recoverQueuedAttempts();
   await recoverExportJobs(boss);
   await recoverSourcePurgeJobs();
@@ -1401,11 +1420,20 @@ async function main(): Promise<void> {
   }, 30_000);
   recoveryTimer.unref();
 
+  // Keep marker enumeration off the 30-second queue/ledger recovery loop.
+  const storageFenceTimer = setInterval(() => {
+    void recoverStorageDeletionFences().catch(() => {
+      process.stderr.write("ORBIT retained private-file deletion fences for retry.\\n");
+    });
+  }, 5 * 60_000);
+  storageFenceTimer.unref();
+
   process.stdout.write("ORBIT worker started.\n");
 
   const shutdown = async (signal: string) => {
     process.stdout.write(`ORBIT worker stopping after ${signal}.\n`);
     clearInterval(recoveryTimer);
+    clearInterval(storageFenceTimer);
     await boss.stop();
     await workerPool.end();
     process.exit(0);
