@@ -789,7 +789,7 @@ export default function HomePage() {
             <p className="intro">Keep the important things from your digital life in one place. Find them when you need them. Take them wherever you go.</p>
           </div>
           <label className="search-wrap"><span aria-hidden="true">⌕</span><input value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Search your information..." aria-label="Search your information"/></label>
-          <div className="stats-row"><div><strong>{savedCount}</strong><span>Saved memories</span></div><div><strong>{reviewCount}</strong><span>To review</span></div></div>
+          <div className="stats-row"><div><strong>{savedCount}</strong><span>{query.trim() ? "Matching saved" : "Saved memories"}</span></div><div><strong>{reviewCount}</strong><span>{query.trim() ? "Matching to review" : "To review"}</span></div></div>
           <div className="section-heading"><div><p className="eyebrow">YOUR SPACE</p><h2>Bring in what matters</h2></div><button className="text-button" onClick={() => setSection("Memories")}>View memories ↗</button></div>
           <div className="action-grid">
             <button className="action-card" onClick={() => setSection("Import")}><span className="action-icon">↥</span><strong>Upload a file</strong><small>Bring in a document or conversation export.</small><b>↗</b></button>
@@ -803,7 +803,7 @@ export default function HomePage() {
         {section === "Memories" && <>
           <div className="page-intro"><p className="eyebrow">YOUR INFORMATION</p><h1>Memories</h1><p className="intro">The details, ideas and decisions you choose to keep.</p></div>
           <label className="search-wrap"><span aria-hidden="true">⌕</span><input value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Search memories..." aria-label="Search memories"/></label>
-          <div className="memory-toolbar"><span>{memories.length} {memories.length === 1 ? "memory" : "memories"}</span><button className="text-button" onClick={() => setSection("Import")}>＋ Add memory</button></div>
+          <div className="memory-toolbar"><span>{memories.length} {query.trim() ? "matching " : ""}{memories.length === 1 ? "memory" : "memories"}</span><button className="text-button" onClick={() => setSection("Import")}>＋ Add memory</button></div>
           <div className="export-controls">
             <div className="export-options">
               <label htmlFor="export-format">Export format</label>
