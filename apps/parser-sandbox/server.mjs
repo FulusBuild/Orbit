@@ -161,7 +161,7 @@ async function runParser(sourcePath, extension, response) {
       if (timedOut) return reject(new Error("DOCUMENT_PARSE_TIMEOUT"));
       if (tooMuchOutput) return reject(new Error("PARSED_TEXT_LIMIT_EXCEEDED"));
       if (code !== 0) {
-        const errorCode = new RegExp("\\\\bERR_[A-Z0-9_]+\\\\b", "u").exec(stderr)?.[0];
+        const errorCode = /\\bERR_[A-Z0-9_]+\\b/u.exec(stderr)?.[0];
         const safeCode =
           errorCode ??
           stderr.match(/^([A-Z0-9_]+)$/mu)?.[1] ??
