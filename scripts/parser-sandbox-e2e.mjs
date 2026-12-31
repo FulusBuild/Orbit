@@ -111,6 +111,9 @@ try {
   const nodeErrno = /\\berrno:\\s*(-?[0-9]+)/u.exec(stderr)?.[1] ?? "NONE";
   const nodeSyscall = /\\bsyscall:\\s*["']([A-Za-z0-9_]+)/u.exec(stderr)?.[1] ?? "NONE";
   const errorType = /\\n([A-Za-z]+Error):/u.exec(stderr)?.[1] ?? "UNKNOWN";
+  const referenceErrorSymbol = /ReferenceError:\\s*([A-Za-z_$][A-Za-z0-9_$]*)\\s+is not defined/u.exec(stderr)?.[1] ?? "NONE";
+  const typeErrorProperty = /TypeError:[^\\n]{0,120}reading ["']([A-Za-z0-9_$]+)["']/u.exec(stderr)?.[1] ?? "NONE";
+  const safeUpperError = /\\b([A-Z][A-Z0-9_]{1,63})\\b/u.exec(stderr)?.[1] ?? "NONE";
   process.stdout.write(JSON.stringify({
     status: result.status,
     signal: result.signal,
@@ -121,6 +124,9 @@ try {
     parserErrno: safeDiagnostic?.[1] ?? "NONE",
     parserSyscall: safeDiagnostic?.[2] ?? "NONE",
     nodeErrorType: errorType,
+    referenceErrorSymbol,
+    typeErrorProperty,
+    safeUpperError,
     nodeErrorCode: nodeCode,
     nodeErrno,
     nodeSyscall,
