@@ -4,7 +4,7 @@
 
 ## Restore runner
 
-The repository includes `scripts/restore-reconcile.mjs`. It is deliberately a staging-only, fail-closed command; it does not start services, promote a deployment or configure cloud infrastructure.
+The repository includes `scripts/restore-reconcile.mjs`. It is deliberately a staging-only, fail-closed command; it does not start services, promote a deployment or configure cloud infrastructure. Terraform provisions a separate versioned staging restore bucket and a dedicated application-account restore role. That role receives object purge permissions only on the staging restore bucket and read-only access to the separate ledger bucket/KMS key; it does not receive permissions to purge the live private-data bucket or write the deletion ledger.
 
 After restoring the database and private-object backup into isolated staging, keep the API, workers, schedules and hosted AI stopped. Set:
 
@@ -12,7 +12,8 @@ After restoring the database and private-object backup into isolated staging, ke
 - `ORBIT_RESTORE_FENCED=true`
 - `ORBIT_RESTORE_BACKUP_ID` to the snapshot identifier
 - `ORBIT_RESTORE_MANIFEST_PATH` to a protected operator-controlled path
-- The normal S3 data-bucket and independent deletion-ledger environment values
+- The isolated staging restore S3 bucket and its KMS key (never the live production private-data bucket)
+- The independent deletion-ledger bucket, its KMS key and HMAC integrity key
 - `WORKER_DATABASE_URL` and `QUEUE_DATABASE_URL` for the restored staging database only
 
 Build and run:
@@ -21,7 +22,7 @@ Build and run:
 npm run restore:reconcile
 ```
 
-The runner reads the ledger without settling/mutating pending ledger events, verifies the full sequence/hash/HMAC chain, fences each owner in the restored data bucket, purges every object version under that owner prefix, deletes matching active/archived pg-boss payloads, invokes the restricted auth identity cleanup function, removes the ORBIT user row and records a completed deletion receipt. It repeats the ledger read until the high-water mark stabilizes, then writes a manifest with backup ID, ledger high-water mark/digest, event count, deleted-owner count and queue purge count. It includes no names, email addresses or personal content.
+The runner reads the ledger without settling/mutating pending ledger events, uses the configured ledger KMS key, verifies the full sequence/hash/HMAC chain, fences each owner in the isolated restored-object bucket, purges every object version under that owner prefix, deletes matching active/archived pg-boss payloads, invokes the restricted auth identity cleanup function, removes the ORBIT user row and records a completed deletion receipt. It repeats the ledger read until the high-water mark stabilizes, then writes a manifest with backup ID, ledger high-water mark/digest, event count, deleted-owner count and queue purge count. It includes no names, email addresses or personal content.
 
 A missing ledger head, pending append, invalid HMAC, sequence gap, unavailable bucket, unsupported queue schema, failed object purge or database failure causes a non-zero exit and a failed manifest where possible. Keep the environment fenced after success until an operator verifies the manifest, confirms the ledger head has not advanced, runs the deployment database security inventory and explicitly authorizes promotion. The script does not provide an atomic barrier against a deletion request arriving after its final head check; the API must remain fenced until promotion is complete.
 
