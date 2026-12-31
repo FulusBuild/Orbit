@@ -172,7 +172,7 @@ RESET ROLE;
 SET ROLE orbit_api;
 SELECT set_config('orbit.user_id','00000000-0000-4000-8000-00000000000a',true);
 DELETE FROM orbit.memories WHERE content = 'private preference';
-DELETE FROM orbit.users WHERE id = orbit.current_user_id();
+-- The entire test runs inside ROLLBACK; do not delete the root row as orbit_api.
 
 ROLLBACK;
 \echo RLS tests passed
