@@ -105,10 +105,11 @@ The restore runbook must also account for new deletion intents arriving while re
 - [ ] Provision the private data bucket, customer-managed KMS key, bucket policy and separate API/worker IAM roles.
 - [ ] Provision the deletion-ledger bucket in the separate security/backup account, Object Lock and reader/writer IAM roles.
 - [ ] Deploy API and worker with their separate task roles and set `ORBIT_STORAGE_DRIVER=s3`, `ORBIT_S3_BUCKET`, `ORBIT_S3_REGION` and `ORBIT_S3_KMS_KEY_ID`.
-- [ ] Verify the adapter against a disposable versioned S3 bucket: conditional create, same-key retry, content read, exact-key all-version delete, delete-marker removal, paginated owner-prefix purge and KMS encryption.
+- [x] Add automated S3 adapter tests for conditional create, same-key retry, content read, exact-key all-version delete, delete-marker removal, paginated owner-prefix purge and KMS request signing.
+- [ ] Verify the adapter against a disposable versioned S3 bucket and confirm effective KMS encryption, owner-only IAM access and policy enforcement.
 - [ ] Verify account deletion with uploads racing the owner fence, database-insert failure/orphan objects, worker crash/retry and a second worker claim.
-- [ ] Implement the signed append-only ledger, API write-before-delete hook and worker ledger-to-job reconciliation.
-- [ ] Test restore of a pre-deletion DB/object backup, missing/corrupt event, pending append, failed ledger read, pagination/high-water mark, partial object purge and repeated reconciliation.
+- [x] Implement the signed append-only ledger, API write-before-delete hook and worker ledger-to-job reconciliation in application code (migration 019).
+- [ ] Exercise the restore runner with pre-deletion database/object backups in a disposable AWS account; inject missing/corrupt events, pending append, failed ledger reads, high-water mark changes, partial object purge and repeated reconciliation.
 - [ ] Run the read-only database security inventory against the deployed database; CI on a disposable database is not a substitute.
 
 ## Current status
