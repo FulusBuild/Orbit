@@ -14,12 +14,13 @@ BEGIN
   END IF;
 
   IF TG_OP = 'DELETE' THEN
-    INSERT INTO orbit.memory_tombstones (user_id, dedupe_key)
-    SELECT OLD.user_id, OLD.dedupe_key
-    WHERE EXISTS (
-      SELECT 1 FROM orbit.users WHERE id = OLD.user_id
-    )
-    ON CONFLICT DO NOTHING;
+    -- Avoid even issuing the INSERT if the parent is no longer visible.
+    -- A SELECT ... WHERE EXISTS still requires INSERT privilege before filtering.
+    IF EXISTS (SELECT 1 FROM orbit.users WHERE id = OLD.user_id) THEN
+      INSERT INTO orbit.memory_tombstones (user_id, dedupe_key)
+      VALUES (OLD.user_id, OLD.dedupe_key)
+      ON CONFLICT DO NOTHING;
+    END IF;
     RETURN OLD;
   END IF;
 
