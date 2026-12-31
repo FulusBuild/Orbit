@@ -10,6 +10,19 @@ output "private_data_kms_key_arn" {
   value = module.private_data.kms_key_arn
 }
 
+output "restore_data_bucket_name" {
+  value = module.restore_data.bucket_name
+}
+
+output "restore_data_bucket_region" {
+  value = var.aws_region
+}
+
+output "restore_data_kms_key_arn" {
+  value = module.restore_data.kms_key_arn
+}
+
+
 output "private_data_api_policy_arn" {
   value = module.private_data.api_policy_arn
 }
