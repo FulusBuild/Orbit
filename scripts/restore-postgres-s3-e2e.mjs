@@ -261,6 +261,8 @@ async function main() {
     nodeEnv: process.env.NODE_ENV,
     dataEndpoint,
     ledgerEndpoint,
+    workerDatabaseUrl: databaseUrl,
+    queueDatabaseUrl: databaseUrl,
   });
   const accessKey = required("ORBIT_TEST_S3_ACCESS_KEY_ID");
   const secretKey = required("ORBIT_TEST_S3_SECRET_ACCESS_KEY");
