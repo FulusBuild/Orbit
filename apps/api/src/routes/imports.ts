@@ -551,6 +551,7 @@ export async function registerImportRoutes(app: FastifyInstance): Promise<void> 
         "AND p.id = ms.source_passage_id AND p.user_id = ms.user_id " +
         "AND s.id = p.source_id AND s.user_id = p.user_id " +
         "AND s.import_id = $1::uuid AND m.origin <> 'user_written' " +
+        "AND m.status <> 'confirmed' AND m.user_edited_at IS NULL " +
         "AND NOT EXISTS (" +
         " SELECT 1 FROM orbit.memory_sources other_ms " +
         " JOIN orbit.source_passages other_p ON other_p.id = other_ms.source_passage_id AND other_p.user_id = other_ms.user_id " +
@@ -611,6 +612,7 @@ export async function registerImportRoutes(app: FastifyInstance): Promise<void> 
         "WHERE ms.memory_id = m.id AND ms.user_id = m.user_id " +
         "AND p.id = ms.source_passage_id AND p.user_id = ms.user_id " +
         "AND p.source_id = $1::uuid AND m.origin <> 'user_written' " +
+        "AND m.status <> 'confirmed' AND m.user_edited_at IS NULL " +
         "AND NOT EXISTS (" +
         " SELECT 1 FROM orbit.memory_sources other_ms " +
         " JOIN orbit.source_passages other_p ON other_p.id = other_ms.source_passage_id AND other_p.user_id = other_ms.user_id " +
