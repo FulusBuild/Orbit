@@ -100,13 +100,14 @@ Configure the root `.env` with local PostgreSQL URLs, restricted local runtime r
 For real S3 API protocol tests without AWS, start the optional local SeaweedFS service and run the integration test:
 
 ```sh
-docker compose --profile s3-test up -d seaweedfs
+docker compose --profile s3-test up -d seaweedfs seaweedfs-ledger
 ```
 
 Set these values in the root `.env` (or export them in the shell):
 
 ```sh
 ORBIT_TEST_S3_ENDPOINT=http://127.0.0.1:8333
+ORBIT_TEST_S3_LEDGER_ENDPOINT=http://127.0.0.1:8334
 ORBIT_TEST_S3_ACCESS_KEY_ID=orbit-local-access
 ORBIT_TEST_S3_SECRET_ACCESS_KEY=orbit-local-secret
 ```
