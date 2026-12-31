@@ -604,7 +604,7 @@ async function cancelPendingExtractionRetry(attemptId) {
          FROM pgboss.job
          WHERE name = 'orbit-extract-memories'
            AND data->>'attemptId' = ${sqlLiteral(attemptId)}
-         ORDER BY createdon DESC`,
+`,
       );
       jobIds = rows.split(/\r?\n/u).filter(Boolean).map((row) => {
         const [id, state] = row.split("|");
