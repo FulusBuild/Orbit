@@ -580,6 +580,15 @@ try {
   const exactlyAtLimit = Buffer.alloc(1024, 0x20);
   exactlyAtLimit.write("ORBIT upload E2E file", 0, "utf8");
   const uploadKey = `orbit-upload-${id}`;
+  const hostileOriginUpload = await uploadFileRequest(
+    "hostile.txt",
+    Buffer.from("This upload should be blocked by the origin check."),
+    newLogin.cookie,
+    `orbit-hostile-upload-${id}`,
+    "https://attacker.example",
+  );
+  assert.equal(hostileOriginUpload.status, 403, "The upload route accepted an untrusted origin.");
+
   const firstUpload = await uploadFileRequest("memory.txt", exactlyAtLimit, newLogin.cookie, uploadKey);
   assert.equal(firstUpload.status, 202, `A valid file at the configured size limit was rejected: ${firstUpload.text.slice(0, 500)}`);
   const importId = firstUpload.json?.import?.id;
@@ -673,11 +682,40 @@ try {
   assert.equal(passageView.status, 200, "The owner could not inspect the pasted-text source passage.");
   assert.ok(passageView.json?.source?.text_excerpt?.includes(pastedText), "Source inspection did not return the original pasted text.");
 
+  const hostileSourceDelete = await apiRequest(`/v1/sources/${textSourceId}`, {
+    method: "DELETE",
+    cookie: newLogin.cookie,
+    origin: "https://attacker.example",
+  });
+  assert.equal(hostileSourceDelete.status, 403, "Source deletion accepted an untrusted origin.");
+
   const textImportList = await apiRequest("/v1/imports", { cookie: newLogin.cookie });
   assert.ok(
     textImportList.json?.imports?.some((item) => item.id === textImportId && item.sourceCount === 1),
     "The import history did not include the pasted-text import.",
   );
+
+  const sourceDelete = await apiRequest(`/v1/sources/${textSourceId}`, {
+    method: "DELETE",
+    cookie: newLogin.cookie,
+  });
+  assert.equal(sourceDelete.status, 202, "The owner could not delete a pasted-text source.");
+  const deletedPassageRead = await apiRequest(
+    `/v1/sources/${textSourceId}/passages/${textPassageId}`,
+    { cookie: newLogin.cookie },
+  );
+  assert.equal(deletedPassageRead.status, 404, "A deleted source passage remained accessible.");
+  const remainingSourcesAfterSourceDelete = Number(runPsql(
+    `SELECT count(*) FROM orbit.sources WHERE id = ${sqlLiteral(textSourceId)}`,
+  ));
+  assert.equal(remainingSourcesAfterSourceDelete, 0, "Source deletion left its source row behind.");
+
+  const hostileImportDelete = await apiRequest(`/v1/imports/${textImportId}`, {
+    method: "DELETE",
+    cookie: newLogin.cookie,
+    origin: "https://attacker.example",
+  });
+  assert.equal(hostileImportDelete.status, 403, "Import deletion accepted an untrusted origin.");
 
   const deletedTextImport = await apiRequest(`/v1/imports/${textImportId}`, {
     method: "DELETE",
@@ -699,6 +737,13 @@ try {
   });
   assert.equal(pendingTextImport.status, 202, "Could not create a queued import for the consent-revocation test.");
   const pendingTextImportId = pendingTextImport.json?.import?.id;
+  const hostileConsentRevocation = await apiRequest("/v1/ai-processing-consent", {
+    method: "DELETE",
+    cookie: newLogin.cookie,
+    origin: "https://attacker.example",
+  });
+  assert.equal(hostileConsentRevocation.status, 403, "AI-processing consent revocation accepted an untrusted origin.");
+
   const consentRevoked = await apiRequest("/v1/ai-processing-consent", {
     method: "DELETE",
     cookie: newLogin.cookie,
@@ -851,6 +896,13 @@ try {
   assert.ok(exportStorageKey, "The completed export has no private storage key.");
   const exportFilePath = join(storageRoot, ...exportStorageKey.split("/"));
   await access(exportFilePath);
+
+  const hostileExportDelete = await apiRequest(`/v1/exports/${exportId}`, {
+    method: "DELETE",
+    cookie: newLogin.cookie,
+    origin: "https://attacker.example",
+  });
+  assert.equal(hostileExportDelete.status, 403, "Export deletion accepted an untrusted origin.");
 
   const deletedExport = await apiRequest(`/v1/exports/${exportId}`, {
     method: "DELETE",
