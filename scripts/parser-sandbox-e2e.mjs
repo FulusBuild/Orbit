@@ -19,14 +19,7 @@ function dockerJson(args) {
 
 async function waitReady() {
   const deadline = Date.now() + 20_000;
-  const probe = [
-    "try {",
-    "  const response = await fetch('http://127.0.0.1:8080/healthz', { signal: AbortSignal.timeout(1000) });",
-    "  process.stdout.write('HTTP_' + response.status);",
-    "} catch {",
-    "  process.stdout.write('NOT_READY');",
-    "}",
-  ].join("\\n");
+  const probe = "try { const response = await fetch('http://127.0.0.1:8080/healthz', { signal: AbortSignal.timeout(1000) }); process.stdout.write('HTTP_' + response.status); } catch { process.stdout.write('NOT_READY'); }";
 
   while (Date.now() < deadline) {
     try {
@@ -101,7 +94,7 @@ const clientOutput = docker([
   "--env", `PARSER_SANDBOX_AUTH_TOKEN=${token}`,
   "orbit-parser-sandbox-ci", "node", "ci-client.mjs",
 ], { timeout: 60_000, maxBuffer: 128 * 1024 });
-process.stdout.write(clientOutput + "\\n");
+process.stdout.write(clientOutput);
 
 const [currentNetwork] = dockerJson(["network", "inspect", networkName]);
 assert.equal(currentNetwork.Internal, true, "Parser network lost its internal-only setting.");
@@ -110,22 +103,11 @@ assert.ok(
   "The parser-only network should contain only the isolated parser service after the client exits.",
 );
 
-const egressProbe = [
-  "try {",
-  "  await fetch('https://example.com', { signal: AbortSignal.timeout(2500) });",
-  "  process.exitCode = 2;",
-  "} catch {",
-  "  process.stdout.write('BLOCKED');",
-  "}",
-].join("\\n");
+const egressProbe = "try { await fetch('https://example.com', { signal: AbortSignal.timeout(2500) }); process.exitCode = 2; } catch { process.stdout.write('BLOCKED'); }";
 const egress = docker(["exec", containerName, "node", "--input-type=module", "-e", egressProbe], { timeout: 5_000 });
 assert.equal(egress, "BLOCKED", "Parser container had unexpected public network egress.");
 
-const readonlyProbe = [
-  "import { writeFile } from 'node:fs/promises';",
-  "try { await writeFile('/opt/orbit/parser/should-not-write', 'x'); process.exitCode = 2; }",
-  "catch { process.stdout.write('READ_ONLY'); }",
-].join("\\n");
+const readonlyProbe = "import { writeFile } from 'node:fs/promises'; try { await writeFile('/opt/orbit/parser/should-not-write', 'x'); process.exitCode = 2; } catch { process.stdout.write('READ_ONLY'); }";
 const readonly = docker(["exec", containerName, "node", "--input-type=module", "-e", readonlyProbe], { timeout: 5_000 });
 assert.equal(readonly, "READ_ONLY", "Parser could write into its read-only application filesystem.");
 
