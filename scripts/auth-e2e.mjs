@@ -145,7 +145,7 @@ function setCookieHeader(response) {
 
 async function apiRequest(path, options = {}) {
   const headers = {
-    Origin: webOrigin,
+    ...(options.origin === false ? {} : { Origin: options.origin ?? webOrigin }),
     ...(options.ip ? { "x-forwarded-for": options.ip } : {}),
     ...(options.cookie ? { Cookie: options.cookie } : {}),
     ...(options.body !== undefined ? { "Content-Type": "application/json" } : {}),
@@ -308,6 +308,144 @@ try {
   assert.ok(newLogin.ok && newLogin.cookie, "The new password could not sign in.");
   const newMe = await apiRequest("/v1/me", { cookie: newLogin.cookie });
   assert.equal(newMe.status, 200, "The new password session was not accepted.");
+
+  // Verify user-written memory routes, same-user duplicate suppression and origin checks.
+  const firstMemoryContent = `ORBIT E2E personal memory ${id}`;
+  const firstMemory = await apiRequest("/v1/memories", {
+    body: { content: firstMemoryContent, category: "Preferences" },
+    cookie: newLogin.cookie,
+  });
+  assert.equal(firstMemory.status, 201, `Manual memory creation failed with HTTP ${firstMemory.status}.`);
+  const firstMemoryId = firstMemory.json?.memory?.id;
+  assert.ok(typeof firstMemoryId === "string", "Created memory response did not contain an ID.");
+  assert.equal(firstMemory.json?.memory?.origin, "user_written", "Manual memories must be marked user_written.");
+  assert.equal(firstMemory.json?.memory?.status, "confirmed", "Manual memories must start confirmed.");
+
+  const firstMemorySearch = await apiRequest(
+    `/v1/memories?q=${encodeURIComponent(firstMemoryContent)}`,
+    { cookie: newLogin.cookie },
+  );
+  assert.equal(firstMemorySearch.status, 200, "Memory search failed.");
+  assert.ok(
+    firstMemorySearch.json?.memories?.some((memory) => memory.id === firstMemoryId),
+    "The owner could not find their newly created memory.",
+  );
+
+  const duplicateMemory = await apiRequest("/v1/memories", {
+    body: { content: firstMemoryContent, category: "Preferences" },
+    cookie: newLogin.cookie,
+  });
+  assert.equal(duplicateMemory.status, 409, "An exact duplicate memory was not rejected.");
+  assert.equal(duplicateMemory.json?.duplicate, true, "Duplicate response did not identify the existing memory.");
+
+  const hostileOriginWrite = await apiRequest("/v1/memories", {
+    body: { content: `ORBIT E2E hostile-origin marker ${id}` },
+    cookie: newLogin.cookie,
+    origin: "https://attacker.example",
+  });
+  assert.equal(hostileOriginWrite.status, 403, "Memory writes accepted an untrusted origin.");
+
+  const updatedMemoryContent = `${firstMemoryContent} after review`;
+  const updatedMemory = await apiRequest(`/v1/memories/${firstMemoryId}`, {
+    method: "PATCH",
+    body: { content: updatedMemoryContent, category: "Goals" },
+    cookie: newLogin.cookie,
+  });
+  assert.equal(updatedMemory.status, 200, "The owner could not update their memory.");
+  assert.equal(updatedMemory.json?.memory?.content, updatedMemoryContent, "Updated memory content was not saved.");
+
+  // A second verified account must not be able to search, edit or delete the first user's memory.
+  const secondEmail = `orbit-e2e-second-${id}@example.test`;
+  const secondSignup = await apiRequest("/api/auth/sign-up/email", {
+    body: { name: "ORBIT E2E Second User", email: secondEmail, password: oldPassword },
+    ip: "198.51.100.30",
+  });
+  assert.ok(secondSignup.ok, `Second-user signup failed with HTTP ${secondSignup.status}.`);
+
+  const secondVerificationMessage = await waitForMessage(
+    (message) => message.toLowerCase().includes(secondEmail) && message.includes("Verify your ORBIT email"),
+    "second-user email-verification",
+  );
+  const secondVerificationToken = tokenFromMessage(secondVerificationMessage, "second-user verification");
+  const secondVerified = await apiRequest(
+    `/api/auth/verify-email?token=${encodeURIComponent(secondVerificationToken)}`,
+    { method: "GET", ip: "198.51.100.31" },
+  );
+  assert.ok(
+    secondVerified.ok || [301, 302, 303, 307, 308].includes(secondVerified.status),
+    `Second-user verification failed with HTTP ${secondVerified.status}.`,
+  );
+
+  const secondLogin = await apiRequest("/api/auth/sign-in/email", {
+    body: { email: secondEmail, password: oldPassword },
+    ip: "198.51.100.31",
+  });
+  assert.ok(secondLogin.ok && secondLogin.cookie, "Second verified user could not sign in.");
+  const secondMe = await apiRequest("/v1/me", { cookie: secondLogin.cookie });
+  assert.equal(secondMe.status, 200, "Second user's session was not accepted.");
+
+  const secondUserSearch = await apiRequest(
+    `/v1/memories?q=${encodeURIComponent(updatedMemoryContent)}`,
+    { cookie: secondLogin.cookie },
+  );
+  assert.equal(secondUserSearch.status, 200, "Second user's memory search failed.");
+  assert.ok(
+    !secondUserSearch.json?.memories?.some((memory) => memory.id === firstMemoryId),
+    "A second user could read another user's memory.",
+  );
+
+  const crossUserPatch = await apiRequest(`/v1/memories/${firstMemoryId}`, {
+    method: "PATCH",
+    body: { content: "Cross-user edit attempt" },
+    cookie: secondLogin.cookie,
+  });
+  assert.equal(crossUserPatch.status, 404, "A second user could edit another user's memory.");
+
+  const crossUserDelete = await apiRequest(`/v1/memories/${firstMemoryId}`, {
+    method: "DELETE",
+    cookie: secondLogin.cookie,
+  });
+  assert.equal(crossUserDelete.status, 404, "A second user could delete another user's memory.");
+
+  // Identical content is allowed for another owner: dedupe is tenant-scoped.
+  const secondUsersMemory = await apiRequest("/v1/memories", {
+    body: { content: updatedMemoryContent, category: "Preferences" },
+    cookie: secondLogin.cookie,
+  });
+  assert.equal(secondUsersMemory.status, 201, "Memory deduplication incorrectly crossed user boundaries.");
+  const secondUsersMemoryId = secondUsersMemory.json?.memory?.id;
+  assert.ok(secondUsersMemoryId && secondUsersMemoryId !== firstMemoryId, "Tenant-scoped duplicate memory did not receive its own ID.");
+
+  const ownerDelete = await apiRequest(`/v1/memories/${firstMemoryId}`, {
+    method: "DELETE",
+    cookie: newLogin.cookie,
+  });
+  assert.equal(ownerDelete.status, 204, "The owner could not delete their own memory.");
+
+  const suppressedRecreate = await apiRequest("/v1/memories", {
+    body: { content: updatedMemoryContent, category: "Goals" },
+    cookie: newLogin.cookie,
+  });
+  assert.equal(suppressedRecreate.status, 409, "A deleted memory was not protected by its suppression tombstone.");
+
+  const ownerSearchAfterDelete = await apiRequest(
+    `/v1/memories?q=${encodeURIComponent(updatedMemoryContent)}`,
+    { cookie: newLogin.cookie },
+  );
+  assert.equal(ownerSearchAfterDelete.status, 200, "Memory search after deletion failed.");
+  assert.ok(
+    !ownerSearchAfterDelete.json?.memories?.some((memory) => memory.id === firstMemoryId),
+    "A deleted memory remained visible to its owner.",
+  );
+
+  const secondUserStillHasMemory = await apiRequest(
+    `/v1/memories?q=${encodeURIComponent(updatedMemoryContent)}`,
+    { cookie: secondLogin.cookie },
+  );
+  assert.ok(
+    secondUserStillHasMemory.json?.memories?.some((memory) => memory.id === secondUsersMemoryId),
+    "Deleting one user's memory affected another user's identical memory.",
+  );
 
   // Exercise the custom sign-in rate limit using one isolated test IP.
   const signinRateIp = "198.51.100.20";
