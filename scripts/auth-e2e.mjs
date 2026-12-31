@@ -7,6 +7,7 @@ import { join } from "node:path";
 import net from "node:net";
 import { randomUUID } from "node:crypto";
 
+const REQUEST_TIMEOUT_MS = 15_000;
 const apiBase = process.env.AUTH_BASE_URL ?? "http://127.0.0.1:4000";
 const webOrigin = process.env.WEB_ORIGIN ?? "http://localhost:3000";
 const smtpHost = process.env.SMTP_HOST ?? "127.0.0.1";
@@ -159,6 +160,7 @@ async function apiRequest(path, options = {}) {
     headers,
     body: options.body === undefined ? undefined : JSON.stringify(options.body),
     redirect: "manual",
+    signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
   });
   const text = await response.text();
   let json = null;
@@ -183,6 +185,7 @@ async function uploadFileRequest(filename, bytes, cookie, idempotencyKey, origin
     },
     body: form,
     redirect: "manual",
+    signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
   });
   const text = await response.text();
   let json = null;
@@ -200,7 +203,7 @@ function runPsql(query) {
     "-v", "ON_ERROR_STOP=1",
     "-t", "-A",
     "-c", query,
-  ], { encoding: "utf8" }).trim();
+  ], { encoding: "utf8", timeout: REQUEST_TIMEOUT_MS }).trim();
 }
 
 function sqlLiteral(value) {
@@ -256,7 +259,7 @@ async function waitForApi(child) {
       throw new Error(`ORBIT API exited before becoming healthy. Output:\n${apiOutput.slice(-5000)}`);
     }
     try {
-      const response = await fetch(`${apiBase}/healthz`);
+      const response = await fetch(`${apiBase}/healthz`, { signal: AbortSignal.timeout(2_000) });
       if (response.ok) return;
     } catch {
       // Keep polling during API startup.
@@ -353,7 +356,7 @@ try {
     "-v", "ON_ERROR_STOP=1",
     "-c",
     `UPDATE authn.session SET "expiresAt" = now() - interval '1 second' WHERE "userId" = (SELECT id FROM authn."user" WHERE email = '${escapedEmail}')`,
-  ], { stdio: "pipe" });
+  ], { stdio: "pipe", timeout: REQUEST_TIMEOUT_MS });
   const afterExpiry = await apiRequest("/v1/me", { cookie: sessionLogin.cookie });
   assert.equal(afterExpiry.status, 401, "An expired database session remained usable.");
 
@@ -1177,7 +1180,7 @@ try {
     "-c",
     `INSERT INTO orbit.file_purges (user_id, storage_key, reason)
      VALUES (${sqlLiteral(deletionUserId)}::uuid, ${sqlLiteral(deletionStorageKey)}, 'account_deleted')`,
-  ], { stdio: "pipe" });
+  ], { stdio: "pipe", timeout: REQUEST_TIMEOUT_MS });
 
   const hostileAccountDelete = await apiRequest("/api/auth/delete-user", {
     body: { password: oldPassword },
