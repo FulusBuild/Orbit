@@ -29,6 +29,14 @@ Configure the PostgreSQL `cluster_name` setting on the staging database service 
 - The isolated staging restore S3 bucket and its KMS key (never the live production private-data bucket)
 - The independent deletion-ledger bucket, its KMS key and HMAC integrity key
 
+## Cost-free local restore rehearsal
+
+The CI/local rehearsal uses the same production restore command but opts into a deliberately constrained local mode. It requires `ORBIT_RESTORE_ALLOW_LOCAL_S3=true`, `NODE_ENV` other than production, loopback-only PostgreSQL connections, two distinct loopback HTTP S3 endpoints and no KMS key variables. The option is rejected in production. Do not use this mode for a deployed restore.
+
+After applying migrations, Better Auth/pg-boss schemas, queue grants and `scripts/restore-runtime-grants.sql` to a disposable local `orbit` database, start both SeaweedFS services and set the PostgreSQL `cluster_name` to an `orbit-staging-*` value. Run `npm run test:restore:local`. It clones the database, creates test identities/jobs/objects and a signed deletion event, invokes the actual restore command twice, verifies deleted and preserved owner state, checks the receipt and manifest digest, then drops the clone, disables temporary role logins and removes all S3 object versions/buckets. The test harness refuses non-loopback targets.
+
+ORBIT CI #765 passed this real PostgreSQL/S3 local rehearsal. The cloned database and both SeaweedFS instances share one local host/CI machine; this does not prove independent physical failure domains, live AWS IAM/KMS behavior, Object Lock retention or a restore from an actual production backup. Those remain separate production release gates.
+
 Build and run:
 
 ```sh
