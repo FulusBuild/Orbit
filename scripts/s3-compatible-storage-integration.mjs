@@ -63,34 +63,60 @@ async function createVersionedBucket(client) {
 }
 async function removeBucket(client) {
   try {
-    const response = await client.send("GET", undefined, [
-      ["versions", ""],
-      ["max-keys", "1000"],
-      ["encoding-type", "url"],
-    ]);
-    expectOk(response, "CLEANUP_LIST_VERSIONS");
-    const xml = await response.text();
-    if (xmlValue(xml, "IsTruncated") === "true") {
-      throw new Error("S3_INTEGRATION_CLEANUP_REQUIRES_PAGINATION");
-    }
-    const versionBlocks = xml.matchAll(new RegExp("<(Version|DeleteMarker)>([\\\\s\\\\S]*?)</\\\\1>", "g"));
-    for (const match of versionBlocks) {
-      const block = match[2];
-      const keyValue = xmlValue(block, "Key");
-      const versionId = xmlValue(block, "VersionId");
-      if (keyValue === undefined || versionId === undefined) {
-        throw new Error("S3_INTEGRATION_CLEANUP_MALFORMED_VERSION");
+    let keyMarker;
+    let versionIdMarker;
+    for (let page = 0; page < 100; page += 1) {
+      const query = [
+        ["versions", ""],
+        ["max-keys", "1000"],
+        ["encoding-type", "url"],
+      ];
+      if (keyMarker !== undefined) query.push(["key-marker", keyMarker]);
+      if (versionIdMarker !== undefined) query.push(["version-id-marker", versionIdMarker]);
+      const response = await client.send("GET", undefined, query);
+      expectOk(response, "CLEANUP_LIST_VERSIONS");
+      const xml = await response.text();
+      const blocks = new RegExp(
+        "<Version>([\\\\s\\\\S]*?)</Version>|<DeleteMarker>([\\\\s\\\\S]*?)</DeleteMarker>",
+        "g",
+      );
+      let deleted = 0;
+      for (const match of xml.matchAll(blocks)) {
+        const block = match[1] ?? match[2];
+        const keyValue = xmlValue(block, "Key");
+        const versionId = xmlValue(block, "VersionId");
+        if (keyValue === undefined || versionId === undefined) {
+          throw new Error("S3_INTEGRATION_CLEANUP_MALFORMED_VERSION");
+        }
+        const key = decodeURIComponent(keyValue);
+        expectOk(await client.send("DELETE", key, [["versionId", versionId]]), "CLEANUP_DELETE_VERSION");
+        deleted += 1;
       }
-      const key = decodeURIComponent(keyValue);
-      expectOk(await client.send("DELETE", key, [["versionId", versionId]]), "CLEANUP_DELETE_VERSION");
+      if (xmlValue(xml, "IsTruncated") !== "true") {
+        const verify = await client.send("GET", undefined, [
+          ["versions", ""],
+          ["max-keys", "1000"],
+          ["encoding-type", "url"],
+        ]);
+        expectOk(verify, "CLEANUP_VERIFY_LIST_VERSIONS");
+        const remainingXml = await verify.text();
+        if (/<Version>|<DeleteMarker>/.test(remainingXml)) {
+          throw new Error("S3_INTEGRATION_CLEANUP_VERSIONS_REMAIN");
+        }
+        expectOk(await client.send("DELETE"), "CLEANUP_DELETE_BUCKET");
+        return;
+      }
+      keyMarker = xmlValue(xml, "NextKeyMarker");
+      versionIdMarker = xmlValue(xml, "NextVersionIdMarker");
+      if (!keyMarker) throw new Error("S3_INTEGRATION_CLEANUP_PAGINATION_MARKER_MISSING");
+      if (deleted === 0) throw new Error("S3_INTEGRATION_CLEANUP_PAGE_EMPTY");
     }
-    expectOk(await client.send("DELETE"), "CLEANUP_DELETE_BUCKET");
+    throw new Error("S3_INTEGRATION_CLEANUP_PAGINATION_LIMIT");
   } catch (error) {
     process.stderr.write("Temporary S3 bucket cleanup warning: " +
       (error instanceof Error ? error.message : "unknown error") + "\n");
   }
 }
-
 async function expectStorageError(operation, code) {
   await assert.rejects(operation, (error) =>
     error instanceof StorageError && error.code === code,
@@ -112,11 +138,26 @@ async function main() {
   const suffix = randomUUID().replaceAll("-", "");
   const dataBucket = "orbit-it-data-" + suffix;
   const ledgerBucket = "orbit-it-ledger-" + suffix;
+  const traceFetch: typeof fetch = async (input, init) => {
+    const response = await fetch(input, init);
+    if ([409, 412].includes(response.status)) {
+      const url = input instanceof URL ? input : new URL(typeof input === "string" ? input : input.url);
+      const body = (await response.clone().text().catch(() => "")).slice(0, 240);
+      process.stderr.write("S3 integration conditional response " + JSON.stringify({
+        method: init?.method ?? "GET",
+        path: url.pathname,
+        status: response.status,
+        body,
+      }) + "\n");
+    }
+    return response;
+  };
   const options = (bucket) => ({
     bucket,
     region,
     endpoint,
     forcePathStyle: true,
+    fetchImpl: traceFetch,
   });
   const dataClient = new S3RestClient(options(dataBucket));
   const ledgerClient = new S3RestClient(options(ledgerBucket));
