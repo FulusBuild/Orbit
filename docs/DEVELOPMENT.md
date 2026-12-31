@@ -59,7 +59,7 @@ npm run queue:migrate
 npm run queue:provision
 ```
 
-The auth and queue schema migrations use the dedicated `orbit_migrator` identity. The queue migration temporarily receives database CREATE permission to create its schema, then the script revokes it and applies the runtime grants.
+The auth and queue schema migrations use the dedicated `orbit_migrator` identity. Each script temporarily grants database CREATE only while the tool creates or updates its schema, then revokes that permission before leaving the migration step. Both scripts install failure cleanup so a failed migration also attempts to revoke the temporary privilege.
 
 ## 4. Configure environment
 
@@ -154,4 +154,17 @@ The database security tests require PostgreSQL migrations and role grants to hav
 
 ## Verification status
 
-The repository contains the test suite and CI workflow, but the current editing environment has no PostgreSQL client/server or Docker executable. GitHub Actions runs observed during development were still queued. Do not describe the migrations, database isolation, TypeScript builds or end-to-end journey as passing until the relevant jobs actually complete and their logs have been reviewed.
+The latest complete verification is GitHub Actions **ORBIT CI run #253**, on 31 December 2026, for branch `product/core-experience-api-ai` at commit `9a414c359c68ffca6d6f8131ee04b44b4e2b78b9`. The run completed successfully against its disposable PostgreSQL 17 service.
+
+The successful run covered:
+- All numbered database migrations, RLS tests and the database-grant/role-boundary assertions.
+- Better Auth schema migration using the restricted migrator and schema verification using runtime credentials.
+- pg-boss schema migration, queue provisioning, runtime grants and a queue runtime permission smoke test.
+- The shared database, hosted AI adapter/cost-calculator, private storage and worker parser-child test suites.
+- Production builds for the shared database/AI/storage packages, private storage adapter, API, worker and web application.
+
+This is meaningful CI verification of the listed database setup, tests and builds. It is not a complete end-to-end product or production security review. Real email delivery and signup/verification/password-recovery journeys, two-user API/CSRF integration, upload and deletion lifecycle integration, queue retry/cancellation races, and the full first-use flow still need dedicated tests. The parser child still lacks OS-enforced network/filesystem isolation and hard CPU/memory limits. Account deletion still needs backup/restore reconciliation.
+
+The root repository currently has no committed npm lockfile. CI currently uses `npm install`, so dependency installation is not yet locked/reproducible with `npm ci`. The local editing environment also has no PostgreSQL client/server or Docker executable; database verification has therefore been performed by GitHub Actions, not locally.
+
+Do not describe ORBIT as production-ready. The branch remains separate from `main`, and no production deployment or production data changes have been made.
