@@ -3,11 +3,12 @@
 import Link from "next/link";
 import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import { authClient } from "../lib/auth-client";
+import { userFacingError } from "../lib/error-message";
 import { useOnlineStatus } from "../lib/use-online-status";
 
 type Section = "Home" | "Memories" | "Import" | "Settings";
 type MemoryStatus = "candidate" | "confirmed" | "rejected";
-type ImportStatus = "uploaded" | "processing" | "ready_for_review" | "partially_completed" | "failed";
+type ImportStatus = "uploaded" | "processing" | "ready_for_review" | "failed";
 type ExportFormat = "markdown" | "json";
 type ExportStatus = "queued" | "processing" | "completed" | "failed";
 type ExportRecord = { id: string; format: ExportFormat; status: ExportStatus; message: string | null; createdAt: string; updatedAt: string };
@@ -49,6 +50,16 @@ type MemoryConflict = {
 
 const API_URL = process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:4000";
 const CATEGORIES = ["Personal", "Preferences", "Goals", "Knowledge", "Decisions", "Projects", "Relationships"];
+
+function importStatusLabel(status: ImportStatus): string {
+  switch (status) {
+    case "uploaded": return "Received";
+    case "processing": return "Organising";
+    case "ready_for_review": return "Ready for review";
+    case "failed": return "Needs attention";
+  }
+}
+
 
 export default function HomePage() {
   const sessionState = authClient.useSession();
@@ -243,7 +254,7 @@ export default function HomePage() {
         timer = setTimeout(() => void poll(), 3_000);
       } catch (error) {
         if (!cancelled) {
-          setImportStatusMessage(error instanceof Error ? error.message : "Import status is unavailable.");
+          setImportStatusMessage(userFacingError(error, "Import status is unavailable."));
           timer = setTimeout(() => void poll(), 5_000);
         }
       }
@@ -309,7 +320,7 @@ export default function HomePage() {
         timer = setTimeout(() => void poll(), 2_500);
       } catch (error) {
         if (!cancelled) {
-          setNotice(error instanceof Error ? error.message : "Export status is unavailable.");
+          setNotice(userFacingError(error, "Export status is unavailable."));
           timer = setTimeout(() => void poll(), 5_000);
         }
       }
@@ -361,7 +372,7 @@ export default function HomePage() {
       setSection("Memories");
       setRefreshKey((value) => value + 1);
     } catch (error) {
-      setNotice(error instanceof Error ? error.message : "We couldn't save that memory.");
+      setNotice(userFacingError(error, "We couldn't save that memory."));
     } finally {
       setSaving(false);
     }
@@ -406,7 +417,7 @@ export default function HomePage() {
       setNotice(result.message ?? "Your text was received.");
       setImportRefreshKey((value) => value + 1);
     } catch (error) {
-      setNotice(error instanceof Error ? error.message : "We couldn't import this text.");
+      setNotice(userFacingError(error, "We couldn't import this text."));
     } finally {
       setImportSaving(false);
     }
@@ -447,7 +458,7 @@ export default function HomePage() {
       const input = document.getElementById("import-file") as HTMLInputElement | null;
       if (input) input.value = "";
     } catch (error) {
-      setNotice(error instanceof Error ? error.message : "We couldn't upload this file.");
+      setNotice(userFacingError(error, "We couldn't upload this file."));
     } finally {
       setFileSaving(false);
     }
@@ -468,7 +479,7 @@ export default function HomePage() {
       setNotice("Your changes have been saved.");
       setRefreshKey((value) => value + 1);
     } catch (error) {
-      setNotice(error instanceof Error ? error.message : "We couldn't update that memory.");
+      setNotice(userFacingError(error, "We couldn't update that memory."));
     }
   }
 
@@ -493,7 +504,7 @@ export default function HomePage() {
       setNotice((result.updatedCount ?? 0) + " suggestions " + (action === "confirm" ? "saved." : "rejected."));
       setRefreshKey((value) => value + 1);
     } catch (error) {
-      setNotice(error instanceof Error ? error.message : "Unable to update these suggestions.");
+      setNotice(userFacingError(error, "Unable to update these suggestions."));
     }
   }
 
@@ -521,7 +532,7 @@ export default function HomePage() {
         ? "Conflict recorded. ORBIT will not choose which memory is correct."
         : "Possible duplicate recorded. Both memories remain separate.");
     } catch (error) {
-      setNotice(error instanceof Error ? error.message : "Unable to record this memory relationship.");
+      setNotice(userFacingError(error, "Unable to record this memory relationship."));
     }
   }
 
@@ -538,7 +549,7 @@ export default function HomePage() {
       setConflictRefreshKey((value) => value + 1);
       setNotice("Conflict review marked complete. Your memories were not merged or changed.");
     } catch (error) {
-      setNotice(error instanceof Error ? error.message : "Unable to mark this review complete.");
+      setNotice(userFacingError(error, "Unable to mark this review complete."));
     }
   }
 
@@ -553,7 +564,7 @@ export default function HomePage() {
       setImportRefreshKey((value) => value + 1);
       setRefreshKey((value) => value + 1);
     } catch (error) {
-      setNotice(error instanceof Error ? error.message : "Unable to delete this import.");
+      setNotice(userFacingError(error, "Unable to delete this import."));
     }
   }
 
@@ -624,7 +635,7 @@ export default function HomePage() {
       if (!response.ok || !result.source) throw new Error(result.error ?? "Unable to open this source.");
       setSourcePreview(result.source);
     } catch (error) {
-      setNotice(error instanceof Error ? error.message : "Unable to open this source.");
+      setNotice(userFacingError(error, "Unable to open this source."));
     }
   }
 
@@ -638,7 +649,7 @@ export default function HomePage() {
       if (result.error) throw new Error(result.error.message ?? "We could not start account deletion.");
       window.location.assign("/");
     } catch (error) {
-      setNotice(error instanceof Error ? error.message : "We could not start account deletion.");
+      setNotice(userFacingError(error, "We could not start account deletion."));
     } finally {
       setDeleteAccountBusy(false);
       setDeleteAccountPassword("");
@@ -659,7 +670,7 @@ export default function HomePage() {
       setImportStatus(null);
       setImportRefreshKey((value) => value + 1);
     } catch (error) {
-      setNotice(error instanceof Error ? error.message : "Unable to pause automatic organisation.");
+      setNotice(userFacingError(error, "Unable to pause automatic organisation."));
     }
   }
 
@@ -691,7 +702,7 @@ export default function HomePage() {
       setSelectedMemoryIds([]);
       setNotice("ORBIT is preparing your export.");
     } catch (error) {
-      setNotice(error instanceof Error ? error.message : "We couldn't start your export.");
+      setNotice(userFacingError(error, "We couldn't start your export."));
     } finally {
       setExportBusy(false);
     }
@@ -717,7 +728,7 @@ export default function HomePage() {
       anchor.remove();
       window.setTimeout(() => URL.revokeObjectURL(objectUrl), 1_000);
     } catch (error) {
-      setNotice(error instanceof Error ? error.message : "We couldn't download this export.");
+      setNotice(userFacingError(error, "We couldn't download this export."));
     }
   }
 
@@ -735,7 +746,7 @@ export default function HomePage() {
       setNotice("Export deletion was recorded. Its private file will be removed.");
       setExportRefreshKey((value) => value + 1);
     } catch (error) {
-      setNotice(error instanceof Error ? error.message : "We couldn't delete this export.");
+      setNotice(userFacingError(error, "We couldn't delete this export."));
     }
   }
 
@@ -760,7 +771,7 @@ export default function HomePage() {
       setNotice("Memory deleted.");
       setRefreshKey((value) => value + 1);
     } catch (error) {
-      setNotice(error instanceof Error ? error.message : "We couldn't delete that memory.");
+      setNotice(userFacingError(error, "We couldn't delete that memory."));
     }
   }
 
@@ -956,7 +967,7 @@ export default function HomePage() {
             <button className="primary-button" disabled={fileSaving || !selectedFile || !fileAiConsent || !aiDisclosure.enabled}>{fileSaving ? "Uploading..." : "Organise this file"}</button>
           </form>
           {activeImportId && importStatus && <div className="import-status import-status-wide" role="status">
-            <strong>{importStatus === "ready_for_review" ? "Ready for review" : importStatus === "failed" ? "Import needs attention" : "Organising your information"}</strong>
+            <strong>{importStatus === "ready_for_review" ? "Ready for review" : importStatus === "failed" ? "Import needs attention" : importStatus === "uploaded" ? "File received" : "Organising your information"}</strong>
             <span>{importStatusMessage || (importStatus === "ready_for_review" ? "Your suggestions are ready in Memories." : importStatus === "failed" ? "You can try again or create memories manually." : "You can leave this screen while ORBIT works.")}</span>
             {importStatus === "ready_for_review" && <button className="text-button" onClick={() => setSection("Memories")}>Review suggestions ↗</button>}
           </div>}
@@ -964,7 +975,7 @@ export default function HomePage() {
             <div className="section-heading"><div><p className="eyebrow">YOUR SOURCES</p><h2>Recent imports</h2></div></div>
             {imports.length === 0 ? <p className="empty-state">Your import history will appear here.</p> : imports.map((item) => <div className="import-history-row" key={item.id}>
               <div><strong>{item.title}</strong><small>{new Date(item.createdAt).toLocaleString()} · {item.sourceCount} source{item.sourceCount === 1 ? "" : "s"}</small></div>
-              <span className={"status-pill " + (item.status === "ready_for_review" ? "status-confirmed" : item.status === "failed" ? "status-rejected" : "status-candidate")}>{item.status === "ready_for_review" ? "Ready for review" : item.status === "failed" ? "Failed" : item.status === "processing" ? "Processing" : item.status}</span>
+              <span className={"status-pill " + (item.status === "ready_for_review" ? "status-confirmed" : item.status === "failed" ? "status-rejected" : "status-candidate")}>{importStatusLabel(item.status)}</span>
               <button className="quiet-action danger-action" onClick={() => void deleteImport(item.id)}>Delete</button>
             </div>)}
           </div>

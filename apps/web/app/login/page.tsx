@@ -4,6 +4,7 @@ import Link from "next/link";
 import { FormEvent, useState } from "react";
 import { useRouter } from "next/navigation";
 import { authClient } from "../../lib/auth-client";
+import { userFacingError } from "../../lib/error-message";
 import { useOnlineStatus } from "../../lib/use-online-status";
 
 type Mode = "signin" | "signup" | "forgot";
@@ -55,7 +56,7 @@ export default function LoginPage() {
       }
     } catch (error) {
       setIsError(true);
-      setMessage(error instanceof Error ? error.message : "Something went wrong. Please try again.");
+      setMessage(userFacingError(error, "Something went wrong. Please try again."));
     } finally {
       setBusy(false);
     }
