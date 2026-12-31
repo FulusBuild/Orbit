@@ -182,7 +182,6 @@ const api = spawn(process.execPath, ["apps/api/dist/server.js"], {
     NODE_ENV: "test",
     API_HOST: "127.0.0.1",
     API_PORT: String(apiPort),
-    QUEUE_DATABASE_URL: "",
     AI_PROCESSING_ENABLED: "false",
   },
   stdio: ["ignore", "pipe", "pipe"],
@@ -258,7 +257,7 @@ try {
     databaseUrl,
     "-v", "ON_ERROR_STOP=1",
     "-c",
-    `UPDATE authn.session SET expires_at = now() - interval '1 second' WHERE user_id = (SELECT id FROM authn."user" WHERE email = '${escapedEmail}')`,
+    `UPDATE authn.session SET "expiresAt" = now() - interval '1 second' WHERE "userId" = (SELECT id FROM authn."user" WHERE email = '${escapedEmail}')`,
   ], { stdio: "pipe" });
   const afterExpiry = await apiRequest("/v1/me", { cookie: sessionLogin.cookie });
   assert.equal(afterExpiry.status, 401, "An expired database session remained usable.");
