@@ -361,10 +361,20 @@ export function createS3FileStorage(options: S3FileStorageOptions): PrivateFileS
 
   async function userIsDeleting(userId: string): Promise<boolean> {
     const marker = `_orbit/deleting/${userId}`;
-    const response = await client.send("HEAD", marker);
-    if (response.status === 404) return false;
+    // List only this exact marker key. A missing HeadObject can return 403
+    // unless the role has unscoped s3:ListBucket; the prefix query permits
+    // a narrowly scoped bucket-level permission instead.
+    const response = await client.send("GET", undefined, [
+      ["list-type", "2"],
+      ["prefix", marker],
+      ["max-keys", "1"],
+    ]);
     if (!response.ok) throw new StorageError("io_error");
-    return true;
+    const xml = await response.text();
+    for (const match of xml.matchAll(/<Contents(?:\\s[^>]*)?>([\\s\\S]*?)<\\/Contents>/g)) {
+      if (xmlText(match[1], "Key") === marker) return true;
+    }
+    return false;
   }
 
   async function writeObject(key: string, content: Buffer): Promise<void> {
