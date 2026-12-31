@@ -307,25 +307,31 @@ assert.equal(pidPressure.blockedByLimit, true, "PID pressure did not fail closed
 assert.ok(pidPressure.spawnedChildren > 0 && pidPressure.spawnedChildren < 64, "PID pressure probe did not reach its process limit.");
 assert.ok(pidPressure.current < Number(pidPressure.max), "PID pressure probe did not release child processes.");
 
+const memoryPressureOptions = [
+  "--network", networkName,
+  "--read-only",
+  "--tmpfs", "/tmp:rw,noexec,nosuid,nodev,size=512m,mode=1777",
+  "--cap-drop=ALL",
+  "--security-opt=no-new-privileges:true",
+  "--user", "65532:65532",
+];
 const memoryPressureProbe = `import { spawn } from "node:child_process";
 import { readFile } from "node:fs/promises";
-const readOomKills = async () => {
-  const events = Object.fromEntries(
-    (await readFile("/sys/fs/cgroup/memory.events", "utf8")).trim().split(String.fromCharCode(10))
-      .map((line) => line.trim().split(/\\s+/u).map((value, index) => index === 1 ? Number(value) : value)),
-  );
-  return events.oom_kill ?? 0;
+const readEvents = async () => {
+  const rows = (await readFile("/sys/fs/cgroup/memory.events", "utf8")).trim().split(String.fromCharCode(10));
+  return Object.fromEntries(rows.map((line) => {
+    const [key, value] = line.trim().split(/\\s+/u);
+    return [key, Number(value)];
+  }));
 };
-const before = await readOomKills();
+const before = await readEvents();
 const childSource = [
-  "const retained = [];",
-  "for (;;) {",
-  "  const page = Buffer.allocUnsafe(4 * 1024 * 1024);",
-  "  page.fill(0x5a);",
-  "  retained.push(page);",
-  "}",
+  "import { open } from 'node:fs/promises';",
+  "const file = await open('/tmp/orbit-memory-pressure.bin', 'w');",
+  "const chunk = Buffer.alloc(4 * 1024 * 1024, 0x5a);",
+  "for (;;) await file.write(chunk);",
 ].join(String.fromCharCode(10));
-const child = spawn(process.execPath, ["--max-old-space-size=512", "-e", childSource], {
+const child = spawn(process.execPath, ["--input-type=module", "-e", childSource], {
   stdio: ["ignore", "ignore", "ignore"],
   windowsHide: true,
 });
@@ -334,26 +340,31 @@ const exit = await Promise.race([
   new Promise((resolve) => setTimeout(() => {
     child.kill("SIGKILL");
     resolve({ code: null, signal: "TIMEOUT" });
-  }, 15_000)),
+  }, 20_000)),
 ]);
-const after = await readOomKills();
+const after = await readEvents();
+const memoryMax = (await readFile("/sys/fs/cgroup/memory.max", "utf8")).trim();
 const result = {
   exitCode: exit.code,
   signal: exit.signal,
-  oomKillsBefore: before,
-  oomKillsAfter: after,
-  oomKillDelta: after - before,
+  memoryMax,
+  oomBefore: before.oom ?? 0,
+  oomAfter: after.oom ?? 0,
+  oomKillBefore: before.oom_kill ?? 0,
+  oomKillAfter: after.oom_kill ?? 0,
+  oomKillDelta: (after.oom_kill ?? 0) - (before.oom_kill ?? 0),
 };
 process.stdout.write(JSON.stringify(result));
 if (result.signal !== "SIGKILL" || result.oomKillDelta < 1) process.exitCode = 5;`;
 const memoryPressure = JSON.parse(docker([
-  "run", "--rm", ...pressureContainerOptions,
-  "--memory=128m", "--memory-swap=128m", "--cpus=0.5", "--pids-limit=16",
+  "run", "--rm", ...memoryPressureOptions,
+  "--memory=256m", "--memory-swap=256m", "--cpus=0.5", "--pids-limit=16",
   "orbit-parser-sandbox-ci", "node", "--input-type=module", "-e", memoryPressureProbe,
-], { timeout: 20_000 }));
-assert.equal(memoryPressure.signal, "SIGKILL", "The memory-pressure child did not receive an OOM kill.");
+], { timeout: 30_000 }));
+assert.equal(memoryPressure.memoryMax, String(256 * 1024 * 1024), "The memory-pressure probe did not receive its configured cgroup limit.");
+assert.equal(memoryPressure.signal, "SIGKILL", "The tmpfs-writing child did not receive an OOM kill.");
 assert.ok(memoryPressure.oomKillDelta >= 1, "The memory cgroup did not record an OOM kill event.");
-assert.ok(memoryPressure.oomKillsAfter > memoryPressure.oomKillsBefore, "The memory cgroup OOM-kill counter did not advance.");
+assert.ok(memoryPressure.oomKillAfter > memoryPressure.oomKillBefore, "The memory cgroup OOM-kill counter did not advance.");
 
 const healthAfterPressure = docker([
   "exec", containerName, "node", "--input-type=module", "-e",
