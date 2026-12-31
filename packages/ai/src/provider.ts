@@ -1,11 +1,10 @@
 import { z } from "zod";
 import { ORBIT_EXTRACTION_PROMPT } from "./prompt.js";
+import { MEMORY_CATEGORIES } from "@orbit/context/categories";
 
 const candidateSchema = z.object({
   content: z.string().trim().min(8).max(1200),
-  category: z.enum([
-    "Personal", "Preferences", "Goals", "Knowledge", "Decisions", "Projects", "Relationships",
-  ]),
+  category: z.enum(MEMORY_CATEGORIES),
   origin: z.enum(["stated", "inferred"]),
   confidence: z.number().min(0).max(1),
   source_passage_ids: z.array(z.string().uuid()).min(1).max(5),
