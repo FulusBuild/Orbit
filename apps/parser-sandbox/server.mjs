@@ -261,20 +261,12 @@ const server = createServer(async (request, response) => {
       typeof error.code === "string" && /^[A-Z0-9_]+$/u.test(error.code)
       ? error.code
       : "UNKNOWN";
-    const diagnosticCode = /^[A-Z0-9_]+$/u.test(code) ? code : systemCode;
-    process.stderr.write(`ORBIT parser request failed at ${stage}: ${diagnosticCode}.\\n`);
-    const safeCodes = new Set([
-      "DOCUMENT_PARSE_TIMEOUT",
-      "PARSED_TEXT_LIMIT_EXCEEDED",
-      "DOCX_INVALID_CONTAINER",
-      "DOCX_EXPANSION_RATIO_EXCEEDED",
-      "DOCX_UNCOMPRESSED_SIZE_EXCEEDED",
-      "JSON_NOT_RECOGNISED_AS_CONVERSATION",
-      "NO_TEXT_EXTRACTED",
-      "PDF_PAGE_LIMIT_EXCEEDED",
-    ]);
-    const safeCode = safeCodes.has(code) || /^ERR_[A-Z0-9_]+$/u.test(code)
+    const diagnosticCode = /^[A-Z][A-Z0-9_]{0,79}$/u.test(code)
       ? code
+      : systemCode;
+    process.stdout.write(`ORBIT parser request failed at ${stage}: ${diagnosticCode}.\\n`);
+    const safeCode = diagnosticCode !== "UNKNOWN"
+      ? diagnosticCode
       : "DOCUMENT_PARSE_FAILED";
     send(response, 422, { error: safeCode });
   } finally {
