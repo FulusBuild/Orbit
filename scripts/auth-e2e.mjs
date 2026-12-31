@@ -1089,14 +1089,36 @@ try {
   );
   assert.equal(originBulkCandidateStatus, "candidate", "A blocked bulk request changed memory state.");
 
-  const updatedMemoryContent = `${firstMemoryContent} after review`;
-  const updatedMemory = await apiRequest(`/v1/memories/${firstMemoryId}`, {
+  const verifiedAtBeforeEdit = runPsql(
+    "SELECT COALESCE(last_verified_at::text, '') FROM orbit.memories WHERE id = " + sqlLiteral(firstMemoryId) + "::uuid",
+  );
+  const updatedMemoryContent = firstMemoryContent + " after review";
+  const updatedMemory = await apiRequest("/v1/memories/" + firstMemoryId, {
     method: "PATCH",
     body: { content: updatedMemoryContent, category: "Goals" },
     cookie: newLogin.cookie,
   });
   assert.equal(updatedMemory.status, 200, "The owner could not update their memory.");
   assert.equal(updatedMemory.json?.memory?.content, updatedMemoryContent, "Updated memory content was not saved.");
+  const editedMemoryProvenance = runPsql(
+    "SELECT origin || ':' || (user_edited_at IS NOT NULL)::text FROM orbit.memories WHERE id = " + sqlLiteral(firstMemoryId) + "::uuid",
+  );
+  assert.equal(editedMemoryProvenance, "user_written:true", "Editing a memory did not record user curation separately from its original origin.");
+  const verifiedAtAfterEdit = runPsql(
+    "SELECT COALESCE(last_verified_at::text, '') FROM orbit.memories WHERE id = " + sqlLiteral(firstMemoryId) + "::uuid",
+  );
+  assert.equal(verifiedAtAfterEdit, verifiedAtBeforeEdit, "Editing content/category incorrectly changed the fact-verification timestamp.");
+
+  const explicitlyConfirmed = await apiRequest("/v1/memories/" + originBulkCandidateId, {
+    method: "PATCH",
+    body: { status: "confirmed" },
+    cookie: newLogin.cookie,
+  });
+  assert.equal(explicitlyConfirmed.status, 200, "The owner could not explicitly confirm an extracted candidate.");
+  const explicitVerification = runPsql(
+    "SELECT status || ':' || (last_verified_at IS NOT NULL)::text FROM orbit.memories WHERE id = " + sqlLiteral(originBulkCandidateId) + "::uuid",
+  );
+  assert.equal(explicitVerification, "confirmed:true", "Explicit confirmation did not record a verification timestamp.");
 
   // A second verified account must not be able to search, edit or delete the first user's memory.
   const secondEmail = `orbit-e2e-second-${id}@example.test`;
