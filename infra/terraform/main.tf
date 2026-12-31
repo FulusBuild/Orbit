@@ -6,8 +6,24 @@ module "private_data" {
   worker_role_arn = var.worker_role_arn
 }
 
+resource "terraform_data" "deletion_ledger_retention_guard" {
+  input = {
+    retention_days                   = var.deletion_ledger_retention_days
+    maximum_restorable_backup_age_days = var.maximum_restorable_backup_age_days
+  }
+
+  lifecycle {
+    precondition {
+      condition     = var.deletion_ledger_retention_days >= var.maximum_restorable_backup_age_days
+      error_message = "Deletion-ledger COMPLIANCE retention must be at least the maximum restorable database/object backup age."
+    }
+  }
+}
+
 module "deletion_ledger" {
   source = "./modules/deletion-ledger"
+
+  depends_on = [terraform_data.deletion_ledger_retention_guard]
 
   providers = {
     aws = aws.ledger
