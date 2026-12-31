@@ -6,6 +6,7 @@ import { appPool } from "./database.js";
 import { enqueueAccountDeletion } from "./queue.js";
 import { env } from "./env.js";
 import { sendAuthEmail } from "./email.js";
+import { deletionLedger } from "./deletion-ledger.js";
 
 export const authPool = new Pool({
   connectionString: env.AUTH_DATABASE_URL,
@@ -39,6 +40,16 @@ export const auth = betterAuth({
     deleteUser: {
       enabled: true,
       beforeDelete: async (user) => {
+        // The independent append-only ledger is the irreversible write-ahead
+        // commit point. Do this before Better Auth or ORBIT deletes anything;
+        // an unavailable or invalid ledger must fail the request closed.
+        const intent = deletionLedger
+          ? await deletionLedger.appendDeletionIntent(user.id)
+          : null;
+        if (env.NODE_ENV === "production" && !intent) {
+          throw new Error("ACCOUNT_DELETION_LEDGER_UNAVAILABLE");
+        }
+
         // Revoke processing authority in the same transaction that records
         // deletion intent. Active workers poll this state and abort provider
         // or parser requests before the slower private-file purge completes.
@@ -54,10 +65,16 @@ export const auth = betterAuth({
             "WHERE user_id = orbit.current_user_id() AND status IN ('queued','running')",
           );
           await db.query(
-            "INSERT INTO orbit.account_deletion_jobs (user_id, status) " +
-            "VALUES (orbit.current_user_id(), 'pending_auth_delete') " +
+            "INSERT INTO orbit.account_deletion_jobs " +
+            "(id, user_id, status, ledger_sequence, ledger_digest) " +
+            "VALUES (COALESCE($1::uuid, gen_random_uuid()), orbit.current_user_id(), " +
+            "'pending_auth_delete', $2::bigint, $3::text) " +
             "ON CONFLICT (user_id) WHERE status <> 'completed' " +
-            "DO UPDATE SET updated_at = now()",
+            "DO UPDATE SET id = COALESCE(EXCLUDED.id, orbit.account_deletion_jobs.id), " +
+            "ledger_sequence = COALESCE(EXCLUDED.ledger_sequence, orbit.account_deletion_jobs.ledger_sequence), " +
+            "ledger_digest = COALESCE(EXCLUDED.ledger_digest, orbit.account_deletion_jobs.ledger_digest), " +
+            "status = 'pending_auth_delete', error_code = NULL, updated_at = now()",
+            [intent?.eventId ?? null, intent?.sequence ?? null, intent?.digest ?? null],
           );
         });
       },
