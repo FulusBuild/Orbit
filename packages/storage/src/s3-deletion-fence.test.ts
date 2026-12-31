@@ -25,7 +25,7 @@ function response(body: BodyInit | null = null, status = 200): Response {
   return new Response(body, { status });
 }
 
-test("S3 deletion fences use SSE-KMS and can be enumerated by the worker", async () => {
+test("S3 deletion markers use SSE-KMS and exact-key checks without marker version scans", async () => {
   await withAwsCredentials(async () => {
     const calls: Array<{ method: string; url: URL; headers: Headers }> = [];
     const fetchImpl: typeof fetch = async (input, init) => {
@@ -35,11 +35,11 @@ test("S3 deletion fences use SSE-KMS and can be enumerated by the worker", async
       calls.push({ method, url, headers });
       if (method === "HEAD") return response(null, 404);
       if (method === "PUT") return response();
-      if (method === "GET" && url.searchParams.has("versions")) {
+      if (method === "GET" && url.searchParams.get("list-type") === "2") {
         return response(
-          "<ListVersionsResult><Version><Key>_orbit%2Fdeleting%2F" +
+          "<ListBucketResult><Contents><Key>_orbit/deleting/" +
           userId +
-          "</Key><VersionId>marker-v1</VersionId></Version><IsTruncated>false</IsTruncated></ListVersionsResult>",
+          "</Key></Contents></ListBucketResult>",
         );
       }
       return response(null, 500);
@@ -59,6 +59,21 @@ test("S3 deletion fences use SSE-KMS and can be enumerated by the worker", async
       markerPut.headers.get("x-amz-server-side-encryption-aws-kms-key-id"),
       "arn:aws:kms:us-east-1:111122223333:key/test-key",
     );
-    assert.deepEqual(await storage.listDeletingUsers(), [userId]);
+    await assert.rejects(
+      storage.put({
+        userId,
+        exportId: "20000000-0000-4000-8000-000000000001",
+        format: "json",
+        content: "{}",
+      }),
+      /io_error/,
+    );
+
+    const markerCheck = calls.find((call) =>
+      call.method === "GET" && call.url.searchParams.get("list-type") === "2",
+    );
+    assert.ok(markerCheck);
+    assert.equal(markerCheck.url.searchParams.get("prefix"), "_orbit/deleting/" + userId);
+    assert.equal(calls.some((call) => call.url.searchParams.has("versions")), false);
   });
 });
