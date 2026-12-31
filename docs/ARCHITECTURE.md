@@ -77,7 +77,7 @@ Deletion is a lifecycle operation, not only a row delete.
 
 - Memory: remove active content and source links, exclude it from search/export, retain a minimal suppression tombstone.
 - Rejection: preserve the review decision and suppress re-extraction; do not treat it as deletion.
-- Source: purge original file, parsed text, passages/excerpts, metadata and links. Unreviewed, unedited extracted memories supported only by the deleted source are removed. Confirmed or user-edited extracted memories and user-written memories survive as context, but their source links are removed when the source is purged; the system must not leave dangling references or imply the deleted evidence remains inspectable.
+- Source: purge original file, parsed text, passages/excerpts, metadata and links. Unreviewed, unedited candidate memories supported only by the deleted source are removed. Rejected decisions, confirmed memories, user-edited extracted memories and user-written memories survive; their source links are removed when the source is purged. Rejection remains a review decision with its suppression tombstone, not a deletion.
 - Import: remove associated source material and pending work.
 - Export: revoke access and purge generated output.
 - Account: revoke sessions, block new work, invalidate jobs and purge active data/files.
