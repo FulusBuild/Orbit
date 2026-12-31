@@ -342,6 +342,18 @@ BEGIN
      AND NOT has_table_privilege('orbit_queue','orbit.deletion_ledger_checkpoint','SELECT'),
     'Auth and queue runtimes must not read worker checkpoint state';
 
+  ASSERT has_column_privilege('orbit_worker','orbit.account_deletion_jobs','storage_fence_verified_at','UPDATE')
+     AND NOT has_column_privilege('orbit_api','orbit.account_deletion_jobs','storage_fence_verified_at','UPDATE'),
+    'Only the worker may mark the delayed final deletion-fence purge as verified';
+  ASSERT EXISTS (
+    SELECT 1 FROM pg_index idx
+    JOIN pg_class index_relation ON index_relation.oid = idx.indexrelid
+    WHERE idx.indrelid = 'orbit.account_deletion_jobs'::regclass
+      AND index_relation.relname = 'account_deletion_jobs_fence_recheck_idx'
+      AND idx.indisvalid
+      AND pg_get_expr(idx.indpred, idx.indrelid) LIKE '%storage_fence_verified_at IS NULL%'
+  ), 'Unverified final deletion-fence purges must have a valid partial work index';
+
   ASSERT has_schema_privilege('orbit_api', 'orbit', 'USAGE'),
     'API runtime must use the application schema';
   ASSERT has_schema_privilege('orbit_worker', 'orbit', 'USAGE'),

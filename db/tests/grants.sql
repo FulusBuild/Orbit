@@ -181,5 +181,9 @@ BEGIN
     'auth runtime must not access worker ledger checkpoint state';
   ASSERT NOT has_table_privilege('orbit_queue','orbit.deletion_ledger_checkpoint','SELECT'),
     'queue runtime must not access worker ledger checkpoint state';
+  ASSERT has_column_privilege('orbit_worker','orbit.account_deletion_jobs','storage_fence_verified_at','UPDATE'),
+    'worker must record completion of the delayed final object-prefix purge';
+  ASSERT NOT has_column_privilege('orbit_api','orbit.account_deletion_jobs','storage_fence_verified_at','UPDATE'),
+    'API must not forge the delayed final object-prefix purge receipt';
 END $$;
 \echo Database privilege tests passed

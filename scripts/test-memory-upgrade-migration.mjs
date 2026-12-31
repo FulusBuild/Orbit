@@ -212,7 +212,52 @@ try {
     "The database must reject categories outside the canonical set.",
   );
 
-  process.stdout.write("Memory upgrade migration regression passed: legacy category mapping, conservative edit backfill, origin/status/content/verification preservation, canonical default and invalid-category rejection.\n");
+  process.stdout.write("Memory upgrade migration regression passed: legacy category mapping, conservative edit backfill, origin/status/content/verification preservation, canonical default and invalid-category rejection.\\n");
+
+  // Exercise the delayed deletion-fence upgrade against a pre-existing job.
+  // The migration must backfill it correctly even though the table forces RLS.
+  await testClient.query("CREATE SCHEMA IF NOT EXISTS authn");
+  for (const migration of [
+    "019_external_deletion_ledger.sql",
+    "020_deletion_ledger_job_mapping.sql",
+    "021_deletion_ledger_checkpoint.sql",
+  ]) {
+    execFileSync("psql", [
+      testUrl.toString(), "-v", "ON_ERROR_STOP=1", "-f",
+      join(migrationDirectory, migration),
+    ], { cwd: root, stdio: "inherit" });
+  }
+  const legacyDeletionUserId = randomUUID();
+  const legacyDeletionJobId = randomUUID();
+  const legacyUpdatedAt = "2025-06-07T08:09:10.000Z";
+  await testClient.query(
+    "INSERT INTO orbit.account_deletion_jobs (id, user_id, status, created_at, updated_at) " +
+    "VALUES ($1::uuid, $2::uuid, 'completed', $3::timestamptz, $3::timestamptz)",
+    [legacyDeletionJobId, legacyDeletionUserId, legacyUpdatedAt],
+  );
+  execFileSync("psql", [
+    testUrl.toString(), "-v", "ON_ERROR_STOP=1", "-f",
+    join(migrationDirectory, "022_deletion_fence_final_purge.sql"),
+  ], { cwd: root, stdio: "inherit" });
+  const legacyFenceReceipt = await testClient.query(
+    "SELECT storage_fence_verified_at, updated_at FROM orbit.account_deletion_jobs WHERE id = $1::uuid",
+    [legacyDeletionJobId],
+  );
+  assert.equal(legacyFenceReceipt.rowCount, 1);
+  assert.equal(
+    new Date(legacyFenceReceipt.rows[0].storage_fence_verified_at).toISOString(),
+    new Date(legacyFenceReceipt.rows[0].updated_at).toISOString(),
+    "Migration 022 must grandfather completed legacy jobs under forced RLS.",
+  );
+  const fenceIndex = await testClient.query(
+    "SELECT pg_get_expr(indpred, indrelid) AS predicate, indisvalid " +
+    "FROM pg_index WHERE indexrelid = 'orbit.account_deletion_jobs_fence_recheck_idx'::regclass",
+  );
+  assert.equal(fenceIndex.rowCount, 1, "Migration 022 must create the delayed final-purge work index.");
+  assert.equal(fenceIndex.rows[0].indisvalid, true);
+  assert.match(fenceIndex.rows[0].predicate, /completed/u);
+  assert.match(fenceIndex.rows[0].predicate, /storage_fence_verified_at IS NULL/u);
+  process.stdout.write("Deletion-fence migration regression passed: legacy completed jobs are grandfathered under forced RLS and the final-purge index is valid.\\n");
 } finally {
   if (testClient) await testClient.end().catch(() => undefined);
   if (databaseCreated) {
