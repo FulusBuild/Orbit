@@ -6,6 +6,7 @@ Work in order. Do not mark a verification task complete without recording the ex
 
 - [x] 0. Replace the local-model-only decision with hosted AI API extraction, a provider-neutral adapter, server-side credentials, disclosure, cost controls and manual fallback.
 - [x] 1. Define the V1 simplicity principles, first-run journey, four-section navigation and plain-language interaction model in `PRODUCT.md` and `PRODUCT_EXPERIENCE.md`.
+- [x] 1a. Explicitly defer building or training an ORBIT-owned mini model. The local-model benchmark is parked, optional and not a V1 delivery gate.
 
 ## Implemented code slices (tests still need to run)
 
@@ -18,16 +19,16 @@ Work in order. Do not mark a verification task complete without recording the ex
 - [x] G. Private local export storage, confirmed-only Markdown/JSON generation, idempotency, authenticated downloads and export purge flow.
 - [x] H. Per-user AI request/token limits, global request/input-token ceilings, operator kill switch, database circuit breaker and model-price-based global daily spend ceiling.
 - [x] I. User control for revoking hosted AI processing consent; service and worker check that consent before processing.
-- [x] K. Password-confirmed Better Auth account deletion with a durable deletion job, private-file cleanup and worker cascade deletion of ORBIT-owned data.
 - [x] J. Single-file uploads for TXT, Markdown, text-based PDF, DOCX and JSON; private source storage, parser child, passage persistence, upload consent, durable source purge queue and UI progress.
+- [x] K. Password-confirmed Better Auth account deletion with a durable deletion job, private-file cleanup and worker cascade deletion of ORBIT-owned data.
 
 These implementation markers record that code has been added to the development branch. They do not record successful execution.
 
 ## Engineering verification and remaining implementation
 
 - [x] 2a. Run all numbered migrations against a fresh disposable PostgreSQL 17 database, then run `db/tests/rls.sql` and `db/tests/grants.sql`. GitHub Actions ORBIT CI run #256 (31 Dec 2026) passed migrations, RLS and the explicit role/grant boundary assertions.
-- [x] 2b. Complete the full database security inventory and real pooled-connection isolation test. GitHub Actions ORBIT CI run #265 passed on 31 Dec 2026 at commit 07f745f. The run checked role attributes/memberships, database/schema/table/column/function/type/default ACLs, all 15 tenant tables' ownership and FORCE RLS, RLS policies, schema separation, the API root-delete boundary, and same-backend reuse across two users.
-- [x] 3a. Run `npm run test:db`, `npm run test:ai`, `npm run test:storage`, `npm run test:worker`, and the storage/API/worker/web builds. All passed in GitHub Actions ORBIT CI run #256 (31 Dec 2026).
+- [x] 2b. Complete the full database security inventory and real pooled-connection isolation test. GitHub Actions ORBIT CI run #265 passed on 31 Dec 2026 at commit `07f745f9e830a1866ec94e5567829787834f139c`. The run checked role attributes/memberships, database/schema/table/column/function/type/default ACLs, all 15 tenant tables' ownership and FORCE RLS, RLS policies, schema separation, the API root-delete boundary, and same-backend reuse across two users.
+- [x] 3a. Run `npm run test:db`, `npm run test:ai`, `npm run test:storage`, `npm run test:worker`, and the storage/API/worker/web builds. All passed in GitHub Actions ORBIT CI run #256 (31 Dec 2026); run #265 also completed successfully.
 - [x] 3b. Commit the root npm lockfile, use `npm ci` in CI and verify the deterministic install. Commit `95c566a` added `package-lock.json` and changed CI to `npm ci --no-audit --no-fund`; ORBIT CI run #261 (31 Dec 2026) passed.
 - [x] 4a. Verify Better Auth schema migration with the restricted migrator and run Better Auth `check schema` using runtime credentials. Both passed in GitHub Actions ORBIT CI run #256.
 - [ ] 4b. Test signup, email verification, sign-in, sign-out, password recovery, session expiry and rate limits end to end.
@@ -44,10 +45,10 @@ These implementation markers record that code has been added to the development 
 
 ## Current blockers and release gates
 
-- ORBIT CI run #261 (31 Dec 2026) passed the committed-lockfile `npm ci` install and the existing PostgreSQL 17 migration/RLS/grant, package-test and build pipeline.
-- The full catalog security inventory and pooled-connection isolation test passed in ORBIT CI run #265 on 31 Dec 2026. This verifies a disposable PostgreSQL 17 database only; the read-only inventory must still be run against each actual deployment database before accepting user data or enabling hosted AI.
-- A provider has not been selected or configured. Hosted AI remains disabled until the operator supplies the model endpoint, provider identity and policies, model token rates and a global spend cap.
+- The latest recorded successful full ORBIT CI run is #265 on 31 Dec 2026 at commit `07f745f9e830a1866ec94e5567829787834f139c`. It passed against a disposable PostgreSQL 17 database. It does not prove that a separately deployed database has identical roles, memberships, ownership, grants or RLS policies; run the read-only inventory against each real deployment before accepting user data or enabling hosted AI.
+- A hosted AI provider has not been selected or configured. Hosted AI remains disabled until the operator supplies the model endpoint, provider identity and policies, model token rates and a global spend cap.
 - The worker parser-child unit tests passed, but end-to-end file-upload validation and lifecycle tests remain outstanding. Full OS-level parser sandboxing and backup/restore deletion reconciliation are unimplemented. Account deletion code has not passed an end-to-end test.
+- The local-model benchmark under `benchmarks/extraction/` is a parked experiment only. It is not part of the active V1 build plan and does not block the hosted-AI path.
 - The branch is not merged into `main`, deployed or connected to production data.
 
 ## Required sequence
