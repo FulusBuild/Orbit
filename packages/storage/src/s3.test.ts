@@ -124,6 +124,7 @@ test("S3 delete removes all exact-key versions and delete markers, not prefix ne
         deleted.push(details.url.searchParams.get("versionId") ?? "missing-version");
         return response(null, 204);
       }
+      if (details.method === "PUT") return response();
       return response(null, 500);
     };
     const storage = createS3FileStorage({
@@ -171,6 +172,7 @@ test("S3 account purge paginates versions under only the target owner prefix", a
         deleted.push(url.searchParams.get("versionId") ?? "missing-version");
         return response(null, 204);
       }
+      if (details.method === "PUT") return response();
       return response(null, 500);
     };
     const storage = createS3FileStorage({
