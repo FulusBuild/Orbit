@@ -422,20 +422,24 @@ try {
   });
   assert.equal(ownerDelete.status, 204, "The owner could not delete their own memory.");
 
-  const suppressedRecreate = await apiRequest("/v1/memories", {
+  // A person may intentionally write the same information again. Tombstones
+  // suppress automatic extraction, not an explicit new user-written memory.
+  const manualRecreate = await apiRequest("/v1/memories", {
     body: { content: updatedMemoryContent, category: "Goals" },
     cookie: newLogin.cookie,
   });
-  assert.equal(suppressedRecreate.status, 409, "A deleted memory was not protected by its suppression tombstone.");
+  assert.equal(manualRecreate.status, 201, "The owner could not intentionally recreate a deleted user-written memory.");
+  const manualRecreateId = manualRecreate.json?.memory?.id;
+  assert.ok(manualRecreateId && manualRecreateId !== firstMemoryId, "Recreated user-written memory did not receive a new ID.");
 
   const ownerSearchAfterDelete = await apiRequest(
     `/v1/memories?q=${encodeURIComponent(updatedMemoryContent)}`,
     { cookie: newLogin.cookie },
   );
-  assert.equal(ownerSearchAfterDelete.status, 200, "Memory search after deletion failed.");
+  assert.equal(ownerSearchAfterDelete.status, 200, "Memory search after recreation failed.");
   assert.ok(
-    !ownerSearchAfterDelete.json?.memories?.some((memory) => memory.id === firstMemoryId),
-    "A deleted memory remained visible to its owner.",
+    ownerSearchAfterDelete.json?.memories?.some((memory) => memory.id === manualRecreateId),
+    "An intentionally recreated memory was not visible to its owner.",
   );
 
   const secondUserStillHasMemory = await apiRequest(
