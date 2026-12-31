@@ -83,6 +83,6 @@ Consumers must handle unknown future schema versions as unsupported. They must n
 
 ## Validation
 
-The worker runtime schema rejects unknown object properties, invalid categories/origins/statuses, duplicate memory IDs, dangling or repeated relationships, unsorted relationship IDs and inconsistent resolved timestamps. CI runs the worker serializer tests and the end-to-end export lifecycle.
+The shared runtime schema rejects unknown object properties, invalid categories/origins/statuses, duplicate memory IDs, dangling or repeated relationships, unsorted relationship IDs and inconsistent resolved timestamps. CI runs the shared context-package serializer tests and the end-to-end export lifecycle.
 
 A passing schema test proves conformance to this repository's V1 contract. It does not prove interoperability with an external application; that requires a separately reviewed consumer implementation and test fixtures.
