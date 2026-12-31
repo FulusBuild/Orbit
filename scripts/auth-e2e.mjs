@@ -1040,6 +1040,30 @@ try {
     "The owner could not find their newly created memory.",
   );
 
+  const preferenceCategoryFilter = await apiRequest(
+    "/v1/memories?category=Preferences",
+    { cookie: newLogin.cookie },
+  );
+  assert.equal(preferenceCategoryFilter.status, 200, "Memory category filtering failed.");
+  assert.ok(
+    preferenceCategoryFilter.json?.memories?.some((memory) => memory.id === firstMemoryId),
+    "The Preferences category filter omitted its matching memory.",
+  );
+  const goalsCategoryFilter = await apiRequest(
+    "/v1/memories?category=Goals",
+    { cookie: newLogin.cookie },
+  );
+  assert.equal(goalsCategoryFilter.status, 200, "A second valid category filter failed.");
+  assert.ok(
+    !goalsCategoryFilter.json?.memories?.some((memory) => memory.id === firstMemoryId),
+    "The Goals category filter returned a memory from Preferences.",
+  );
+  const invalidCategoryFilter = await apiRequest(
+    "/v1/memories?category=NotARealCategory",
+    { cookie: newLogin.cookie },
+  );
+  assert.equal(invalidCategoryFilter.status, 400, "The memory API accepted an invalid category filter.");
+
   const duplicateMemory = await apiRequest("/v1/memories", {
     body: { content: firstMemoryContent, category: "Preferences" },
     cookie: newLogin.cookie,
