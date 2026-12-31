@@ -19,6 +19,13 @@ BEGIN
 END
 $roles$;
 
+-- Re-applying this staging-only setup must repair unsafe role attributes too,
+-- not merely leave pre-existing LOGIN or elevated-role flags untouched.
+ALTER ROLE orbit_restore_worker
+  NOLOGIN INHERIT NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS;
+ALTER ROLE orbit_restore_queue
+  NOLOGIN INHERIT NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS;
+
 -- INHERIT provides existing RLS policies and narrow SQL grants; SET FALSE
 -- prevents assuming the parent runtime role.
 GRANT orbit_worker TO orbit_restore_worker WITH INHERIT TRUE, SET FALSE;
