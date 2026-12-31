@@ -237,130 +237,137 @@ export async function runParser(sourcePath, extension, response, parserPath = PA
   });
 }
 
-let busy = false;
-const server = createServer(async (request, response) => {
-  if (request.method === "GET" && request.url === "/healthz") {
-    send(response, 200, { status: "ok" });
-    return;
-  }
-  if (request.method !== "POST" || request.url !== "/v1/parse") {
-    request.resume();
-    send(response, 404, { error: "NOT_FOUND" });
-    return;
-  }
-  if (!authorized(request)) {
-    request.resume();
-    send(response, 401, { error: "UNAUTHORIZED" });
-    return;
-  }
-  if (busy) {
-    request.resume();
-    send(response, 429, { error: "PARSER_BUSY" });
-    return;
-  }
-  if (!String(request.headers["content-type"] ?? "").toLowerCase().startsWith("application/json")) {
-    request.resume();
-    send(response, 415, { error: "UNSUPPORTED_CONTENT_TYPE" });
-    return;
-  }
+export function createParserServer(options = {}) {
+  const tempBaseDirectory = options.tempBaseDirectory ?? tmpdir();
+  const parserPath = options.parserPath ?? PARSER_PATH;
+  const parserTimeoutMs = options.parserTimeoutMs ?? PARSER_TIMEOUT_MS;
+  let busy = false;
+  const server = createServer(async (request, response) => {
+    if (request.method === "GET" && request.url === "/healthz") {
+      send(response, 200, { status: "ok" });
+      return;
+    }
+    if (request.method !== "POST" || request.url !== "/v1/parse") {
+      request.resume();
+      send(response, 404, { error: "NOT_FOUND" });
+      return;
+    }
+    if (!authorized(request)) {
+      request.resume();
+      send(response, 401, { error: "UNAUTHORIZED" });
+      return;
+    }
+    if (busy) {
+      request.resume();
+      send(response, 429, { error: "PARSER_BUSY" });
+      return;
+    }
+    if (!String(request.headers["content-type"] ?? "").toLowerCase().startsWith("application/json")) {
+      request.resume();
+      send(response, 415, { error: "UNSUPPORTED_CONTENT_TYPE" });
+      return;
+    }
+  
+    busy = true;
+    let directory;
+    let stage = "read_request";
+    try {
+      const body = await readJsonBody(request, response);
+      if (body === null) return;
+      if (
+        !body || typeof body !== "object" || Array.isArray(body) ||
+        typeof body.extension !== "string" ||
+        typeof body.fileBase64 !== "string" ||
+        Object.keys(body).some((key) => key !== "extension" && key !== "fileBase64")
+      ) {
+        send(response, 400, { error: "PARSER_REQUEST_INVALID" });
+        return;
+      }
+      if (!ALLOWED_EXTENSIONS.has(body.extension)) {
+        send(response, 415, { error: "UNSUPPORTED_FILE_TYPE" });
+        return;
+      }
+      if (!isBase64String(body.fileBase64)) {
+        send(response, 400, { error: "PARSER_REQUEST_INVALID" });
+        return;
+      }
+      const decodedLength = decodedBase64Length(body.fileBase64);
+      if (decodedLength > MAX_FILE_BYTES) {
+        send(response, 413, { error: "SOURCE_FILE_TOO_LARGE" });
+        return;
+      }
+      const buffer = Buffer.from(body.fileBase64, "base64");
+      if (buffer.length !== decodedLength || buffer.toString("base64") !== body.fileBase64) {
+        send(response, 400, { error: "PARSER_REQUEST_INVALID" });
+        return;
+      }
+      if (buffer.length === 0) {
+        send(response, 400, { error: "PARSER_REQUEST_INVALID" });
+        return;
+      }
+  
+      stage = "create_request_temp";
+      directory = await mkdtemp(join(tempBaseDirectory, "orbit-parser-request-"));
+      const sourcePath = join(directory, "source." + body.extension);
+      stage = "write_request_file";
+      await writeFile(sourcePath, buffer, { mode: 0o600, flag: "wx" });
+      stage = "execute_parser_child";
+      const result = await runParser(sourcePath, body.extension, response, parserPath, parserTimeoutMs);
+      if (result) send(response, 200, result);
+    } catch (error) {
+      const code = error instanceof Error ? error.message : "DOCUMENT_PARSE_FAILED";
+      const systemCode = error && typeof error === "object" && "code" in error &&
+        typeof error.code === "string" && /^[A-Z0-9_]+$/u.test(error.code)
+        ? error.code
+        : "UNKNOWN";
+      const diagnosticCode = /^[A-Z][A-Z0-9_]{0,79}$/u.test(code)
+        ? code
+        : systemCode;
+      const errorName = error && typeof error === "object" && "name" in error &&
+        typeof error.name === "string" && /^[A-Za-z]{1,32}$/u.test(error.name)
+        ? error.name
+        : "UNKNOWN";
+      const errno = error && typeof error === "object" && "errno" in error &&
+        typeof error.errno === "number" && Number.isSafeInteger(error.errno)
+        ? String(error.errno)
+        : "UNKNOWN";
+      const syscall = error && typeof error === "object" && "syscall" in error &&
+        typeof error.syscall === "string" && /^[A-Za-z0-9_]{1,48}$/u.test(error.syscall)
+        ? error.syscall
+        : "UNKNOWN";
+      const rangeErrorCode = error instanceof RangeError
+        ? error.message === "Invalid string length"
+          ? "INVALID_STRING_LENGTH"
+          : error.message === "Invalid typed array length"
+            ? "INVALID_TYPED_ARRAY_LENGTH"
+            : error.message === "Array buffer allocation failed"
+              ? "ARRAY_BUFFER_ALLOCATION_FAILED"
+              : error.message === "Maximum call stack size exceeded"
+                ? "MAXIMUM_CALL_STACK_SIZE_EXCEEDED"
+                : /^Cannot create a Buffer larger than [0-9]+ bytes$/u.test(error.message)
+                  ? "BUFFER_TOO_LARGE"
+                  : "RANGEERROR"
+        : errorName.toUpperCase();
+      const safeDiagnosticCode = diagnosticCode === "UNKNOWN" ? rangeErrorCode : diagnosticCode;
+      const safeCode = `PARSER_${stage.toUpperCase()}_${safeDiagnosticCode.slice(0, 52)}`.slice(0, 80);
+      process.stderr.write(
+        `ORBIT parser request failed stage=${stage} name=${errorName} code=${systemCode} errno=${errno} syscall=${syscall}\\n`,
+      );
+      send(response, 422, { error: safeCode });
+    } finally {
+      if (directory) await rm(directory, { recursive: true, force: true }).catch(() => undefined);
+      busy = false;
+    }
+  });
+  server.requestTimeout = 30_000;
+  server.headersTimeout = 10_000;
+  server.keepAliveTimeout = 1_000;
+  return server;
+}
 
-  busy = true;
-  let directory;
-  let stage = "read_request";
-  try {
-    const body = await readJsonBody(request, response);
-    if (body === null) return;
-    if (
-      !body || typeof body !== "object" || Array.isArray(body) ||
-      typeof body.extension !== "string" ||
-      typeof body.fileBase64 !== "string" ||
-      Object.keys(body).some((key) => key !== "extension" && key !== "fileBase64")
-    ) {
-      send(response, 400, { error: "PARSER_REQUEST_INVALID" });
-      return;
-    }
-    if (!ALLOWED_EXTENSIONS.has(body.extension)) {
-      send(response, 415, { error: "UNSUPPORTED_FILE_TYPE" });
-      return;
-    }
-    if (!isBase64String(body.fileBase64)) {
-      send(response, 400, { error: "PARSER_REQUEST_INVALID" });
-      return;
-    }
-    const decodedLength = decodedBase64Length(body.fileBase64);
-    if (decodedLength > MAX_FILE_BYTES) {
-      send(response, 413, { error: "SOURCE_FILE_TOO_LARGE" });
-      return;
-    }
-    const buffer = Buffer.from(body.fileBase64, "base64");
-    if (buffer.length !== decodedLength || buffer.toString("base64") !== body.fileBase64) {
-      send(response, 400, { error: "PARSER_REQUEST_INVALID" });
-      return;
-    }
-    if (buffer.length === 0) {
-      send(response, 400, { error: "PARSER_REQUEST_INVALID" });
-      return;
-    }
-
-    stage = "create_request_temp";
-    directory = await mkdtemp(join(tmpdir(), "orbit-parser-request-"));
-    const sourcePath = join(directory, "source." + body.extension);
-    stage = "write_request_file";
-    await writeFile(sourcePath, buffer, { mode: 0o600, flag: "wx" });
-    stage = "execute_parser_child";
-    const result = await runParser(sourcePath, body.extension, response);
-    if (result) send(response, 200, result);
-  } catch (error) {
-    const code = error instanceof Error ? error.message : "DOCUMENT_PARSE_FAILED";
-    const systemCode = error && typeof error === "object" && "code" in error &&
-      typeof error.code === "string" && /^[A-Z0-9_]+$/u.test(error.code)
-      ? error.code
-      : "UNKNOWN";
-    const diagnosticCode = /^[A-Z][A-Z0-9_]{0,79}$/u.test(code)
-      ? code
-      : systemCode;
-    const errorName = error && typeof error === "object" && "name" in error &&
-      typeof error.name === "string" && /^[A-Za-z]{1,32}$/u.test(error.name)
-      ? error.name
-      : "UNKNOWN";
-    const errno = error && typeof error === "object" && "errno" in error &&
-      typeof error.errno === "number" && Number.isSafeInteger(error.errno)
-      ? String(error.errno)
-      : "UNKNOWN";
-    const syscall = error && typeof error === "object" && "syscall" in error &&
-      typeof error.syscall === "string" && /^[A-Za-z0-9_]{1,48}$/u.test(error.syscall)
-      ? error.syscall
-      : "UNKNOWN";
-    const rangeErrorCode = error instanceof RangeError
-      ? error.message === "Invalid string length"
-        ? "INVALID_STRING_LENGTH"
-        : error.message === "Invalid typed array length"
-          ? "INVALID_TYPED_ARRAY_LENGTH"
-          : error.message === "Array buffer allocation failed"
-            ? "ARRAY_BUFFER_ALLOCATION_FAILED"
-            : error.message === "Maximum call stack size exceeded"
-              ? "MAXIMUM_CALL_STACK_SIZE_EXCEEDED"
-              : /^Cannot create a Buffer larger than [0-9]+ bytes$/u.test(error.message)
-                ? "BUFFER_TOO_LARGE"
-                : "RANGEERROR"
-      : errorName.toUpperCase();
-    const safeDiagnosticCode = diagnosticCode === "UNKNOWN" ? rangeErrorCode : diagnosticCode;
-    const safeCode = `PARSER_${stage.toUpperCase()}_${safeDiagnosticCode.slice(0, 52)}`.slice(0, 80);
-    process.stderr.write(
-      `ORBIT parser request failed stage=${stage} name=${errorName} code=${systemCode} errno=${errno} syscall=${syscall}\\n`,
-    );
-    send(response, 422, { error: safeCode });
-  } finally {
-    if (directory) await rm(directory, { recursive: true, force: true }).catch(() => undefined);
-    busy = false;
-  }
-});
-
-server.requestTimeout = 30_000;
-server.headersTimeout = 10_000;
-server.keepAliveTimeout = 1_000;
+const server = createParserServer();
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   server.listen(PORT, HOST, () => {
-    process.stdout.write("ORBIT parser sandbox ready.\n");
+    process.stdout.write("ORBIT parser sandbox ready.\\n");
   });
 }
