@@ -219,6 +219,22 @@ BEGIN
     AND dedupe_key = decode('01','hex');
   ASSERT n = 1, 'ordinary memory deletion did not create a suppression tombstone';
 END $tombstone_assert$;
+-- Verify a normal owner-initiated memory deletion creates a tombstone
+-- independently of the rejected-memory status path above.
+INSERT INTO orbit.memories(user_id,content,origin,status,dedupe_key)
+  VALUES (orbit.current_user_id(),'ordinary delete fixture','stated','candidate',decode('02','hex'));
+DELETE FROM orbit.memories
+WHERE content = 'ordinary delete fixture';
+DO $ordinary_delete_tombstone_assert$
+DECLARE n integer;
+BEGIN
+  SELECT count(*) INTO n
+  FROM orbit.memory_tombstones
+  WHERE user_id = orbit.current_user_id()
+    AND dedupe_key = decode('02','hex');
+  ASSERT n = 1, 'ordinary memory deletion did not create its own suppression tombstone';
+END $ordinary_delete_tombstone_assert$;
+
 -- The entire test runs inside ROLLBACK; do not delete the root row as orbit_api.
 
 -- Account deletion must not recreate tombstones during the FK cascade,
