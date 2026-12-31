@@ -54,6 +54,18 @@ These implementation markers record that code has been added to the development 
 - The local-model benchmark under `benchmarks/extraction/` is a parked experiment only. It is not part of the active V1 build plan and does not block the hosted-AI path.
 - The branch is not merged into `main`, deployed or connected to production data.
 
+## Long-term product roadmap (not V1 release gates)
+
+The product vision is broader than the current memory-management V1. ORBIT is intended to become a portable, user-controlled container of personal context that can be connected to compatible applications. The following roadmap captures that direction without changing the current V1 delivery order:
+
+- [ ] Future P1. Define and validate a versioned, application-neutral portable context format, including provenance, review/trust state, compatibility and migration rules.
+- [ ] Future P2. Design ORBIT Connect as a permissioned integration boundary. Specify client identity, user consent, scoped context access, expiry, revocation, auditability, rate limits and failure behaviour.
+- [ ] Future P3. Threat-model and prototype one narrow read-only application integration. Prove that an application receives only user-approved context and cannot cross tenant boundaries.
+- [ ] Future P4. Evaluate standards and protocols such as OAuth-based authorization and MCP against real interoperability requirements; select only after a separate architecture decision.
+- [ ] Future P5. Consider controlled context write-back only after defining explicit authorization, provenance, user review and rollback semantics.
+
+These items are future direction, not work authorised for the current V1 and not current release gates. Do not begin them until the existing V1 priorities and release gates have been reviewed and the user explicitly approves the next scope.
+
 ## Required sequence
 
 Continue with the workflow:
