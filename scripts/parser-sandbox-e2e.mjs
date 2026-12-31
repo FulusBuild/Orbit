@@ -83,17 +83,27 @@ assert.equal(network.Internal, true, "Parser network is not configured as intern
 // Run the actual worker-side HTTP client from a separate unprivileged container
 // on the parser-only network. The GitHub runner itself cannot address this
 // internal service, and the parser network is not shared with PostgreSQL.
-const clientOutput = docker([
-  "run", "--rm",
-  "--network", networkName,
-  "--read-only",
-  "--tmpfs", "/tmp:rw,noexec,nosuid,nodev,size=8m",
-  "--memory=128m", "--memory-swap=128m", "--cpus=0.5", "--pids-limit=16",
-  "--cap-drop=ALL", "--security-opt=no-new-privileges:true",
-  "--user", "65532:65532",
-  "--env", `PARSER_SANDBOX_AUTH_TOKEN=${token}`,
-  "orbit-parser-sandbox-ci", "node", "ci-client.mjs",
-], { timeout: 60_000, maxBuffer: 128 * 1024 });
+let clientOutput;
+try {
+  clientOutput = docker([
+    "run", "--rm",
+    "--network", networkName,
+    "--read-only",
+    "--tmpfs", "/tmp:rw,noexec,nosuid,nodev,size=8m",
+    "--memory=128m", "--memory-swap=128m", "--cpus=0.5", "--pids-limit=16",
+    "--cap-drop=ALL", "--security-opt=no-new-privileges:true",
+    "--user", "65532:65532",
+    "--env", `PARSER_SANDBOX_AUTH_TOKEN=${token}`,
+    "orbit-parser-sandbox-ci", "node", "ci-client.mjs",
+  ], { timeout: 60_000, maxBuffer: 128 * 1024 });
+} catch (error) {
+  const serviceLogs = (() => {
+    try { return docker(["logs", containerName], { timeout: 5_000 }); }
+    catch { return "parser-service-logs-unavailable"; }
+  })();
+  process.stderr.write(`Parser service safe diagnostics: ${serviceLogs}\\n`);
+  throw error;
+}
 process.stdout.write(clientOutput);
 
 const [currentNetwork] = dockerJson(["network", "inspect", networkName]);
