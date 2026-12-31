@@ -1,6 +1,6 @@
 # Account deletion across backup and restore
 
-**Status: design contract only, not implemented or tested end to end.** ORBIT does not currently include a backup system, restore runner, external deletion ledger, or production object-storage adapter. The online account-deletion path has passed purge-failure/retry and duplicate-worker fencing E2E in CI #418 and the full branch-head suite reran those checks in CI #576. The expanded branch-head E2E also covers memory/source/import deletion interactions. Those tests do not implement or verify the external ledger, restore runner, or backup reconciliation specified here. This document defines the required contract before beta.
+**Status: design contract only, not implemented or tested end to end.** ORBIT does not currently include a backup system, restore runner, external deletion ledger, or production object-storage adapter. The online account-deletion path has passed purge-failure/retry and duplicate-worker fencing E2E in CI #418 and the full branch-head suite reran those checks in ORBIT CI #579 ([run](https://github.com/FulusBuild/Orbit/actions/runs/52975082943)). The expanded branch-head E2E also covers memory/source/import deletion interactions. Those tests do not implement or verify the external ledger, restore runner, or backup reconciliation specified here. This document defines the required contract before beta.
 
 ## Why the database deletion job is not enough
 
