@@ -41,6 +41,9 @@ WHERE category NOT IN (
 );
 
 ALTER TABLE orbit.memories
+  ALTER COLUMN category SET DEFAULT 'Personal';
+
+ALTER TABLE orbit.memories
   ADD CONSTRAINT memories_category_check
   CHECK (category IN (
     'Personal', 'Preferences', 'Goals', 'Knowledge',
