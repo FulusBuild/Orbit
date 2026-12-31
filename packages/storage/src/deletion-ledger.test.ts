@@ -3,6 +3,9 @@ import { createHash } from "node:crypto";
 import test from "node:test";
 import { S3DeletionLedger } from "./deletion-ledger.js";
 
+process.env.AWS_ACCESS_KEY_ID = "ORBIT_TEST_LEDGER_ACCESS";
+process.env.AWS_SECRET_ACCESS_KEY = "test-only-ledger-secret-key-for-local-signature-tests";
+
 const userA = "10000000-0000-4000-8000-000000000001";
 const userB = "10000000-0000-4000-8000-000000000002";
 const integrityKey = Buffer.from("test-only-integrity-secret-with-at-least-thirty-two-bytes", "utf8");
