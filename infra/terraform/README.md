@@ -1,11 +1,12 @@
 # ORBIT AWS private storage infrastructure
 
-This Terraform root provisions two separate S3 trust domains:
+This Terraform root provisions three separate storage trust domains:
 
-1. A private source/export bucket in the application AWS account.
-2. A versioned S3 Object Lock deletion-ledger bucket in a separate security/backup AWS account.
+1. A private source/export bucket in the application AWS account, accessible only to the API and worker roles.
+2. A versioned, isolated staging restore bucket in the application AWS account, accessible only to a dedicated restore role.
+3. A versioned S3 Object Lock deletion-ledger bucket in a separate security/backup AWS account.
 
-The ledger provider assumes a provisioning role in that second account. The API and worker roles are cross-account principals allowed to read/write ledger objects, but are not granted bucket, Object Lock, retention, lifecycle, KMS-key or IAM administration. The restore role receives read-only ledger access.
+The ledger provider assumes a provisioning role in the security/backup account. The API and worker roles are cross-account principals allowed to read/write ledger objects but are not granted bucket, Object Lock, retention, lifecycle, KMS-key or IAM administration. The staging restore role receives object purge permissions only on the isolated restore bucket and read-only access to ledger objects and the ledger KMS key; it cannot purge the live private-data bucket or write/delete ledger records.
 
 ## Before using Terraform
 
@@ -21,7 +22,7 @@ The required deletion_ledger_retention_days variable has no default. Terraform c
 
 ## Inputs and commands
 
-Supply unique bucket names, regions, exact API/worker role ARNs, the security-account provisioning role ARN, read-only restore role ARN and approved retention duration through an approved configuration pipeline. Do not put AWS access keys, HMAC keys or other secrets in Terraform variables.
+Supply three distinct globally unique bucket names (live private data, isolated staging restore, and deletion ledger), both AWS regions, exact API/worker role ARNs, a distinct staging restore role ARN in the application account, the security-account provisioning role ARN, maximum restorable backup age and approved ledger retention duration through an approved configuration pipeline. Do not put AWS access keys, HMAC keys or other secrets in Terraform variables.
 
 From this directory:
 
@@ -32,8 +33,8 @@ From this directory:
 
 Review the plan with the security/account owners before applying it.
 
-After provisioning, set the API and worker environment variables for S3 storage, ledger bucket/region and the HMAC integrity key. Store the HMAC key in a secret manager independently from AWS credentials. The HMAC key must be backed up/recoverable through an independently controlled process; losing it prevents ledger integrity verification. Key rotation requires a versioned key-rotation protocol and must not invalidate prior events.
+After provisioning, set the API and worker environment variables for the live S3 bucket/KMS key, deletion-ledger bucket/region/KMS key and HMAC integrity key. Production API/worker validation requires `ORBIT_DELETION_LEDGER_KMS_KEY_ID`. For restore, run with the dedicated staging restore role and set `ORBIT_S3_BUCKET`/`ORBIT_S3_KMS_KEY_ID` to the isolated restore bucket/key, never the live private-data bucket. Store the HMAC key in a secret manager independently from AWS credentials. The HMAC key must be backed up/recoverable through an independently controlled process; losing it prevents ledger integrity verification. Key rotation requires a versioned key-rotation protocol and must not invalidate prior events.
 
-The S3 data bucket enforces TLS and SSE-KMS. The ledger bucket additionally blocks object-version deletion and has default COMPLIANCE retention. Runtime roles do not receive delete, retention-bypass or bucket configuration permissions.
+The live and restore data buckets enforce TLS and the exact SSE-KMS key. Both have Terraform `prevent_destroy` protection. The ledger bucket additionally enforces its exact SSE-KMS key, blocks object-version deletion and has default COMPLIANCE retention. Bucket-level Block Public Access is configured here; account-level Block Public Access remains an AWS account-wide administrative guardrail to enable and verify separately. Runtime roles do not receive delete, retention-bypass or bucket configuration permissions.
 
 These modules are provisioning templates, not proof of live AWS configuration. Run the S3 conformance tests against a disposable versioned bucket and inspect effective bucket policies, IAM permissions, Object Lock default retention and KMS key policy after applying them. Do not enable production account deletion until the external ledger and worker reconciliation have passed AWS-backed failure/recovery tests.
