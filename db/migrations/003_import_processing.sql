@@ -62,6 +62,14 @@ GRANT SELECT, UPDATE ON orbit.processing_attempts TO orbit_worker;
 GRANT UPDATE (status, error_code, updated_at) ON orbit.imports TO orbit_worker;
 
 -- Shared queue-runtime role is separate from app data and schema migration.
-CREATE ROLE orbit_queue NOLOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOBYPASSRLS;
+-- Roles are cluster-wide, so a second disposable database in the same
+-- PostgreSQL cluster must not fail merely because the role already exists.
+DO $queue_role$
+BEGIN
+  IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'orbit_queue') THEN
+    CREATE ROLE orbit_queue NOLOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOBYPASSRLS;
+  END IF;
+END
+$queue_role$;
 
 COMMIT;
