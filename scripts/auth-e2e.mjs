@@ -881,6 +881,108 @@ try {
   const deletedExportDownload = await apiRequest(`/v1/exports/${exportId}/download`, { cookie: newLogin.cookie });
   assert.equal(deletedExportDownload.status, 404, "A deleted export remained downloadable.");
 
+  // Exercise password-confirmed account deletion while the real worker is online.
+  const deletionEmail = `orbit-e2e-delete-${id}@example.test`;
+  const deletionSignup = await apiRequest("/api/auth/sign-up/email", {
+    body: { name: "ORBIT E2E Deletion", email: deletionEmail, password: oldPassword },
+    ip: "198.51.100.40",
+  });
+  assert.ok(deletionSignup.ok, `Account-deletion test signup failed with HTTP ${deletionSignup.status}.`);
+
+  const deletionVerificationMessage = await waitForMessage(
+    (message) => message.toLowerCase().includes(deletionEmail) && message.includes("Verify your ORBIT email"),
+    "account-deletion test email-verification",
+  );
+  const deletionVerificationToken = tokenFromMessage(deletionVerificationMessage, "account-deletion verification");
+  const deletionVerified = await apiRequest(
+    `/api/auth/verify-email?token=${encodeURIComponent(deletionVerificationToken)}`,
+    { method: "GET", ip: "198.51.100.41" },
+  );
+  assert.ok(
+    deletionVerified.ok || [301, 302, 303, 307, 308].includes(deletionVerified.status),
+    "Account-deletion test email verification failed.",
+  );
+
+  const deletionLogin = await apiRequest("/api/auth/sign-in/email", {
+    body: { email: deletionEmail, password: oldPassword },
+    ip: "198.51.100.41",
+  });
+  assert.ok(deletionLogin.ok && deletionLogin.cookie, "Account-deletion test user could not sign in.");
+  const deletionMe = await apiRequest("/v1/me", { cookie: deletionLogin.cookie });
+  assert.equal(deletionMe.status, 200, "Account-deletion test session was not accepted.");
+  const deletionUserId = deletionMe.json?.user?.id;
+  assert.ok(typeof deletionUserId === "string", "Account-deletion test user ID was missing.");
+
+  const deletionMemory = await apiRequest("/v1/memories", {
+    body: { content: `ORBIT E2E account deletion tombstone ${id}`, category: "Personal" },
+    cookie: deletionLogin.cookie,
+  });
+  assert.equal(deletionMemory.status, 201, "Could not create account data for deletion.");
+  const deletionMemoryId = deletionMemory.json?.memory?.id;
+  const deletionMemoryRemoved = await apiRequest(`/v1/memories/${deletionMemoryId}`, {
+    method: "DELETE",
+    cookie: deletionLogin.cookie,
+  });
+  assert.equal(deletionMemoryRemoved.status, 204, "Could not create a suppression tombstone before account deletion.");
+
+  const deletionStorageKey = `${deletionUserId}/account-delete-fixture.txt`;
+  const deletionStoragePath = join(storageRoot, ...deletionStorageKey.split("/"));
+  await mkdir(join(storageRoot, deletionUserId), { recursive: true });
+  await writeFile(deletionStoragePath, "Private file that must be purged during account deletion.");
+  execFileSync("psql", [
+    databaseUrl,
+    "-v", "ON_ERROR_STOP=1",
+    "-c",
+    `INSERT INTO orbit.file_purges (user_id, storage_key, reason)
+     VALUES (${sqlLiteral(deletionUserId)}::uuid, ${sqlLiteral(deletionStorageKey)}, 'account_deleted')`,
+  ], { stdio: "pipe" });
+
+  const accountDelete = await apiRequest("/api/auth/delete-user", {
+    body: { password: oldPassword },
+    cookie: deletionLogin.cookie,
+    ip: "198.51.100.42",
+  });
+  assert.ok(accountDelete.ok, `Password-confirmed account deletion failed with HTTP ${accountDelete.status}: ${accountDelete.text.slice(0, 500)}`);
+  const deletedSession = await apiRequest("/v1/me", { cookie: deletionLogin.cookie });
+  assert.equal(deletedSession.status, 401, "Account deletion left the previous session usable.");
+
+  let accountDeletionCompleted = false;
+  const accountDeletionDeadline = Date.now() + 30_000;
+  while (Date.now() < accountDeletionDeadline) {
+    if (worker.exitCode !== null) {
+      throw new Error(`ORBIT worker exited during account deletion. Output:\\n${workerOutput.slice(-5000)}`);
+    }
+    const status = runPsql(
+      `SELECT status FROM orbit.account_deletion_jobs
+       WHERE user_id = ${sqlLiteral(deletionUserId)}::uuid
+       ORDER BY created_at DESC LIMIT 1`,
+    );
+    if (status === "completed") {
+      accountDeletionCompleted = true;
+      break;
+    }
+    if (status === "failed") {
+      throw new Error("The account deletion worker recorded a purge failure.");
+    }
+    await delay(100);
+  }
+  assert.equal(accountDeletionCompleted, true, "The worker did not complete account deletion.");
+
+  const remainingAccountData = runPsql(
+    `SELECT
+       (SELECT count(*) FROM orbit.users WHERE id = ${sqlLiteral(deletionUserId)}::uuid)::text || ':' ||
+       (SELECT count(*) FROM authn."user" WHERE id = ${sqlLiteral(deletionUserId)})::text || ':' ||
+       (SELECT count(*) FROM orbit.memories WHERE user_id = ${sqlLiteral(deletionUserId)}::uuid)::text || ':' ||
+       (SELECT count(*) FROM orbit.memory_tombstones WHERE user_id = ${sqlLiteral(deletionUserId)}::uuid)::text || ':' ||
+       (SELECT count(*) FROM orbit.file_purges WHERE user_id = ${sqlLiteral(deletionUserId)}::uuid)::text`,
+  );
+  assert.equal(remainingAccountData, "0:0:0:0:0", "Account deletion left active identity, memories, tombstones or purge records.");
+  await assert.rejects(
+    access(deletionStoragePath),
+    { code: "ENOENT" },
+    "Account deletion left a private file behind.",
+  );
+
   await stopChild(worker);
   worker = null;
 
@@ -934,7 +1036,7 @@ try {
   });
   assert.equal(recoveryLimited.status, 429, "The password-recovery rate limit did not reject the fourth request.");
 
-  console.log("ORBIT platform E2E passed: authentication, two-user memory ownership, upload type/signature/size checks, idempotency, failed-storage handling and source-purge recovery after a stale worker state.");
+  console.log("ORBIT platform E2E passed: authentication, two-user memory ownership, pasted-text and file imports, AI consent revocation, upload idempotency/validation, source-purge restart recovery, confirmed-only exports/download/purge and password-confirmed account deletion.");
 } catch (error) {
   console.error(error instanceof Error ? error.stack ?? error.message : String(error));
   if (apiOutput) console.error("API output (last 5 KB):\n" + apiOutput.slice(-5000));
