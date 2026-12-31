@@ -5,6 +5,7 @@ import { access, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promise
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import net from "node:net";
+import { createServer } from "node:http";
 import { randomUUID } from "node:crypto";
 
 const REQUEST_TIMEOUT_MS = 15_000;
@@ -108,6 +109,117 @@ function startSmtpSink() {
 
 function delay(ms) {
   return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+async function startAiProviderStub(apiKey) {
+  const requests = [];
+  const server = createServer((request, response) => {
+    if (request.method !== "POST" || request.url !== "/v1/chat/completions") {
+      response.writeHead(404).end();
+      return;
+    }
+    if (request.headers.authorization !== `Bearer ${apiKey}`) {
+      response.writeHead(401).end();
+      return;
+    }
+
+    const chunks = [];
+    let bytes = 0;
+    request.on("data", (chunk) => {
+      bytes += chunk.length;
+      if (bytes > 1_000_000) {
+        response.writeHead(413).end();
+        request.destroy();
+        return;
+      }
+      chunks.push(chunk);
+    });
+    request.on("end", () => {
+      let payload;
+      let userPayload;
+      try {
+        payload = JSON.parse(Buffer.concat(chunks).toString("utf8"));
+        userPayload = JSON.parse(payload.messages?.find((message) => message.role === "user")?.content ?? "");
+      } catch {
+        response.writeHead(400).end();
+        return;
+      }
+      const sourcePassages = Array.isArray(userPayload.source_passages) ? userPayload.source_passages : [];
+      const passageIds = sourcePassages
+        .map((passage) => passage?.source_passage_id)
+        .filter((value) => typeof value === "string");
+      const sourceText = sourcePassages
+        .map((passage) => typeof passage?.text === "string" ? passage.text : "")
+        .join("\\n");
+      if (passageIds.length === 0) {
+        response.writeHead(400).end();
+        return;
+      }
+      requests.push({ response, passageIds, sourceText, responded: false });
+    });
+  });
+
+  await new Promise((resolve, reject) => {
+    server.once("error", reject);
+    server.listen(0, "127.0.0.1", resolve);
+  });
+  const address = server.address();
+  if (!address || typeof address === "string") throw new Error("AI_STUB_ADDRESS_UNAVAILABLE");
+
+  async function waitForPassage(marker, afterIndex = 0, timeoutMs = 20_000) {
+    const deadline = Date.now() + timeoutMs;
+    while (Date.now() < deadline) {
+      const index = requests.findIndex((item, position) =>
+        position >= afterIndex && item.sourceText.includes(marker),
+      );
+      if (index >= 0) return { index, request: requests[index] };
+      await delay(50);
+    }
+    throw new Error(`Timed out waiting for local AI stub request ${marker}.`);
+  }
+
+  function respond(request, memoryContent) {
+    if (!request || request.responded || request.response.destroyed || request.response.writableEnded) {
+      throw new Error("AI_STUB_RESPONSE_NOT_PENDING");
+    }
+    request.responded = true;
+    const result = {
+      candidates: [{
+        content: memoryContent,
+        category: "Preferences",
+        origin: "stated",
+        confidence: 0.99,
+        source_passage_ids: [request.passageIds[0]],
+      }],
+    };
+    const body = Buffer.from(JSON.stringify({
+      choices: [{ message: { content: JSON.stringify(result) }, finish_reason: "stop" }],
+      usage: { prompt_tokens: 25, completion_tokens: 18 },
+    }));
+    request.response.writeHead(200, {
+      "Content-Type": "application/json",
+      "Content-Length": body.length,
+      "Cache-Control": "no-store",
+    });
+    request.response.end(body);
+  }
+
+  async function close() {
+    for (const item of requests) {
+      if (!item.responded && !item.response.destroyed && !item.response.writableEnded) {
+        item.responded = true;
+        item.response.writeHead(503).end();
+      }
+    }
+    await new Promise((resolve) => server.close(() => resolve()));
+  }
+
+  return {
+    baseUrl: `http://127.0.0.1:${address.port}/v1/`,
+    waitForPassage,
+    respond,
+    close,
+  };
 }
 
 async function waitForMessage(predicate, description, timeoutMs = 12_000) {
@@ -270,9 +382,19 @@ async function waitForApi(child) {
 }
 
 const smtp = await startSmtpSink();
+const aiProviderKey = "orbit-e2e-local-provider-secret";
+const aiProvider = await startAiProviderStub(aiProviderKey);
+const aiProviderEnv = {
+  AI_API_BASE_URL: aiProvider.baseUrl,
+  AI_API_KEY: aiProviderKey,
+  AI_MODEL: "orbit-e2e-local-model",
+};
 const storageRoot = await mkdtemp(join(tmpdir(), "orbit-e2e-storage-"));
 let worker = null;
+let worker2 = null;
 let workerOutput = "";
+let worker2Output = "";
+let workerPaused = false;
 const api = spawn(process.execPath, ["apps/api/dist/server.js"], {
   cwd: process.cwd(),
   env: {
@@ -281,6 +403,7 @@ const api = spawn(process.execPath, ["apps/api/dist/server.js"], {
     API_HOST: "127.0.0.1",
     API_PORT: String(apiPort),
     ORBIT_STORAGE_DIR: storageRoot,
+    ...aiProviderEnv,
   },
   stdio: ["ignore", "pipe", "pipe"],
 });
@@ -961,6 +1084,7 @@ try {
       ...process.env,
       NODE_ENV: "test",
       ORBIT_STORAGE_DIR: storageRoot,
+      ...aiProviderEnv,
     },
     stdio: ["ignore", "pipe", "pipe"],
   });
@@ -980,6 +1104,120 @@ try {
       "A source file remained after its purge job completed.",
     );
   }
+
+  // Prove a worker that resumes after stale-claim recovery cannot persist its old provider response.
+  const claimFenceMarker = `ORBIT E2E claim fence source ${id}: preserve private family archive preferences.`;
+  const claimFenceImport = await apiRequest("/v1/imports/text", {
+    body: { title: "Claim fencing race", text: claimFenceMarker, confirmAiProcessing: true },
+    cookie: secondLogin.cookie,
+    headers: { "Idempotency-Key": `orbit-claim-fence-${id}` },
+  });
+  assert.equal(claimFenceImport.status, 202, "Could not create the worker claim-fencing import.");
+  const claimFenceImportId = claimFenceImport.json?.import?.id;
+  assert.ok(typeof claimFenceImportId === "string", "Claim-fencing import returned no import ID.");
+  const claimFenceAttemptId = runPsql(
+    `SELECT id FROM orbit.processing_attempts WHERE import_id = ${sqlLiteral(claimFenceImportId)} LIMIT 1`,
+  );
+  assert.ok(claimFenceAttemptId, "Claim-fencing import did not create a processing attempt.");
+
+  const firstProviderRequest = await aiProvider.waitForPassage(claimFenceMarker);
+  const firstClaimState = runPsql(
+    `SELECT status || ':' || coalesce(claim_token::text, '')
+     FROM orbit.processing_attempts WHERE id = ${sqlLiteral(claimFenceAttemptId)}`,
+  );
+  assert.match(firstClaimState, /^running:[0-9a-f-]{36}$/u, "Worker one did not claim the test attempt.");
+
+  worker.kill("SIGSTOP");
+  workerPaused = true;
+  const madeStale = runPsql(
+    `UPDATE orbit.processing_attempts
+     SET updated_at = now() - interval '16 minutes'
+     WHERE id = ${sqlLiteral(claimFenceAttemptId)} AND status = 'running'`,
+  );
+  assert.match(madeStale, /^UPDATE 1$/u, "Could not mark the in-flight worker claim stale.");
+
+  worker2 = spawn(process.execPath, ["apps/worker/dist/worker.js"], {
+    cwd: process.cwd(),
+    env: {
+      ...process.env,
+      NODE_ENV: "test",
+      ORBIT_STORAGE_DIR: storageRoot,
+      ...aiProviderEnv,
+    },
+    stdio: ["ignore", "pipe", "pipe"],
+  });
+  worker2.stdout.setEncoding("utf8").on("data", (chunk) => { worker2Output += chunk; });
+  worker2.stderr.setEncoding("utf8").on("data", (chunk) => { worker2Output += chunk; });
+  await waitForWorker(worker2, () => worker2Output);
+
+  const secondProviderRequest = await aiProvider.waitForPassage(
+    claimFenceMarker,
+    firstProviderRequest.index + 1,
+  );
+  const secondClaimState = runPsql(
+    `SELECT status || ':' || coalesce(claim_token::text, '')
+     FROM orbit.processing_attempts WHERE id = ${sqlLiteral(claimFenceAttemptId)}`,
+  );
+  assert.match(secondClaimState, /^running:[0-9a-f-]{36}$/u, "Worker two did not reclaim the stale attempt.");
+  const secondClaimToken = secondClaimState.slice("running:".length);
+  assert.notEqual(
+    secondClaimToken,
+    firstClaimState.slice("running:".length),
+    "Stale-claim recovery reused worker one's claim token.",
+  );
+
+  worker.kill("SIGCONT");
+  workerPaused = false;
+  const staleCandidateContent = `ORBIT E2E stale worker candidate ${id}: this preference must never be saved.`;
+  aiProvider.respond(firstProviderRequest.request, staleCandidateContent);
+
+  const staleDeadline = Date.now() + 15_000;
+  let staleUsageOutcome = "";
+  while (Date.now() < staleDeadline) {
+    staleUsageOutcome = runPsql(
+      `SELECT outcome FROM orbit.ai_usage
+       WHERE processing_attempt_id = ${sqlLiteral(claimFenceAttemptId)}
+       ORDER BY created_at ASC LIMIT 1`,
+    );
+    const currentState = runPsql(
+      `SELECT status || ':' || coalesce(claim_token::text, '')
+       FROM orbit.processing_attempts WHERE id = ${sqlLiteral(claimFenceAttemptId)}`,
+    );
+    if (staleUsageOutcome === "failed" && currentState === secondClaimState) break;
+    await delay(100);
+  }
+  assert.equal(staleUsageOutcome, "failed", "The stale worker did not record its provider response as fenced.");
+  const stateAfterStaleResponse = runPsql(
+    `SELECT status || ':' || coalesce(claim_token::text, '')
+     FROM orbit.processing_attempts WHERE id = ${sqlLiteral(claimFenceAttemptId)}`,
+  );
+  assert.equal(stateAfterStaleResponse, secondClaimState, "The stale worker overwrote worker two's active attempt claim.");
+  const staleCandidateCount = Number(runPsql(
+    `SELECT count(*) FROM orbit.memories WHERE user_id = ${sqlLiteral(secondMe.json.user.id)}
+     AND content = ${sqlLiteral(staleCandidateContent)}`,
+  ));
+  assert.equal(staleCandidateCount, 0, "A stale worker persisted its obsolete AI candidate.");
+
+  const activeCandidateContent = `ORBIT E2E active worker candidate ${id}: preserve private family archive preferences.`;
+  aiProvider.respond(secondProviderRequest.request, activeCandidateContent);
+  const completionDeadline = Date.now() + 15_000;
+  let completedState = "";
+  while (Date.now() < completionDeadline) {
+    completedState = runPsql(
+      `SELECT status || ':' || coalesce(claim_token::text, '')
+       FROM orbit.processing_attempts WHERE id = ${sqlLiteral(claimFenceAttemptId)}`,
+    );
+    if (completedState === "completed:") break;
+    await delay(100);
+  }
+  assert.equal(completedState, "completed:", "The active recovered worker did not complete the attempt.");
+  const activeCandidateCount = Number(runPsql(
+    `SELECT count(*) FROM orbit.memories WHERE user_id = ${sqlLiteral(secondMe.json.user.id)}
+     AND content = ${sqlLiteral(activeCandidateContent)} AND status = 'candidate'`,
+  ));
+  assert.equal(activeCandidateCount, 1, "The recovered worker did not persist exactly one candidate.");
+  await stopChild(worker2);
+  worker2 = null;
 
   // Confirmed-only export generation, request idempotency, private downloads
   // and asynchronous file deletion are exercised with the real worker.
@@ -1299,10 +1537,14 @@ try {
   console.error(error instanceof Error ? error.stack ?? error.message : String(error));
   if (apiOutput) console.error("API output (last 5 KB):\n" + apiOutput.slice(-5000));
   if (workerOutput) console.error("Worker output (last 5 KB):\n" + workerOutput.slice(-5000));
+  if (worker2Output) console.error("Worker two output (last 5 KB):\n" + worker2Output.slice(-5000));
   process.exitCode = 1;
 } finally {
+  if (workerPaused && worker && worker.exitCode === null) worker.kill("SIGCONT");
+  await stopChild(worker2);
   await stopChild(worker);
   await stopChild(api);
+  await aiProvider.close();
   await new Promise((resolve) => smtp.close(() => resolve()));
   await rm(storageRoot, { recursive: true, force: true });
 }
