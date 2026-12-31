@@ -121,7 +121,7 @@ Users can search using ordinary words and phrases. Search results should show co
 
 ## Long-term capabilities (not V1 commitments)
 
-The longer-term direction may include a versioned portable context format, a permissioned connection layer, application-specific context selection, access revocation, audit history, and supported connectors or standards such as OAuth-based integrations or MCP where they fit. These must be separately designed and threat-modelled before implementation. Do not treat this list as approval to add them to V1.
+Portable Context Format V1 is implemented for user-triggered JSON snapshots. The longer-term direction may include portable-context import, a permissioned connection layer, application-specific context selection, access revocation, audit history and supported connectors or standards such as OAuth-based integrations or MCP where they fit. These must be separately designed and threat-modelled before implementation. Do not treat this list as approval to add them to V1.
 
 ## V1 non-goals
 
