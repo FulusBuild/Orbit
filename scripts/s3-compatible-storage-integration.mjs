@@ -3,6 +3,7 @@ import { randomUUID } from "node:crypto";
 import { config as loadDotEnv } from "dotenv";
 import { createPrivateFileStorage, S3DeletionLedger, StorageError } from "../packages/storage/dist/index.js";
 import { S3RestClient } from "../packages/storage/dist/s3.js";
+import { reconcileDeletionIntents } from "./restore-reconcile-core.mjs";
 
 loadDotEnv({ path: new URL("../.env", import.meta.url), override: false });
 
@@ -98,7 +99,9 @@ async function expectStorageError(operation, code) {
 }
 
 async function main() {
-  const endpoint = localEndpoint(required("ORBIT_TEST_S3_ENDPOINT"));
+  const dataEndpoint = localEndpoint(required("ORBIT_TEST_S3_ENDPOINT"));
+  const ledgerEndpoint = localEndpoint(required("ORBIT_TEST_S3_LEDGER_ENDPOINT"));
+  if (dataEndpoint === ledgerEndpoint) throw new Error("S3_INTEGRATION_DATA_AND_LEDGER_ENDPOINTS_MUST_DIFFER");
   const accessKey = required("ORBIT_TEST_S3_ACCESS_KEY_ID");
   const secretKey = required("ORBIT_TEST_S3_SECRET_ACCESS_KEY");
   if (accessKey.length < 3 || secretKey.length < 8) {
@@ -134,7 +137,7 @@ async function main() {
     }
     return response;
   };
-  const options = (bucket) => ({
+  const options = (bucket, endpoint = dataEndpoint) => ({
     bucket,
     region,
     endpoint,
@@ -142,7 +145,7 @@ async function main() {
     fetchImpl: traceFetch,
   });
   const dataClient = new S3RestClient(options(dataBucket));
-  const ledgerClient = new S3RestClient(options(ledgerBucket));
+  const ledgerClient = new S3RestClient(options(ledgerBucket, ledgerEndpoint));
 
   let dataCreated = false;
   let ledgerCreated = false;
@@ -215,7 +218,7 @@ async function main() {
     const integrityKey = Buffer.from(randomUUID() + randomUUID(), "utf8");
     const namespace = "orbit-local-integration-" + suffix;
     const ledger = new S3DeletionLedger({
-      ...options(ledgerBucket),
+      ...options(ledgerBucket, ledgerEndpoint),
       integrityKey,
       namespace,
     });
@@ -244,6 +247,62 @@ async function main() {
       [fullChain[1].eventId],
     );
 
+    // Exercise the production restore orchestration core against the real
+    // object store and independent ledger endpoints. Database and queue
+    // callbacks are in-memory adapters, so this does not claim PostgreSQL/RLS
+    // or restore-role grant verification.
+    const restoreOwnerA = randomUUID();
+    const restoreOwnerB = randomUUID();
+    const keepOwner = randomUUID();
+    const restoreSourceA = randomUUID();
+    const restoreSourceB = randomUUID();
+    const keepSource = randomUUID();
+    const restoreKeyA = restoreOwnerA + "/" + restoreSourceA + ".txt";
+    const restoreKeyB = restoreOwnerB + "/" + restoreSourceB + ".txt";
+    const keepKey = keepOwner + "/" + keepSource + ".txt";
+    await storage.putSource({ userId: restoreOwnerA, sourceId: restoreSourceA, extension: "txt", content: Buffer.from("restored object A") });
+    await storage.putSource({ userId: restoreOwnerB, sourceId: restoreSourceB, extension: "txt", content: Buffer.from("restored object B") });
+    await storage.putSource({ userId: keepOwner, sourceId: keepSource, extension: "txt", content: Buffer.from("keep another owner's restored object") });
+    const restoreEventA = await ledger.appendDeletionIntent(restoreOwnerA);
+    const restoreEventB = await ledger.appendDeletionIntent(restoreOwnerB);
+    assert.equal(restoreEventB.sequence, restoreEventA.sequence + 1);
+
+    const deletedOwners = [ledgerOwnerA, ledgerOwnerB, restoreOwnerA, restoreOwnerB];
+    const queueOwners = new Set([...deletedOwners, keepOwner]);
+    const databaseOwners = new Set([...deletedOwners, keepOwner]);
+    let failQueueOnce = true;
+    const restoreManifests = [];
+    const restoreOptions = {
+      backupId: "local-restore-" + suffix,
+      manifestPath: "ignored-by-local-adapter",
+      ledger,
+      storage,
+      purgeQueueJobs: async (userId) => {
+        if (failQueueOnce) {
+          failQueueOnce = false;
+          throw new Error("SIMULATED_LOCAL_QUEUE_PURGE_INTERRUPTION");
+        }
+        return { active: queueOwners.delete(userId) ? 1 : 0, archived: 0 };
+      },
+      purgeDatabaseUser: async (event) => { databaseOwners.delete(event.userId); },
+      persistManifest: async (_path, manifest) => { restoreManifests.push(structuredClone(manifest)); },
+    };
+    await assert.rejects(reconcileDeletionIntents(restoreOptions), /SIMULATED_LOCAL_QUEUE_PURGE_INTERRUPTION/);
+    assert.equal(restoreManifests.at(-1).status, "failed");
+    assert.equal(restoreManifests.at(-1).failureCount, 1);
+
+    const restoreManifest = await reconcileDeletionIntents(restoreOptions);
+    assert.equal(restoreManifest.status, "reconciled");
+    assert.equal(restoreManifest.eventCount, 4);
+    assert.equal(restoreManifest.deletedUserCount, 4);
+    assert.equal(queueOwners.size, 1);
+    assert.deepEqual([...queueOwners], [keepOwner]);
+    assert.equal(databaseOwners.size, 1);
+    assert.deepEqual([...databaseOwners], [keepOwner]);
+    await expectStorageError(storage.get(restoreKeyA), "not_found");
+    await expectStorageError(storage.get(restoreKeyB), "not_found");
+    assert.equal((await storage.get(keepKey)).toString("utf8"), "keep another owner's restored object");
+
     // Corrupt a committed event at the object-store boundary: restore must fail closed.
     const eventKey = "ledger/events/" + String(fullChain[1].sequence).padStart(16, "0") + ".json";
     const original = await ledgerClient.send("GET", eventKey);
@@ -254,7 +313,20 @@ async function main() {
     expectOk(await ledgerClient.send("PUT", eventKey, [], Buffer.from(JSON.stringify(corrupted)), {
       "content-type": "application/json",
     }), "CORRUPT_EVENT_FOR_TEST");
-    await assert.rejects(ledger.listDeletionIntents());
+    let corruptRestoreSideEffects = 0;
+    await assert.rejects(reconcileDeletionIntents({
+      backupId: "local-restore-corrupt-" + suffix,
+      manifestPath: "ignored-by-local-adapter",
+      ledger,
+      storage: {
+        async markUserDeleting() { corruptRestoreSideEffects += 1; },
+        async deleteUserObjects() { corruptRestoreSideEffects += 1; },
+      },
+      purgeQueueJobs: async () => { corruptRestoreSideEffects += 1; return { active: 0, archived: 0 }; },
+      purgeDatabaseUser: async () => { corruptRestoreSideEffects += 1; },
+      persistManifest: async () => undefined,
+    }));
+    assert.equal(corruptRestoreSideEffects, 0);
 
     // Restore the original event so cleanup and the remaining bucket state are valid.
     expectOk(await ledgerClient.send("PUT", eventKey, [], originalBytes, {
@@ -271,12 +343,20 @@ async function main() {
       sequentialSameOwnerRetry: true,
       fullChainAndCheckpointVerification: true,
       corruptedEventFailsClosed: true,
+      localRestorePartialFailureRetry: true,
+      localRestoreKeepsUnrelatedOwner: true,
       dataBucket,
       ledgerBucket,
     }, null, 2) + "\n");
   } finally {
-    if (ledgerCreated) await removeBucket(ledgerClient);
-    if (dataCreated) await removeBucket(dataClient);
+    const cleanupResults = await Promise.allSettled([
+      ...(ledgerCreated ? [removeBucket(ledgerClient)] : []),
+      ...(dataCreated ? [removeBucket(dataClient)] : []),
+    ]);
+    const cleanupFailures = cleanupResults.filter((result) => result.status === "rejected");
+    if (cleanupFailures.length) {
+      throw new AggregateError(cleanupFailures.map((result) => result.reason), "S3_INTEGRATION_TEMPORARY_BUCKET_CLEANUP_FAILED");
+    }
   }
 }
 
