@@ -114,6 +114,19 @@ test(
       assert.equal(resultAAgain.backend_pid, backendPid);
       assert.equal(resultAAgain.visible_count, 1);
 
+      const isolationLevel = await withUser(
+        appPool,
+        userA,
+        async (db) => {
+          const result = await db.query<{ isolation_level: string }>(
+            "SELECT current_setting('transaction_isolation') AS isolation_level",
+          );
+          return result.rows[0].isolation_level;
+        },
+        { ensureOwner: false, isolationLevel: "serializable" },
+      );
+      assert.equal(isolationLevel, "serializable", "withUser did not apply the requested serializable isolation level.");
+
       await assert.rejects(
         withUser(appPool, userA, async () => {
           throw new Error("EXPECTED_TEST_ROLLBACK");

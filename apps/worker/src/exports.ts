@@ -268,8 +268,7 @@ export async function handleExportJob(rawData: unknown): Promise<void> {
          FROM orbit.memories
          WHERE status = 'confirmed'
            AND ($1::boolean = true OR id = ANY($2::uuid[]))
-         ORDER BY category ASC, created_at ASC, id ASC
-         FOR SHARE`,
+         ORDER BY category ASC, created_at ASC, id ASC`,
         [snapshot.selection.mode === "all_confirmed",
          snapshot.selection.mode === "selected" ? snapshot.selection.memoryIds : []],
       );
@@ -287,8 +286,7 @@ export async function handleExportJob(rawData: unknown): Promise<void> {
                ON s.id = sp.source_id AND s.user_id = sp.user_id
              WHERE ms.user_id = orbit.current_user_id()
                AND ms.memory_id = ANY($1::uuid[])
-             ORDER BY s.title ASC, sp.id ASC
-             FOR SHARE OF ms, sp, s`,
+             ORDER BY s.title ASC, sp.id ASC`,
             [currentIds],
           );
 
@@ -312,14 +310,23 @@ export async function handleExportJob(rawData: unknown): Promise<void> {
         [exportId, storageKey],
       );
       return update.rowCount === 1;
-    }, { ensureOwner: false });
+    }, { ensureOwner: false, isolationLevel: "serializable" });
 
     if (!committed) {
       await storage.delete(storageKey);
     }
-  } catch {
+  } catch (error) {
     await storage.delete(storageKey).catch(() => undefined);
-    throw new Error("EXPORT_COMMIT_FAILED");
+    const isSerializationFailure =
+      typeof error === "object" &&
+      error !== null &&
+      "code" in error &&
+      error.code === "40001";
+    const failureCode = isSerializationFailure
+      ? "EXPORT_CONCURRENT_CHANGE"
+      : "EXPORT_COMMIT_FAILED";
+    await setExportFailure(userId, exportId, failureCode).catch(() => undefined);
+    throw new Error(failureCode);
   }
 }
 

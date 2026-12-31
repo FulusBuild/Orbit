@@ -24,7 +24,7 @@ export async function withUser<T>(
   pool: Pool,
   userId: string,
   work: (db: PoolClient) => Promise<T>,
-  options: { ensureOwner?: boolean } = {},
+  options: { ensureOwner?: boolean; isolationLevel?: "serializable" } = {},
 ): Promise<T> {
   if (!UUID_PATTERN.test(userId)) throw new TypeError("A verified UUID user ID is required");
 
@@ -35,6 +35,10 @@ export async function withUser<T>(
   try {
     await db.query("BEGIN");
     transactionStarted = true;
+    if (options.isolationLevel === "serializable") {
+      // Fixed isolation mode selected from a closed union, never user input.
+      await db.query("SET TRANSACTION ISOLATION LEVEL SERIALIZABLE");
+    }
     await db.query("SELECT set_config('orbit.user_id', $1, true)", [userId]);
     if (options.ensureOwner !== false) {
       await db.query(
