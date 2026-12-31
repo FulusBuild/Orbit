@@ -2,7 +2,7 @@
 
 **Your digital life. Your context. Your control.**
 
-ORBIT is a personal digital memory platform. It helps people bring in useful information from documents and conversations, review what matters, find it later and export it in formats they control.
+ORBIT is a user-controlled personal context platform. It helps people collect and organise useful information from their digital lives, then carry that context into compatible applications. Think of it like an SD card for personal context: the context belongs to the person, not to any one AI app. The current V1 builds the trusted context store and management experience; portable application connections are the long-term direction.
 
 ## What ORBIT does
 
@@ -14,6 +14,12 @@ ORBIT is a personal digital memory platform. It helps people bring in useful inf
 - Delete memories, imports, sources, exports and accounts through explicit user controls.
 
 ORBIT is designed for everyday users. People should not need to understand prompts, models, tags or knowledge-management systems to use it.
+
+## Long-term vision: portable personal context
+
+ORBIT's long-term purpose is to act as a portable container for a person's digital context. A user should be able to connect ORBIT to a compatible AI or productivity application, grant access to the context relevant to a task, work with it, and revoke that access. Applications should not become the owners or exclusive stores of the person's context. The future integration model must be interoperable, permissioned, auditable and designed to disclose exactly what context is shared. See [the portable context vision](docs/PORTABLE_CONTEXT_VISION.md).
+
+This is a product direction, not a claim that application connectors, an API standard, OAuth or MCP are implemented today. V1 remains focused on creating, reviewing, managing, searching and exporting reliable context.
 
 ## Product and AI direction
 
@@ -71,6 +77,7 @@ Do not use a production database for local setup or tests.
 2. [docs/DECISIONS.md](docs/DECISIONS.md): current binding technical decisions.
 3. [docs/PRODUCT.md](docs/PRODUCT.md): product behavior and V1 scope.
 4. [docs/PRODUCT_EXPERIENCE.md](docs/PRODUCT_EXPERIENCE.md): user journeys and interface principles.
-5. [docs/TASKS.md](docs/TASKS.md): delivery status, verification and remaining work.
-6. [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md): local setup and commands.
-7. [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md): legacy architecture baseline; current decisions and product documents take precedence.
+5. [docs/PORTABLE_CONTEXT_VISION.md](docs/PORTABLE_CONTEXT_VISION.md): long-term portability and interoperability vision.
+6. [docs/TASKS.md](docs/TASKS.md): delivery status, verification and remaining work.
+7. [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md): local setup and commands.
+8. [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md): legacy architecture baseline; current decisions and product documents take precedence.
