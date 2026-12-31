@@ -170,5 +170,5 @@ BEGIN
     'auth runtime must not access worker ledger checkpoint state';
   ASSERT NOT has_table_privilege('orbit_queue','orbit.deletion_ledger_checkpoint','SELECT'),
     'queue runtime must not access worker ledger checkpoint state';
-END $;
+END $$;
 \echo Database privilege tests passed
