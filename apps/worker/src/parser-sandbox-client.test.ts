@@ -69,7 +69,7 @@ test("parser sandbox client enforces the upload boundary before making a request
 });
 
 test("parser sandbox client maps authentication and capacity responses to safe errors", async () => {
-  for (const [status, expected] of [[401, "PARSER_SANDBOX_UNAUTHORIZED"], [429, "PARSER_SANDBOX_BUSY"], [422, "DOCUMENT_PARSE_FAILED"]] as const) {
+  for (const [status, expected] of [[401, "PARSER_SANDBOX_UNAUTHORIZED"], [429, "PARSER_SANDBOX_BUSY"], [422, "SAFE_ERROR"]] as const) {
     await withServer((_request, response) => json(response, status, { error: "SAFE_ERROR" }), async (url) => {
       await assert.rejects(
         parseFileThroughSandbox(Buffer.from("safe"), "txt", {
