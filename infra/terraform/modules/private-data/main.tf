@@ -44,7 +44,7 @@ resource "aws_kms_key" "private_data" {
 }
 
 resource "aws_kms_alias" "private_data" {
-  name          = "alias/orbit-private-data"
+  name          = "alias/orbit-private-data-${replace(var.bucket_name, ".", "-")}"
   target_key_id = aws_kms_key.private_data.key_id
 }
 
@@ -159,13 +159,21 @@ data "aws_iam_policy_document" "api" {
   statement {
     sid    = "OperatePrivateObjects"
     effect = "Allow"
-    actions = [
-      "s3:GetObject",
-      "s3:PutObject",
-      "s3:ListBucketVersions",
-      "s3:DeleteObjectVersion"
-    ]
-    resources = [aws_s3_bucket.private_data.arn, "${aws_s3_bucket.private_data.arn}/*"]
+    actions = ["s3:GetObject", "s3:PutObject", "s3:DeleteObjectVersion"]
+    resources = ["${aws_s3_bucket.private_data.arn}/*"]
+  }
+
+  statement {
+    sid       = "ListVersionsWithinUuidOwnerPrefixes"
+    effect    = "Allow"
+    actions   = ["s3:ListBucketVersions"]
+    resources = [aws_s3_bucket.private_data.arn]
+
+    condition {
+      test     = "StringLike"
+      variable = "s3:prefix"
+      values   = ["????????-????-????-????-????????????/*"]
+    }
   }
 
   statement {
@@ -180,13 +188,21 @@ data "aws_iam_policy_document" "worker" {
   statement {
     sid    = "OperatePrivateObjectsAndVersions"
     effect = "Allow"
-    actions = [
-      "s3:GetObject",
-      "s3:PutObject",
-      "s3:ListBucketVersions",
-      "s3:DeleteObjectVersion"
-    ]
-    resources = [aws_s3_bucket.private_data.arn, "${aws_s3_bucket.private_data.arn}/*"]
+    actions = ["s3:GetObject", "s3:PutObject", "s3:DeleteObjectVersion"]
+    resources = ["${aws_s3_bucket.private_data.arn}/*"]
+  }
+
+  statement {
+    sid       = "ListVersionsWithinUuidOwnerPrefixes"
+    effect    = "Allow"
+    actions   = ["s3:ListBucketVersions"]
+    resources = [aws_s3_bucket.private_data.arn]
+
+    condition {
+      test     = "StringLike"
+      variable = "s3:prefix"
+      values   = ["????????-????-????-????-????????????/*"]
+    }
   }
 
   statement {
@@ -198,13 +214,13 @@ data "aws_iam_policy_document" "worker" {
 }
 
 resource "aws_iam_policy" "api" {
-  name        = "orbit-private-data-api"
+  name        = "orbit-private-data-api-${replace(var.bucket_name, ".", "-")}"
   description = "ORBIT API access to private source/export objects."
   policy      = data.aws_iam_policy_document.api.json
 }
 
 resource "aws_iam_policy" "worker" {
-  name        = "orbit-private-data-worker"
+  name        = "orbit-private-data-worker-${replace(var.bucket_name, ".", "-")}"
   description = "ORBIT worker access to private source/export objects and version purge."
   policy      = data.aws_iam_policy_document.worker.json
 }
