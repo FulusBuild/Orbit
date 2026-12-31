@@ -645,7 +645,7 @@ try {
 
   const purgedStorageKeys = runPsql(
     `SELECT storage_key FROM orbit.file_purges WHERE user_id = ${sqlLiteral(newMe.json.user.id)} ORDER BY created_at`,
-  ).split(/\\r?\\n/u).filter(Boolean);
+  ).split(/\r?\n/u).filter(Boolean);
   assert.equal(purgedStorageKeys.length, expectedPurgeCount, "Unexpected number of file-purge records.");
   for (const storageKey of purgedStorageKeys) {
     await assert.rejects(
