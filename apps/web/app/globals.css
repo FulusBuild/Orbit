@@ -70,6 +70,7 @@
 .export-options select{height:36px;min-width:130px;border:1px solid #e1e8e2;border-radius:6px;padding:0 9px;background:#fff;color:var(--ink);font-size:11px}
 .memory-category-wrap{display:flex;align-items:center;gap:8px;min-width:0}
 .memory-select{width:16px;height:16px;accent-color:var(--green);flex:0 0 auto}
+.memory-selection-label{font-size:9px;color:#7f8c83;white-space:nowrap}
 .export-history{margin-top:42px}
 .export-history .section-heading{margin:0 0 15px}
 .export-history-row{display:grid;grid-template-columns:minmax(0,1fr) auto auto;align-items:center;gap:16px;border-bottom:1px solid var(--line);padding:14px 4px}
