@@ -33,6 +33,11 @@ variable "deletion_ledger_bucket_name" {
   type        = string
 }
 
+variable "restore_data_bucket_name" {
+  description = "Globally unique, isolated staging restore bucket name in the application account."
+  type        = string
+}
+
 variable "deletion_ledger_retention_days" {
   description = "Approved COMPLIANCE retention period. No default: must be approved before apply."
   type        = number
@@ -54,6 +59,6 @@ variable "maximum_restorable_backup_age_days" {
 }
 
 variable "ledger_restore_role_arn" {
-  description = "Read-only restore operator role ARN in the security/backup account."
+  description = "Dedicated staging restore role ARN in the application account. It may purge only the isolated restore bucket and read the independent ledger."
   type        = string
 }
