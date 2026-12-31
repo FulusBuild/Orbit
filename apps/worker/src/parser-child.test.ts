@@ -50,7 +50,7 @@ async function runParser(extension: string, content: string | Buffer) {
       cwd: process.cwd(),
       encoding: "utf8",
       timeout: 10_000,
-      env: { PATH: process.env.PATH ?? "", NODE_ENV: "test" },
+      env: { PATH: process.env.PATH ?? "", NODE_ENV: "test", HOME: directory, TMPDIR: tmpdir() },
     });
     return result;
   } finally {
