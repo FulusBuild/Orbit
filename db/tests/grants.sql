@@ -88,10 +88,10 @@ BEGIN
     'API must attach the committed external ledger sequence to its deletion job';
   ASSERT has_column_privilege('orbit_api','orbit.account_deletion_jobs','ledger_digest','INSERT'),
     'API must attach the verified ledger event digest to its deletion job';
-  ASSERT NOT has_column_privilege('orbit_api','orbit.account_deletion_jobs','ledger_sequence','UPDATE'),
-    'API must not rewrite worker reconciliation metadata after the initial insert';
-  ASSERT NOT has_column_privilege('orbit_api','orbit.account_deletion_jobs','ledger_digest','UPDATE'),
-    'API must not rewrite the reconciled event digest';
+  ASSERT has_column_privilege('orbit_api','orbit.account_deletion_jobs','ledger_sequence','UPDATE'),
+    'API must attach the committed ledger sequence on idempotent deletion retries';
+  ASSERT has_column_privilege('orbit_api','orbit.account_deletion_jobs','ledger_digest','UPDATE'),
+    'API must attach the committed ledger digest on idempotent deletion retries';
   ASSERT has_column_privilege('orbit_api','orbit.account_deletion_jobs','id','SELECT'),
     'API must read only the deletion job ID returned by its own lifecycle operation';
   ASSERT has_column_privilege('orbit_api','orbit.account_deletion_jobs','user_id','SELECT'),
