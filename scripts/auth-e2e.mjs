@@ -650,6 +650,7 @@ try {
   for (const storageKey of purgedStorageKeys) {
     await assert.rejects(
       access(join(storageRoot, ...storageKey.split("/"))),
+      { code: "ENOENT" },
       "A source file remained after its purge job completed.",
     );
   }
