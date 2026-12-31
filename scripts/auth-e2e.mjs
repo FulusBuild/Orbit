@@ -155,7 +155,11 @@ async function startAiProviderStub(apiKey) {
         response.writeHead(400).end();
         return;
       }
-      requests.push({ response, passageIds, sourceText, responded: false });
+      const providerRequest = { response, passageIds, sourceText, responded: false, clientAborted: false };
+      response.once("close", () => {
+        if (!response.writableEnded) providerRequest.clientAborted = true;
+      });
+      requests.push(providerRequest);
     });
   });
 
@@ -165,6 +169,15 @@ async function startAiProviderStub(apiKey) {
   });
   const address = server.address();
   if (!address || typeof address === "string") throw new Error("AI_STUB_ADDRESS_UNAVAILABLE");
+
+  async function waitForAbort(providerRequest, timeoutMs = 10_000) {
+    const deadline = Date.now() + timeoutMs;
+    while (Date.now() < deadline) {
+      if (providerRequest.clientAborted) return;
+      await delay(50);
+    }
+    throw new Error("Timed out waiting for the worker to abort a cancelled provider request.");
+  }
 
   async function waitForPassage(marker, afterIndex = 0, timeoutMs = 20_000) {
     const deadline = Date.now() + timeoutMs;
@@ -232,6 +245,7 @@ async function startAiProviderStub(apiKey) {
   return {
     baseUrl: `http://127.0.0.1:${address.port}/v1/`,
     waitForPassage,
+    waitForAbort,
     respond,
     respondStatus,
     close,
@@ -1306,6 +1320,57 @@ try {
        AND status = 'candidate'`,
   ));
   assert.equal(retriedCandidateCount, 1, "The provider retry did not persist exactly one candidate.");
+
+  // Deleting a source while a provider request is pending must abort the
+  // outbound request and must not persist a candidate from its late response.
+  const cancellationMarker = `ORBIT E2E in-flight source deletion ${id}: remove this source before saving suggestions.`;
+  const cancellationImport = await apiRequest("/v1/imports/text", {
+    body: { title: "In-flight cancellation", text: cancellationMarker, confirmAiProcessing: true },
+    cookie: secondLogin.cookie,
+    headers: { "Idempotency-Key": `orbit-inflight-cancel-${id}` },
+  });
+  assert.equal(cancellationImport.status, 202, "Could not create the in-flight cancellation import.");
+  const cancellationImportId = cancellationImport.json?.import?.id;
+  assert.ok(typeof cancellationImportId === "string", "Cancellation import returned no import ID.");
+  const cancellationAttemptId = runPsql(
+    `SELECT id FROM orbit.processing_attempts WHERE import_id = ${sqlLiteral(cancellationImportId)} LIMIT 1`,
+  );
+  const cancellationSourceId = runPsql(
+    `SELECT id FROM orbit.sources WHERE import_id = ${sqlLiteral(cancellationImportId)} LIMIT 1`,
+  );
+  assert.ok(cancellationAttemptId && cancellationSourceId, "Cancellation import is missing its source or attempt.");
+
+  const pendingProviderRequest = await aiProvider.waitForPassage(cancellationMarker);
+  const deletePendingSource = await apiRequest(`/v1/sources/${cancellationSourceId}`, {
+    method: "DELETE",
+    cookie: secondLogin.cookie,
+  });
+  assert.equal(deletePendingSource.status, 202, "Could not delete the source during provider processing.");
+  await aiProvider.waitForAbort(pendingProviderRequest.request);
+
+  const cancellationDeadline = Date.now() + 10_000;
+  let cancellationUsageOutcome = "";
+  while (Date.now() < cancellationDeadline) {
+    cancellationUsageOutcome = runPsql(
+      `SELECT count(*) FILTER (WHERE outcome = 'failed')::text || ':' ||
+              count(*) FILTER (WHERE outcome = 'reserved')::text
+       FROM orbit.ai_usage WHERE processing_attempt_id = ${sqlLiteral(cancellationAttemptId)}`,
+    );
+    if (cancellationUsageOutcome === "1:0") break;
+    await delay(50);
+  }
+  assert.equal(cancellationUsageOutcome, "1:0", "The cancelled provider request was not recorded as a failed reservation.");
+  const cancellationAttemptState = runPsql(
+    `SELECT status FROM orbit.processing_attempts WHERE id = ${sqlLiteral(cancellationAttemptId)}`,
+  );
+  assert.equal(cancellationAttemptState, "cancelled", "Source deletion did not keep the processing attempt cancelled.");
+  const cancelledCandidateCount = Number(runPsql(
+    `SELECT count(*) FROM orbit.memories
+     WHERE user_id = ${sqlLiteral(secondMe.json.user.id)}
+       AND content LIKE ${sqlLiteral("%in-flight cancellation%" )}
+       AND status = 'candidate'`,
+  ));
+  assert.equal(cancelledCandidateCount, 0, "A candidate was saved after its source was deleted.");
 
   // Confirmed-only export generation, request idempotency, private downloads
   // and asynchronous file deletion are exercised with the real worker.
