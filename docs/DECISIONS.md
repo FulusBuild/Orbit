@@ -16,6 +16,7 @@
 14. Rejected and deleted memories must not reappear during reprocessing. Keep minimal suppression/tombstone records, preferably keyed HMACs rather than duplicate plaintext.
 15. OAuth and MCP are deferred to a separate future architecture document.
 16. ORBIT is designed for ordinary users: plain language, mobile-first layouts, a short first-run journey and no requirement to understand AI or knowledge-management concepts.
+17. Do not build, train or operate an ORBIT-owned mini model for the current product. Use an existing hosted AI provider through the provider-neutral adapter. The local-model extraction benchmark is parked as an optional experiment, is not a V1 gate and must not delay the core product. Revisit local inference only after a separate explicit product and cost decision.
 
 ## Deletion
 
