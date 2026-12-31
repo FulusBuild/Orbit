@@ -6,6 +6,8 @@ import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { MEMORY_CATEGORIES } from "./categories.js";
 import {
+  PORTABLE_CONTEXT_FORMAT,
+  PORTABLE_CONTEXT_SCHEMA_VERSION,
   buildPortableContextV1,
   portableContextV1Schema,
   serializePortableContextV1,
@@ -67,6 +69,32 @@ test("extraction benchmark schema uses the same canonical category vocabulary", 
   );
 });
 
+test("published portable JSON Schema matches the runtime envelope and categories", async () => {
+  const schemaPath = resolve(
+    dirname(fileURLToPath(import.meta.url)),
+    "../../../schemas/portable-context-v1.schema.json",
+  );
+  const schema = JSON.parse(await readFile(schemaPath, "utf8")) as {
+    properties?: {
+      format?: { const?: string };
+      schemaVersion?: { const?: number };
+      memories?: {
+        items?: {
+          properties?: {
+            category?: { enum?: string[] };
+          };
+        };
+      };
+    };
+  };
+  assert.equal(schema.properties?.format?.const, PORTABLE_CONTEXT_FORMAT);
+  assert.equal(schema.properties?.schemaVersion?.const, PORTABLE_CONTEXT_SCHEMA_VERSION);
+  assert.deepEqual(
+    schema.properties?.memories?.items?.properties?.category?.enum,
+    [...MEMORY_CATEGORIES],
+  );
+});
+
 test("portable context preserves IDs, trust, origin, timestamps and source provenance", () => {
   const editedAt = "2026-12-30T11:00:00.000Z";
   const context = buildPortableContextV1(
@@ -124,6 +152,11 @@ test("portable context JSON round-trips through the versioned runtime schema", (
   const serialized = serializePortableContextV1(context);
   const parsed = portableContextV1Schema.parse(JSON.parse(serialized));
   assert.deepEqual(parsed, context);
+  assert.equal(
+    portableContextV1Schema.safeParse({ ...context, unexpected: true }).success,
+    false,
+    "The runtime contract must reject unknown envelope fields.",
+  );
 });
 
 test("portable context rejects timestamps that are not ISO date-times", () => {
