@@ -19,7 +19,7 @@ LANGUAGE sql
 IMMUTABLE
 STRICT
 PARALLEL SAFE
-AS $
+AS $normalize_category$
   SELECT CASE lower(trim(p_category))
     WHEN 'personal' THEN 'Personal'
     WHEN 'identity' THEN 'Personal'
@@ -42,7 +42,8 @@ AS $
     WHEN 'relationships' THEN 'Relationships'
     ELSE 'Personal'
   END
-$;
+$normalize_category$;
+REVOKE ALL ON FUNCTION orbit.normalize_memory_category(text) FROM PUBLIC;
 RESET ROLE;
 
 -- The statement content remains unchanged; only the broad filing category is
