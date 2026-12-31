@@ -228,13 +228,30 @@ BEGIN
   ASSERT NOT (SELECT rolcanlogin FROM pg_roles WHERE rolname = 'orbit_owner'),
     'orbit_owner must remain NOLOGIN';
 
+  -- The only reviewed ORBIT role memberships are the isolated restore
+  -- identities inheriting their corresponding runtime grants. The restore
+  -- group roles cannot assume the worker/queue roles with SET ROLE.
   SELECT count(*) INTO v_count
   FROM pg_auth_members membership
   JOIN pg_roles member ON member.oid = membership.member
   JOIN pg_roles granted ON granted.oid = membership.roleid
   WHERE member.rolname LIKE 'orbit\_%' ESCAPE '\'
      OR granted.rolname LIKE 'orbit\_%' ESCAPE '\';
-  ASSERT v_count = 0, 'ORBIT roles must not gain privileges through unreviewed role memberships';
+  ASSERT v_count = 2, 'Only the two explicit restore-to-runtime privilege memberships may exist';
+
+  SELECT count(*) INTO v_count
+  FROM pg_auth_members membership
+  JOIN pg_roles member ON member.oid = membership.member
+  JOIN pg_roles granted ON granted.oid = membership.roleid
+  WHERE (
+      (member.rolname = 'orbit_restore_worker' AND granted.rolname = 'orbit_worker')
+      OR
+      (member.rolname = 'orbit_restore_queue' AND granted.rolname = 'orbit_queue')
+    )
+    AND NOT membership.admin_option
+    AND membership.inherit_option
+    AND NOT membership.set_option;
+  ASSERT v_count = 2, 'Restore privilege memberships must be inherit-only, non-admin and non-settable';
 
   SELECT count(*) INTO v_count
   FROM pg_class relation
