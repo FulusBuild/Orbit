@@ -114,6 +114,25 @@ ORBIT_TEST_S3_SECRET_ACCESS_KEY=orbit-local-secret
 
 Then run `npm run test:storage:s3`. The test creates uniquely named, versioned temporary buckets on the two separate services and sends real SigV4 requests through ORBIT's adapters. It verifies version and delete-marker purge, owner fences, append-only ledger integrity, and replays the ledger through the production restore orchestration core. It injects a partial queue-purge failure, checks the failed manifest, retries, and verifies unrelated-owner data survives. Cleanup removes every object version and delete marker before deleting both buckets. The test refuses non-loopback endpoints.
 
+For the full PostgreSQL + storage restore rehearsal, first apply numbered migrations, Better Auth schema, pg-boss schema and queues, then provision the isolated restore roles on your disposable local database:
+
+```sh
+npm run db
+AUTH_MIGRATION_URL="$DATABASE_URL" npm run auth:migrate
+QUEUE_MIGRATION_URL="$DATABASE_URL" npm run queue:migrate
+QUEUE_MIGRATION_URL="$DATABASE_URL" npm run queue:provision
+psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f scripts/queue-runtime-grants.sql
+psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f scripts/restore-runtime-grants.sql
+```
+
+Start the local database and both S3-compatible endpoints with `cluster_name=orbit-staging-local` configured on PostgreSQL. Set the local endpoint/credential variables above and `ORBIT_RESTORE_LOCAL_CLUSTER_NAME=orbit-staging-local`, then run:
+
+```sh
+npm run test:restore:local
+```
+
+The script clones the disposable `orbit` database, temporarily enables the two restore-only roles, inserts disposable Better Auth identities and application users, creates active pg-boss jobs, uploads versioned private objects, writes an independent signed deletion intent, and invokes the actual `scripts/restore-reconcile.mjs` twice. It checks both identity tables, the deletion receipt, queue jobs, object versions, unrelated-owner preservation and the manifest digest. The cloned database, temporary credentials and S3 object versions/buckets are cleaned up. It refuses production mode and non-loopback S3 endpoints; it has no AWS provisioning path. The cloned database is on the same local PostgreSQL server, not an independent physical failure domain.
+
 **Local restore rehearsal boundary:** the data objects and signed deletion ledger use separate locally persisted SeaweedFS processes/volumes. The restore orchestration is the same core used by `scripts/restore-reconcile.mjs`, but its database and queue callbacks are in-memory test doubles. This verifies sequencing, fail-closed ledger handling, manifest integrity and retry behavior; it does not verify PostgreSQL RLS, pg-boss permissions, restore-only database roles or production staging identity configuration. A real local PostgreSQL restore drill remains outstanding.
 
 No paid AWS service is needed for the development work described here. AWS-specific release gates remain separate and can wait until funding is available.
