@@ -16,7 +16,11 @@ The ledger is an append-only external service or object store, operationally sep
 
 For each confirmed account-deletion request, append an idempotent deletion-intent event before Better Auth removes the identity or application data is purged. The write must be durably acknowledged. If it is unavailable, invalid, or cannot be verified, the deletion path must fail closed before destructive deletion proceeds.
 
-The deletion intent is authoritative and must not be rolled back or deleted because a later purge step failed. The existing database job then retries the operational purge. This keeps the restore record durable if the online worker or database fails after the user has confirmed deletion.
+The deletion intent is authoritative and must not be rolled back or deleted because a later purge step failed. The existing database job then retries the operational purge.
+
+The ledger must also be an online recovery source, not only a restore artifact. Use the ledger event UUID as the durable account-deletion job ID. After the ledger append, materialize the corresponding `orbit.account_deletion_jobs` row idempotently. A startup/periodic ledger-to-job reconciler must recreate a missing job if the process crashes after the external append but before the database write commits. If the Better Auth deletion flow fails after the intent is durable, the intent remains authoritative: the reconciler must revoke the account's remaining sessions and finish deletion rather than silently abandoning the request. Repeated ledger reads and job materialization must be safe.
+
+This order deliberately treats a confirmed deletion request as irrevocable. The external ledger append is the write-ahead commit point; the database job and private-file purge are retryable projections of that intent. If the ledger append fails, the auth hook must stop before removing the identity or purging application data.
 
 Each event should contain only the minimum reconciliation data:
 
