@@ -61,7 +61,7 @@ Each stage is committed once per import, chunk, extractor version and stage. Ret
 
 Store content, canonical category, origin, confidence, review status, timestamps, deterministic dedupe key and source provenance. Origin values are `stated`, `inferred`, `user_written`; review statuses are `candidate`, `confirmed`, `rejected`, `deleted`. They are independent fields.
 
-`user_edited_at` records the latest user change to memory content/category without rewriting the original origin. `last_verified_at` records explicit user confirmation, not arbitrary edits. These fields must remain semantically separate: an edit must not be represented as verification, and an extracted statement must not become `user_written` merely because the user curated it.
+`user_edited_at` records the latest user change to memory content/category without rewriting the original origin. `last_verified_at` records explicit user confirmation, not arbitrary edits. These fields must remain semantically separate: an edit must not be represented as verification, and an extracted statement must not become `user_written` merely because the user curated it. Since earlier releases did not retain a dedicated edit timestamp, migration 018 conservatively backfills still-candidate extracted records where `updated_at > created_at`; it protects likely historical edits but cannot reconstruct exact past field-level history.
 
 Exact duplicates are blocked by database-enforced deterministic keys. Use `pg_trgm` to suggest near-duplicates for user review. Do not silently merge. V1 supports manually marking and resolving conflicts; the system must not decide which conflicting fact is true.
 
