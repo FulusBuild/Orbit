@@ -166,3 +166,5 @@ export function createLocalFileStorage(rootDirectory?: string): PrivateFileStora
     },
   };
 }
+
+export { S3DeletionLedger, type DeletionIntent, type S3DeletionLedgerOptions } from "./deletion-ledger.js";
