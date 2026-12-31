@@ -143,6 +143,27 @@ export default function HomePage() {
   }, [user?.id, query, refreshKey]);
 
   useEffect(() => {
+    if (!user?.id) { setConflicts([]); return; }
+    const controller = new AbortController();
+    const load = async () => {
+      try {
+        const response = await fetch(API_URL + "/v1/memory-conflicts", {
+          credentials: "include",
+          cache: "no-store",
+          signal: controller.signal,
+        });
+        if (!response.ok) throw new Error("Unable to load your conflict reviews.");
+        const result = await response.json() as { conflicts: MemoryConflict[] };
+        setConflicts(result.conflicts);
+      } catch (error) {
+        if (error instanceof Error && error.name !== "AbortError") setNotice(error.message);
+      }
+    };
+    void load();
+    return () => controller.abort();
+  }, [user?.id, conflictRefreshKey]);
+
+  useEffect(() => {
     if (!user?.id) { setImports([]); return; }
     const controller = new AbortController();
     const load = async () => {
