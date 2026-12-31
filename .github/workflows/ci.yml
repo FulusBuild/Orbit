@@ -48,6 +48,18 @@ jobs:
       - name: Install dependencies
         run: npm ci --no-audit --no-fund
 
+      - name: Validate restore reconciler syntax
+        run: node --check scripts/restore-reconcile.mjs
+      - name: Set up Terraform
+        uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version: 1.9.8
+      - name: Validate AWS infrastructure modules
+        working-directory: infra/terraform
+        run: |
+          terraform fmt -check -recursive
+          terraform init -backend=false
+          terraform validate
       - name: Build shared workspace packages
         run: |
           npm run build --workspace @orbit/context
