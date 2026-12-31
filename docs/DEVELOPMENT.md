@@ -83,7 +83,25 @@ The API and worker use the same `ORBIT_STORAGE_DIR` for private source files and
 
 Set `NEXT_PUBLIC_API_URL=http://localhost:4000` in `apps/web/.env.local` for local web development.
 
-## 6. Hosted AI configuration
+## 6. Cost-free local development and verification
+
+AWS is not required to build, run, or test the current application code. Do not run Terraform apply, create AWS buckets/KMS keys, or deploy cloud infrastructure as part of ordinary development.
+
+The local setup uses PostgreSQL 17 and the filesystem storage adapter. Start PostgreSQL with:
+
+```sh
+docker compose up -d postgres
+```
+
+Configure the root `.env` with local PostgreSQL URLs, restricted local runtime roles, `ORBIT_STORAGE_DRIVER=local`, and an `ORBIT_STORAGE_DIR` outside all public/static directories. Keep the API and worker pointed at the same persistent local storage directory. Existing storage, worker, database and build checks do not require AWS credentials.
+
+**Local verification boundary:** filesystem tests cover private local writes/reads, create-only retries, owner write fencing and deletion of orphaned files. They do not prove S3 version listing, delete-marker removal, AWS IAM/account separation, KMS encryption, Object Lock retention or S3 consistency behavior. The local filesystem adapter is not versioned.
+
+**Restore is not yet locally executable end-to-end.** `scripts/restore-reconcile.mjs` currently requires S3 storage and an S3 deletion ledger. Do not claim that a filesystem purge test is equivalent to replaying an independent deletion ledger. The next engineering step is a local S3-compatible test environment plus a durable, independently isolated local ledger implementation and restore tests.
+
+No paid AWS service is needed for the development work described here. AWS-specific release gates remain separate and can wait until funding is available.
+
+## 7. Hosted AI configuration
 
 No provider is selected or configured in the repository. Hosted extraction remains disabled until all provider settings are deliberately supplied.
 
@@ -97,7 +115,7 @@ The provider must support the OpenAI Chat Completions JSON-object contract. Veri
 
 There is no requirement to run a local model. Building or training an ORBIT-owned mini model is out of the current product scope. The files in `benchmarks/extraction/` are parked optional research, not a required milestone.
 
-## 7. Run the applications
+## 8. Run the applications
 
 Run each process in a separate terminal from the repository root:
 
@@ -109,7 +127,7 @@ npm run dev:web
 
 The API listens on `http://127.0.0.1:4000`; the web application listens on `http://localhost:3000`.
 
-## 8. Current API surface
+## 9. Current API surface
 
 Authentication:
 - `/api/auth/*`: Better Auth signup, sign-in, email verification and password recovery.
@@ -140,7 +158,7 @@ Exports:
 - `GET /v1/exports/:id/download`: authenticated private download.
 - `DELETE /v1/exports/:id`: revoke and queue file purge.
 
-## 9. Test and build commands
+## 10. Test and build commands
 
 ```sh
 npm run test:db
@@ -158,11 +176,11 @@ npm run build:web
 
 Database tests require migrations and restricted role grants to have been applied first. The Better Auth/API E2E harness is run by CI after `npm run build:api`; it requires `NODE_ENV=test`, the disposable administrator `DATABASE_URL`, restricted `APP_DATABASE_URL` and `AUTH_DATABASE_URL`, the test `AUTH_SECRET` and origins, and the SMTP variables. It starts a local SMTP capture server and the built API itself. It exercises signup, verification, login/logout, password recovery, session expiry/revocation, rate limits and two-user memory-route ownership. Never run it against production.
 
-## 10. Verification status and release gates
+## 11. Verification status and release gates
 
 The latest completed full 41-step verification was ORBIT CI #726 on 31 December 2026 at commit `f95db47464c02e76b8d78bb27966b259270ec8c6` ([run](https://github.com/FulusBuild/Orbit/actions/runs/53045884366)). It passed the database/RLS/grant inventory, storage/package tests, API/worker builds, parser sandbox verification, full authentication/import/deletion E2E, bounded teardown, worker parser-child tests and web build. ORBIT CI #729 passed all 41 workflow steps on code commit `16f9e0b2985ddce8dbd4f62efed377875dfd4705` ([run](https://github.com/FulusBuild/Orbit/actions/runs/53046185361)), including the narrowed restore-role IAM policy assertions and the lifecycle E2E. Disposable CI does not validate live AWS resources, production IAM/KMS/Object Lock or the pre-deletion restore drill. ORBIT CI #579 remains the historical first-use API-journey record.
 
-The result is evidence about disposable CI resources only. It does not prove that a separately deployed database has identical roles, memberships, ownership, grants, RLS policies or login attributes. Run the read-only security inventory against each deployment before accepting user data or enabling hosted AI. CI does not provision AWS resources, prove live cross-account IAM/KMS access, validate Object Lock behavior, restore a pre-deletion backup or conduct human usability research.
+ORBIT CI #731 also completed successfully on documentation commit `457b6f60cb4e531ccf17f1eaa2703286179f0b6c` ([run](https://github.com/FulusBuild/Orbit/actions/runs/53046828394)); it reran the workflow after the documentation refresh. The result is evidence about disposable CI resources only. It does not prove that a separately deployed database has identical roles, memberships, ownership, grants, RLS policies or login attributes. Run the read-only security inventory against each deployment before accepting user data or enabling hosted AI. CI does not provision AWS resources, prove live cross-account IAM/KMS access, validate Object Lock behavior, restore a pre-deletion backup or conduct human usability research.
 
 Still outstanding before beta/production:
 - **Parser deployment:** deploy the isolated parser service on a private network, provision its bearer credential, require HTTPS/mTLS, and verify the effective filesystem/network/cgroup controls in the actual runtime. The image, worker adapter and CI lifecycle tests are implemented, but the production service is not deployed.
