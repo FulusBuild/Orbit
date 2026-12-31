@@ -43,6 +43,12 @@ type MemoryRow = {
   created_at: string;
   updated_at: string;
   sources?: Array<{ sourceId: string; title: string; passageId: string; locator: unknown }>;
+  similar_memories?: Array<{
+    id: string;
+    content: string;
+    status: "candidate" | "confirmed";
+    similarity: number;
+  }>;
 };
 
 async function requireSession(request: FastifyRequest, reply: FastifyReply): Promise<Session | null> {
@@ -88,7 +94,27 @@ export async function registerMemoryRoutes(app: FastifyInstance): Promise<void> 
                   JOIN orbit.sources s
                     ON s.id = sp.source_id AND s.user_id = sp.user_id
                   WHERE ms.user_id = m.user_id AND ms.memory_id = m.id
-                ), '[]'::json) AS sources
+                ), '[]'::json) AS sources,
+                CASE WHEN m.status = 'candidate' THEN COALESCE((
+                  SELECT json_agg(json_build_object(
+                    'id', similar.id,
+                    'content', similar.content,
+                    'status', similar.status,
+                    'similarity', round(similar.score::numeric, 3)
+                  ) ORDER BY similar.score DESC, similar.created_at DESC)
+                  FROM (
+                    SELECT related.id, related.content, related.status, related.created_at,
+                           similarity(related.content, m.content) AS score
+                    FROM orbit.memories related
+                    WHERE related.user_id = m.user_id
+                      AND related.id <> m.id
+                      AND related.status IN ('candidate','confirmed')
+                      AND related.content % m.content
+                      AND similarity(related.content, m.content) >= 0.45
+                    ORDER BY score DESC, related.created_at DESC
+                    LIMIT 3
+                  ) similar
+                ), '[]'::json) ELSE '[]'::json END AS similar_memories
          FROM orbit.memories m
          WHERE m.status <> 'deleted'
            AND ($1::text IS NULL OR to_tsvector('simple', m.content) @@ plainto_tsquery('simple', $1))
