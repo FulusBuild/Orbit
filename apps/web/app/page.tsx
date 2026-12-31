@@ -36,6 +36,15 @@ type Memory = {
     similarity: number;
   }>;
 };
+type MemoryConflict = {
+  memory_a: string;
+  memory_b: string;
+  kind: "duplicate" | "conflict";
+  memory_a_content: string;
+  memory_a_status: MemoryStatus;
+  memory_b_content: string;
+  memory_b_status: MemoryStatus;
+};
 
 const API_URL = process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:4000";
 const CATEGORIES = ["Personal", "Preferences", "Goals", "Knowledge", "Decisions", "Projects", "Relationships"];
@@ -64,6 +73,9 @@ export default function HomePage() {
   const [selectedCandidateIds, setSelectedCandidateIds] = useState<string[]>([]);
   const [sourcePreview, setSourcePreview] = useState<SourcePreview | null>(null);
   const [selectedMemoryIds, setSelectedMemoryIds] = useState<string[]>([]);
+  const [conflicts, setConflicts] = useState<MemoryConflict[]>([]);
+  const [conflictRefreshKey, setConflictRefreshKey] = useState(0);
+  const [selectedConflictIds, setSelectedConflictIds] = useState<string[]>([]);
   const [exportFormat, setExportFormat] = useState<ExportFormat>("markdown");
   const [exportBusy, setExportBusy] = useState(false);
   const [activeExportId, setActiveExportId] = useState<string | null>(null);
