@@ -110,3 +110,37 @@ Before beta:
 ## 10. Deferred architecture
 
 OAuth authorization server and MCP adapter belong in a separate future architecture document. Also deferred: native apps, chatbot, knowledge graph, embeddings, pgvector, offline write sync, E2EE and multi-service decomposition.
+
+## 11. Long-term architecture direction: portable context
+
+The product's long-term direction is for ORBIT to act as a portable, user-controlled container of personal context that can be connected to compatible applications. This section records architectural constraints for future design; it does not describe implemented services or expand V1 scope.
+
+### 11.1 Logical boundaries
+
+Future designs should preserve three logical responsibilities, whether they remain modules in the existing modular monolith or later become separately deployed components:
+
+- **ORBIT Core:** the canonical user-owned context store, lifecycle, review state, provenance and user controls.
+- **ORBIT Connect:** a future permissioned integration boundary through which approved applications request and use context.
+- **Portable Context Format:** a documented, versioned, application-neutral representation for exchanging selected context without exposing ORBIT's internal database schema.
+
+Do not create three microservices merely to reflect these conceptual boundaries. Keep the current modular-monolith decision unless measured requirements justify a change.
+
+### 11.2 Context access contract
+
+A future integration must authenticate the client application, identify the user, obtain explicit user-authorised access and enforce a narrow scope. Access should be limited by context category or selected items, purpose, requested operation and time where appropriate. The design must define expiry, revocation, token/session handling, rate limits, audit events and safe behaviour when ORBIT is unavailable.
+
+Never trust a client-supplied user ID or scope. Enforce authorization server-side and preserve tenant isolation. Do not expose database credentials or grant direct database access to connected applications. Do not send the full context by default; return only the minimum relevant context approved for the task.
+
+### 11.3 Portability and format
+
+The portable format should be versioned, documented and independent of a particular AI provider or application. It should preserve stable identifiers where appropriate, content, category/type, provenance, timestamps, review/trust status and relevant relationships without leaking internal database details. Define compatibility and migration rules before publishing a stable contract. Existing Markdown and JSON exports are useful user exports but are not yet a complete integration protocol.
+
+### 11.4 Trust and lifecycle
+
+A connected application must not silently promote AI-generated suggestions to confirmed context. Context writes, if ever supported, require a separately designed authorization and review policy. Users must be able to inspect connected applications and revoke access. Revocation must prevent future access; it cannot guarantee deletion of copies an external application already lawfully received, so this limitation must be disclosed and contractual/technical controls considered.
+
+Treat every integration as a new trust boundary. Threat-model malicious or compromised clients, confused-deputy attacks, overbroad scopes, token theft, replay, prompt injection through retrieved context, cross-tenant access, logging leakage and downstream retention. Record what was shared and with which application without copying sensitive context into audit logs.
+
+### 11.5 Explicitly not implemented in V1
+
+No public context API, third-party client registration, OAuth authorization server, MCP server, connector directory, application-specific live context retrieval, context write-back or synchronisation is implied by this direction. These require a separate design, product decision, implementation plan and security acceptance criteria.
