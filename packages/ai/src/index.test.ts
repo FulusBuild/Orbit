@@ -108,15 +108,16 @@ test("enforces per-passage and total input limits", async () => {
 
 
 test("aborts an in-flight provider request when the caller cancels", async () => {
-  let providerSignal: AbortSignal | null = null;
+  const observedSignals: AbortSignal[] = [];
   const fetchImplementation = (async (_input: RequestInfo | URL, init?: RequestInit) => {
-    providerSignal = init?.signal ?? null;
+    const providerSignal = init?.signal ?? null;
+    if (providerSignal) observedSignals.push(providerSignal);
     return await new Promise<Response>((_resolve, reject) => {
-      if (init?.signal?.aborted) {
+      if (providerSignal?.aborted) {
         reject(new Error("provider request aborted"));
         return;
       }
-      init?.signal?.addEventListener("abort", () => reject(new Error("provider request aborted")), { once: true });
+      providerSignal?.addEventListener("abort", () => reject(new Error("provider request aborted")), { once: true });
     });
   }) as typeof fetch;
 
@@ -132,11 +133,12 @@ test("aborts an in-flight provider request when the caller cancels", async () =>
     { signal: caller.signal },
   );
 
+  const providerSignal = observedSignals[0];
   assert.ok(providerSignal, "The provider request did not receive an abort signal.");
   caller.abort();
   await assert.rejects(
     pending,
     (error: unknown) => error instanceof ExtractionError && error.code === "cancelled",
   );
-  assert.equal(providerSignal?.aborted, true, "Caller cancellation did not abort the provider request.");
+  assert.equal(providerSignal.aborted, true, "Caller cancellation did not abort the provider request.");
 });
