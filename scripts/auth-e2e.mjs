@@ -2664,8 +2664,17 @@ try {
     if (firstFailureState.startsWith("failed:1:ACCOUNT_PURGE_FAILED:")) break;
     await delay(100);
   }
-  assert.match(firstFailureState, /^failed:1:ACCOUNT_PURGE_FAILED:$/u,
-    "The first account-deletion storage failure was not durably recorded or fenced.");
+  const accountDeletionQueueStates = runPsql(
+    `SELECT COALESCE(string_agg(state, ',' ORDER BY createdon), '')
+     FROM pgboss.job
+     WHERE name = 'orbit-delete-account'
+       AND data->>'deletionId' = ${sqlLiteral(deletionJobId)}`,
+  );
+  assert.match(
+    firstFailureState,
+    /^failed:1:ACCOUNT_PURGE_FAILED:$/u,
+    `The first account-deletion storage failure was not durably recorded or fenced. State=${firstFailureState || "EMPTY"}; queueStates=${accountDeletionQueueStates || "EMPTY"}; workerOutput=${workerOutput.slice(-1500)}`,
+  );
 
   const appUserAfterPurgeFailure = Number(runPsql(
     `SELECT count(*) FROM orbit.users WHERE id = ${sqlLiteral(deletionUserId)}::uuid`,
