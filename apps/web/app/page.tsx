@@ -5,7 +5,7 @@ import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import { authClient } from "../lib/auth-client";
 import { userFacingError } from "../lib/error-message";
 import { useOnlineStatus } from "../lib/use-online-status";
-import { DEFAULT_MEMORY_CATEGORY, MEMORY_CATEGORIES } from "@orbit/context/categories";
+import { DEFAULT_MEMORY_CATEGORY, MEMORY_CATEGORIES, type MemoryCategory } from "@orbit/context/categories";
 
 type Section = "Home" | "Memories" | "Import" | "Settings";
 type MemoryStatus = "candidate" | "confirmed" | "rejected";
@@ -955,7 +955,7 @@ export default function HomePage() {
               <p>Save a useful detail directly, in your own words. You stay in control of what is kept.</p>
               <textarea value={draft} onChange={(event) => setDraft(event.target.value)} placeholder="Write something important to you..." rows={6} maxLength={10000} required/>
               <label className="field-label" htmlFor="memory-category">Category</label>
-              <select id="memory-category" value={category} onChange={(event) => setCategory(event.target.value)}>{CATEGORIES.map((item) => <option key={item}>{item}</option>)}</select>
+              <select id="memory-category" value={category} onChange={(event) => setCategory(event.target.value as MemoryCategory)}>{CATEGORIES.map((item) => <option key={item}>{item}</option>)}</select>
               <button className="primary-button" disabled={saving || !draft.trim()}>{saving ? "Saving..." : "Save memory"}</button>
             </form>
           </div>
