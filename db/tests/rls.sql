@@ -1,7 +1,7 @@
 \set ON_ERROR_STOP on
 BEGIN;
 
-DO $$
+DO $role_contract$
 DECLARE bad_roles integer;
 BEGIN
   SELECT count(*) INTO bad_roles
@@ -9,7 +9,7 @@ BEGIN
   WHERE rolname IN ('orbit_api','orbit_worker','orbit_auth','orbit_queue','orbit_migrator')
     AND (rolsuper OR rolbypassrls OR rolcreaterole OR rolcreatedb);
   ASSERT bad_roles = 0, 'runtime and schema-migration roles must not be superuser, bypass RLS, or create roles/databases';
-END $;
+END $role_contract$;
 
 -- API request for owner A: create the account's application row, a memory,
 -- AI consent, an import and a metadata-only extraction attempt.
