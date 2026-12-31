@@ -19,6 +19,24 @@ INSERT INTO orbit.users(id) VALUES (orbit.current_user_id()) ON CONFLICT DO NOTH
 INSERT INTO orbit.memories(user_id,content,origin,status,dedupe_key)
   VALUES (orbit.current_user_id(),'private preference','stated','candidate',decode('01','hex'));
 
+DO $
+DECLARE default_category text;
+BEGIN
+  SELECT category INTO default_category
+  FROM orbit.memories
+  WHERE user_id = orbit.current_user_id() AND content = 'private preference';
+  ASSERT default_category = 'Personal',
+    'new memories must default to a member of the canonical V1 category set';
+
+  BEGIN
+    INSERT INTO orbit.memories(user_id,content,category,origin,status,dedupe_key)
+      VALUES (orbit.current_user_id(),'invalid category fixture','Not a category','stated','candidate',decode('02','hex'));
+    RAISE EXCEPTION 'the database accepted a non-canonical memory category';
+  EXCEPTION WHEN check_violation THEN
+    NULL;
+  END;
+END $;
+
 INSERT INTO orbit.ai_processing_consents(user_id,consent_version)
   VALUES (orbit.current_user_id(),'test-consent-v1');
 
