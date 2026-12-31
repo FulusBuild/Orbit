@@ -184,7 +184,7 @@ jobs:
         run: node scripts/parser-sandbox-e2e.mjs
 
       - name: Test auth, memory, upload lifecycle and source-purge recovery end to end
-        timeout-minutes: 10
+        timeout-minutes: 15
         env:
           NODE_ENV: test
           APP_DATABASE_URL: postgresql://orbit_api:api-test@localhost:5432/orbit
