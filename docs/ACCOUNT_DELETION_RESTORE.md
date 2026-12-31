@@ -1,6 +1,31 @@
 # Account deletion across backup and restore
 
-**Status: design contract only, not implemented or tested end to end.** ORBIT does not currently include a backup system, restore runner, external deletion ledger, or production object-storage adapter. The online account-deletion path has passed purge-failure/retry and duplicate-worker fencing E2E in CI #418 and the full branch-head suite reran those checks in ORBIT CI #579 ([run](https://github.com/FulusBuild/Orbit/actions/runs/52975082943)). The expanded branch-head E2E also covers memory/source/import deletion interactions. Those tests do not implement or verify the external ledger, restore runner, or backup reconciliation specified here. This document defines the required contract before beta.
+**Status: partial implementation; no live AWS restore drill yet.** The application branch now contains an S3 version-aware private-file adapter, permanent owner write fences, an append-only S3 deletion-intent ledger with pending-append recovery and SHA-256/HMAC verification, the Better Auth write-before-delete hook, worker ledger-to-job reconciliation and a fenced restore script at `scripts/restore-reconcile.mjs`. The restore script requires explicit staging/traffic-fenced flags, purges all restored S3 object versions for deleted owners, removes restored Better Auth and ORBIT identities/data, removes matching pg-boss messages and writes an operational manifest. The code is still undergoing CI integration; there is no provisioned AWS account/bucket/KMS/IAM configuration, live deletion ledger, backup system or completed pre-deletion restore drill. Online lifecycle tests from CI #579 are historical implementation baseline, not evidence of this new ledger path.
+
+## Restore runner
+
+The repository includes `scripts/restore-reconcile.mjs`. It is deliberately a staging-only, fail-closed command; it does not start services, promote a deployment or configure cloud infrastructure.
+
+After restoring the database and private-object backup into isolated staging, keep the API, workers, schedules and hosted AI stopped. Set:
+
+- `ORBIT_RESTORE_TARGET=staging`
+- `ORBIT_RESTORE_FENCED=true`
+- `ORBIT_RESTORE_BACKUP_ID` to the snapshot identifier
+- `ORBIT_RESTORE_MANIFEST_PATH` to a protected operator-controlled path
+- The normal S3 data-bucket and independent deletion-ledger environment values
+- `WORKER_DATABASE_URL` and `QUEUE_DATABASE_URL` for the restored staging database only
+
+Build and run:
+
+```sh
+npm run restore:reconcile
+```
+
+The runner reads the ledger without settling/mutating pending ledger events, verifies the full sequence/hash/HMAC chain, fences each owner in the restored data bucket, purges every object version under that owner prefix, deletes matching active/archived pg-boss payloads, invokes the restricted auth identity cleanup function, removes the ORBIT user row and records a completed deletion receipt. It repeats the ledger read until the high-water mark stabilizes, then writes a manifest with backup ID, ledger high-water mark/digest, event count, deleted-owner count and queue purge count. It includes no names, email addresses or personal content.
+
+A missing ledger head, pending append, invalid HMAC, sequence gap, unavailable bucket, unsupported queue schema, failed object purge or database failure causes a non-zero exit and a failed manifest where possible. Keep the environment fenced after success until an operator verifies the manifest, confirms the ledger head has not advanced, runs the deployment database security inventory and explicitly authorizes promotion. The script does not provide an atomic barrier against a deletion request arriving after its final head check; the API must remain fenced until promotion is complete.
+
+The restore runner is not a backup system and does not restore backups. Its automated behavior has not yet been exercised against a real S3 Object Lock bucket or a pre-deletion production-like backup. The restore acceptance tests in this document remain release gates.
 
 ## Why the database deletion job is not enough
 
