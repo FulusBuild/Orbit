@@ -47,6 +47,12 @@ jobs:
       - name: Install dependencies
         run: npm install --no-audit --no-fund
 
+      - name: Build shared workspace packages
+        run: |
+          npm run build --workspace @orbit/db
+          npm run build --workspace @orbit/ai
+          npm run build --workspace @orbit/storage
+
       - name: Apply database migrations and run RLS tests
         run: npm run db
 
