@@ -11,10 +11,12 @@ async function waitForFile(path, timeoutMs = 5_000) {
   const deadline = Date.now() + timeoutMs;
   while (Date.now() < deadline) {
     try {
-      return await readFile(path, "utf8");
+      const value = (await readFile(path, "utf8")).trim();
+      if (/^[0-9]+$/u.test(value)) return value;
     } catch {
-      await new Promise((resolve) => setTimeout(resolve, 20));
+      // The child has not created the marker yet.
     }
+    await new Promise((resolve) => setTimeout(resolve, 20));
   }
   throw new Error("Parser child did not start within the test deadline.");
 }
