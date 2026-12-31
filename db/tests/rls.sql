@@ -110,7 +110,7 @@ END $$;
 RESET ROLE;
 SET ROLE orbit_api;
 SELECT set_config('orbit.user_id','00000000-0000-4000-8000-00000000000a',true);
-DO $
+DO $rls_guard$
 DECLARE n integer; job_status text;
 BEGIN
   SELECT count(id) INTO n FROM orbit.account_deletion_jobs;
@@ -126,7 +126,7 @@ BEGIN
   FROM orbit.account_deletion_jobs
   WHERE user_id = orbit.current_user_id();
   ASSERT job_status = 'queued', 'owner cannot read the queued state of their own deletion row';
-END $;
+END $rls_guard$;
 
 -- A rejection persists as a decision and suppresses exact re-extraction.
 SELECT set_config('orbit.user_id','00000000-0000-4000-8000-00000000000a',true);
