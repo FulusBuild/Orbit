@@ -2140,7 +2140,7 @@ try {
     /^running:2:[0-9a-f-]{36}$/u,
     "The queue retry did not reclaim the failed attempt with a fresh claim token.",
   );
-  assert.ok(retryElapsedMs >= 1_000, "The provider failure was retried without a scheduled delay.");
+  assert.ok(retryElapsedMs >= 20_000, "The provider failure was retried before its configured backoff window elapsed.");
 
   const retriedCandidateContent = `ORBIT E2E retried candidate ${id}: keep the selected archive preferences.`;
   aiProvider.respond(secondRetryRequest.request, retriedCandidateContent);
