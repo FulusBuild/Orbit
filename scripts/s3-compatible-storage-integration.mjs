@@ -140,11 +140,19 @@ async function main() {
   const ledgerBucket = "orbit-it-ledger-" + suffix;
   const traceFetch = async (input, init) => {
     const response = await fetch(input, init);
+    const url = input instanceof URL ? input : new URL(typeof input === "string" ? input : input.url);
+    const method = init?.method ?? "GET";
+    if (method === "GET" && url.pathname.includes("/ledger/")) {
+      process.stderr.write("S3 integration ledger read " + JSON.stringify({
+        path: url.pathname,
+        status: response.status,
+        etag: response.headers.get("etag"),
+      }) + "\n");
+    }
     if ([409, 412].includes(response.status)) {
-      const url = input instanceof URL ? input : new URL(typeof input === "string" ? input : input.url);
       const body = (await response.clone().text().catch(() => "")).slice(0, 240);
       process.stderr.write("S3 integration conditional response " + JSON.stringify({
-        method: init?.method ?? "GET",
+        method,
         path: url.pathname,
         status: response.status,
         body,
