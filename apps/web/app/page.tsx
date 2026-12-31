@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useEffect, useMemo, useState, type FormEvent } from "react";
-import { authClient } from "./lib/auth-client";
+import { authClient } from "../lib/auth-client";
 
 type Section = "Home" | "Memories" | "Import" | "Settings";
 type MemoryStatus = "candidate" | "confirmed" | "rejected";
@@ -644,7 +644,7 @@ export default function HomePage() {
             <button className="action-card" onClick={() => setSection("Import")}><span className="action-icon">＋</span><strong>Create a memory</strong><small>Save something important in your own words.</small><b>↗</b></button>
           </div>
           <div className="section-heading recent-heading"><div><p className="eyebrow">RECENTLY SAVED</p><h2>Your memories</h2></div></div>
-          {loadingMemories ? <p className="empty-state">Loading your memories...</p> : memories.length > 0 ? <MemoryList memories={memories.slice(0, 3)} onEdit={(memory) => { setEditingId(memory.id); setEditingContent(memory.content); setSection("Memories"); }} onUpdate={updateMemory} onDelete={removeMemory} onViewSource={viewSource}/> : <p className="empty-state">Your space is ready. Add a thought, document or conversation to begin.</p>
+          {loadingMemories ? <p className="empty-state">Loading your memories...</p> : memories.length > 0 ? <MemoryList memories={memories.slice(0, 3)} onEdit={(memory) => { setEditingId(memory.id); setEditingContent(memory.content); setSection("Memories"); }} onUpdate={updateMemory} onDelete={removeMemory} onViewSource={viewSource}/> : <p className="empty-state">Your space is ready. Add a thought, document or conversation to begin.</p>}
         </>}
 
         {section === "Memories" && <>
