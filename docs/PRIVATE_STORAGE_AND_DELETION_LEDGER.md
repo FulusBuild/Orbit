@@ -113,6 +113,6 @@ The restore runbook must also account for new deletion intents arriving while re
 
 ## Current status
 
-The S3 data adapter, local/S3 configuration switch, production requirement for S3 mode, task-role credential lookup, SSE-KMS request headers, version-aware deletion and account write fence are in progress on this branch. CI and a live S3 conformance test are still required.
+The S3 data adapter, local/S3 configuration switch, production environment validation, task-role credential lookup, SigV4 signing, conditional object creation, SSE-KMS requests, version-aware deletion and account write fence are implemented in this branch. Automated adapter tests cover SigV4, object reads/writes, all-version deletion, owner-prefix pagination and local write fencing. Live AWS conformance, bucket/key/IAM provisioning and production deployment remain outstanding.
 
-The separate deletion-ledger bucket and append protocol are selected at the design level only. The ledger code, Better Auth integration, worker reconciler, restore runner, backup-retention policy, Terraform provisioning and live AWS deployment are not yet implemented. ORBIT is not production-ready.
+The append-only deletion-ledger client, deterministic event IDs, CAS head, pending-append recovery, hash/HMAC verification, API write-before-delete hook, worker ledger-to-job reconciliation and restricted Better Auth identity cleanup (migration 019) are implemented in code. Their CI tests and integration hardening are still being iterated. The separate security-account ledger bucket, Object Lock settings, IAM/KMS provisioning, fenced restore runner, approved backup-retention policy, Terraform deployment and real AWS restore drill are not yet completed. ORBIT is not production-ready.
