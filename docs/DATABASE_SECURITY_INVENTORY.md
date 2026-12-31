@@ -3,7 +3,7 @@
 **Branch:** product/core-experience-api-ai  
 **Inspection baseline:** commit 95c566aa82ddba8f7eb3f3b73a197dae333676d5  
 **Database target:** PostgreSQL 17  
-**Verification status:** Executable inventory and connection-reuse checks have been added to CI. Do not treat this task as verified until the new branch CI run passes.
+**Verification status:** Passed in GitHub Actions ORBIT CI run #265 on 31 Dec 2026 at commit 07f745f. The run used a disposable PostgreSQL 17 database.
 
 ## Role boundaries
 
@@ -88,4 +88,4 @@ A passing CI run verifies only its disposable database. It does not prove a sepa
 
 ## Completion gate
 
-Keep engineering task 2b open until the new commit's ORBIT CI run has passed the catalog inventory, grants test and real pooled-connection test. If any assertion fails, inspect the actual catalog state and make the smallest permission/migration/test correction. Never weaken RLS or the assertions merely to obtain a green run.
+Engineering task 2b passed in ORBIT CI run #265 on 31 Dec 2026. The successful run executed the migrations, RLS tests, grants assertions, complete catalog inventory and real pooled-connection test, followed by the existing queue smoke test, package tests and application builds. The run's database was disposable PostgreSQL 17. This does not certify a separately deployed database: execute the read-only catalog inventory against every deployment environment and investigate any difference before enabling hosted AI or accepting personal data. Never weaken RLS or the assertions merely to obtain a green run.

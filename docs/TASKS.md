@@ -26,7 +26,7 @@ These implementation markers record that code has been added to the development 
 ## Engineering verification and remaining implementation
 
 - [x] 2a. Run all numbered migrations against a fresh disposable PostgreSQL 17 database, then run `db/tests/rls.sql` and `db/tests/grants.sql`. GitHub Actions ORBIT CI run #256 (31 Dec 2026) passed migrations, RLS and the explicit role/grant boundary assertions.
-- [ ] 2b. Run the new full security inventory and real pooled-connection isolation test. Coverage now includes role attributes/memberships, every ORBIT ACL class, RLS and policy state for all 15 tenant tables, schema separation and same-backend reuse across two users. Completion awaits a successful CI run on this branch.
+- [x] 2b. Complete the full database security inventory and real pooled-connection isolation test. GitHub Actions ORBIT CI run #265 passed on 31 Dec 2026 at commit 07f745f. The run checked role attributes/memberships, database/schema/table/column/function/type/default ACLs, all 15 tenant tables' ownership and FORCE RLS, RLS policies, schema separation, the API root-delete boundary, and same-backend reuse across two users.
 - [x] 3a. Run `npm run test:db`, `npm run test:ai`, `npm run test:storage`, `npm run test:worker`, and the storage/API/worker/web builds. All passed in GitHub Actions ORBIT CI run #256 (31 Dec 2026).
 - [x] 3b. Commit the root npm lockfile, use `npm ci` in CI and verify the deterministic install. Commit `95c566a` added `package-lock.json` and changed CI to `npm ci --no-audit --no-fund`; ORBIT CI run #261 (31 Dec 2026) passed.
 - [x] 4a. Verify Better Auth schema migration with the restricted migrator and run Better Auth `check schema` using runtime credentials. Both passed in GitHub Actions ORBIT CI run #256.
@@ -45,7 +45,7 @@ These implementation markers record that code has been added to the development 
 ## Current blockers and release gates
 
 - ORBIT CI run #261 (31 Dec 2026) passed the committed-lockfile `npm ci` install and the existing PostgreSQL 17 migration/RLS/grant, package-test and build pipeline.
-- A full catalog security inventory and real pooled-connection reuse test have now been added to CI. Treat task 2b as open until the new commit's CI run succeeds.
+- The full catalog security inventory and pooled-connection isolation test passed in ORBIT CI run #265 on 31 Dec 2026. This verifies a disposable PostgreSQL 17 database only; the read-only inventory must still be run against each actual deployment database before accepting user data or enabling hosted AI.
 - A provider has not been selected or configured. Hosted AI remains disabled until the operator supplies the model endpoint, provider identity and policies, model token rates and a global spend cap.
 - The worker parser-child unit tests passed, but end-to-end file-upload validation and lifecycle tests remain outstanding. Full OS-level parser sandboxing and backup/restore deletion reconciliation are unimplemented. Account deletion code has not passed an end-to-end test.
 - The branch is not merged into `main`, deployed or connected to production data.
