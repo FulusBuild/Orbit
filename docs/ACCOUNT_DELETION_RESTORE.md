@@ -37,7 +37,7 @@ A database backup and the ordinary private-file backup may also contain objects 
 
 ## Required deletion-ledger contract
 
-The selected provider is Amazon S3 in a dedicated security/backup AWS account, operationally separate from PostgreSQL and from the data-bucket/backup restore domain. The implementation uses a versioned append-only sequence, conditional head updates, immutable event keys, SHA-256 chaining and HMAC integrity. The security-account bucket and its IAM/KMS resources still require provisioning and live conformance testing.
+The selected provider is Amazon S3 in a dedicated security/backup AWS account, operationally separate from PostgreSQL and from the data-bucket/backup restore domain. The implementation uses a versioned append-only sequence, conditional head updates, immutable event keys, SHA-256 chaining and HMAC integrity. Ledger PUT requests explicitly set the designated customer-managed KMS key; the bucket policy denies missing or mismatched SSE-KMS headers. The security-account bucket and its IAM/KMS resources still require provisioning and live conformance testing.
 
 For each confirmed account-deletion request, append an idempotent deletion-intent event before Better Auth removes the identity or application data is purged. The write must be durably acknowledged. If it is unavailable, invalid, or cannot be verified, the deletion path must fail closed before destructive deletion proceeds.
 
