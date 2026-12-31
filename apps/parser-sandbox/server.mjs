@@ -216,6 +216,7 @@ const server = createServer(async (request, response) => {
 
   busy = true;
   let directory;
+  let stage = "read_request";
   try {
     const body = await readJsonBody(request, response);
     if (body === null) return;
@@ -246,13 +247,22 @@ const server = createServer(async (request, response) => {
       return;
     }
 
+    stage = "create_request_temp";
     directory = await mkdtemp(join(tmpdir(), "orbit-parser-request-"));
     const sourcePath = join(directory, "source." + body.extension);
+    stage = "write_request_file";
     await writeFile(sourcePath, buffer, { mode: 0o600, flag: "wx" });
+    stage = "execute_parser_child";
     const result = await runParser(sourcePath, body.extension, response);
     if (result) send(response, 200, result);
   } catch (error) {
     const code = error instanceof Error ? error.message : "DOCUMENT_PARSE_FAILED";
+    const systemCode = error && typeof error === "object" && "code" in error &&
+      typeof error.code === "string" && /^[A-Z0-9_]+$/u.test(error.code)
+      ? error.code
+      : "UNKNOWN";
+    const diagnosticCode = /^[A-Z0-9_]+$/u.test(code) ? code : systemCode;
+    process.stderr.write(`ORBIT parser request failed at ${stage}: ${diagnosticCode}.\\n`);
     const safeCodes = new Set([
       "DOCUMENT_PARSE_TIMEOUT",
       "PARSED_TEXT_LIMIT_EXCEEDED",
