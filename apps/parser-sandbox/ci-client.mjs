@@ -32,7 +32,21 @@ const tooLarge = await fetch(new URL("/v1/parse", baseUrl), {
   body: JSON.stringify({ extension: "txt", fileBase64: Buffer.alloc(10 * 1024 * 1024 + 1, 0x61).toString("base64") }),
   signal: AbortSignal.timeout(10_000),
 });
-assert.equal(tooLarge.status, 413, "Parser accepted a document over 10 MiB.");
+const tooLargeBody = await tooLarge.text();
+let tooLargeErrorCode = "UNSTRUCTURED";
+try {
+  const payload = JSON.parse(tooLargeBody);
+  if (typeof payload.error === "string" && /^[A-Z][A-Z0-9_]{0,79}$/u.test(payload.error)) {
+    tooLargeErrorCode = payload.error;
+  }
+} catch {
+  // Keep malformed or unstructured service responses out of CI diagnostics.
+}
+assert.equal(
+  tooLarge.status,
+  413,
+  `Expected the oversized upload to be rejected with 413; received ${tooLarge.status} (${tooLargeErrorCode}).`,
+);
 
 const malformedDocx = await fetch(new URL("/v1/parse", baseUrl), {
   method: "POST",
