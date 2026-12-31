@@ -298,6 +298,14 @@ export default function HomePage() {
     const candidateIds = new Set(memories.filter((item) => item.status === "candidate").map((item) => item.id));
     setSelectedCandidateIds((current) => current.filter((id) => candidateIds.has(id)));
   }, [memories]);
+
+  useEffect(() => {
+    const eligibleIds = new Set(memories
+      .filter((item) => item.status === "candidate" || item.status === "confirmed")
+      .map((item) => item.id));
+    setSelectedConflictIds((current) => current.filter((id) => eligibleIds.has(id)));
+  }, [memories]);
+
   const savedCount = useMemo(() => memories.filter((item) => item.status === "confirmed").length, [memories]);
   const reviewCount = useMemo(() => memories.filter((item) => item.status === "candidate").length, [memories]);
 
