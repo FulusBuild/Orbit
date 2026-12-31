@@ -242,8 +242,22 @@ BEGIN
     AND p.proname = 'suppress_memory_reprocessing'
     AND NOT t.tgisinternal;
   ASSERT n = 1, 'memory DELETE trigger is not bound to the context-aware function';
+
+  SELECT count(*) INTO n
+  FROM pg_trigger t
+  JOIN pg_proc p ON p.oid = t.tgfoid
+  WHERE t.tgrelid = 'orbit.users'::regclass
+    AND t.tgname = 'users_mark_account_deletion_context'
+    AND p.proname = 'mark_account_deletion_context'
+    AND NOT t.tgisinternal;
+  ASSERT n = 1, 'users BEFORE DELETE trigger is not bound to the account deletion context function';
 END $trigger_assert$;
 DELETE FROM orbit.users WHERE id = orbit.current_user_id();
+DO $context_assert$
+BEGIN
+  ASSERT current_setting('orbit.account_deleting', true) = 'true',
+    'root user deletion did not set transaction-local cascade context';
+END $context_assert$;
 DO $rls$
 DECLARE n integer;
 BEGIN
