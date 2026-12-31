@@ -177,6 +177,35 @@ data "aws_iam_policy_document" "api" {
   }
 
   statement {
+    sid       = "ListVersionsWithinUuidOwnerPrefixes"
+    effect    = "Allow"
+    actions   = ["s3:ListBucketVersions"]
+    resources = [aws_s3_bucket.private_data.arn]
+
+    condition {
+      test     = "StringLike"
+      variable = "s3:prefix"
+      values   = ["????????-????-????-????-????????????/*"]
+    }
+  }
+
+  statement {
+    sid       = "UsePrivateDataKey"
+    effect    = "Allow"
+    actions   = ["kms:Decrypt", "kms:Encrypt", "kms:GenerateDataKey", "kms:DescribeKey"]
+    resources = [aws_kms_key.private_data.arn]
+  }
+}
+
+data "aws_iam_policy_document" "worker" {
+  statement {
+    sid       = "OperatePrivateObjectsAndVersions"
+    effect    = "Allow"
+    actions   = ["s3:GetObject", "s3:PutObject", "s3:DeleteObjectVersion"]
+    resources = ["${aws_s3_bucket.private_data.arn}/*"]
+  }
+
+  statement {
     sid       = "CheckOwnDeletionFence"
     effect    = "Allow"
     actions   = ["s3:ListBucket"]
@@ -199,35 +228,6 @@ data "aws_iam_policy_document" "api" {
       test     = "StringLike"
       variable = "s3:prefix"
       values   = ["????????-????-????-????-????????????/*", "_orbit/deleting/*"]
-    }
-  }
-
-  statement {
-    sid       = "UsePrivateDataKey"
-    effect    = "Allow"
-    actions   = ["kms:Decrypt", "kms:Encrypt", "kms:GenerateDataKey", "kms:DescribeKey"]
-    resources = [aws_kms_key.private_data.arn]
-  }
-}
-
-data "aws_iam_policy_document" "worker" {
-  statement {
-    sid       = "OperatePrivateObjectsAndVersions"
-    effect    = "Allow"
-    actions   = ["s3:GetObject", "s3:PutObject", "s3:DeleteObjectVersion"]
-    resources = ["${aws_s3_bucket.private_data.arn}/*"]
-  }
-
-  statement {
-    sid       = "ListVersionsWithinUuidOwnerPrefixes"
-    effect    = "Allow"
-    actions   = ["s3:ListBucketVersions"]
-    resources = [aws_s3_bucket.private_data.arn]
-
-    condition {
-      test     = "StringLike"
-      variable = "s3:prefix"
-      values   = ["????????-????-????-????-????????????/*"]
     }
   }
 
