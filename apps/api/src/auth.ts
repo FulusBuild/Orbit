@@ -64,18 +64,29 @@ export const auth = betterAuth({
             "UPDATE orbit.processing_attempts SET status = 'cancelled', error_code = 'ACCOUNT_DELETION_REQUESTED', updated_at = now() " +
             "WHERE user_id = orbit.current_user_id() AND status IN ('queued','running')",
           );
-          await db.query(
+          const inserted = await db.query<{ id: string }>(
             "INSERT INTO orbit.account_deletion_jobs " +
             "(id, user_id, status, ledger_sequence, ledger_digest) " +
             "VALUES (COALESCE($1::uuid, gen_random_uuid()), orbit.current_user_id(), " +
             "'pending_auth_delete', $2::bigint, $3::text) " +
-            "ON CONFLICT (user_id) WHERE status <> 'completed' " +
-            "DO UPDATE SET id = EXCLUDED.id, " +
-            "ledger_sequence = EXCLUDED.ledger_sequence, " +
-            "ledger_digest = EXCLUDED.ledger_digest, " +
-            "status = 'pending_auth_delete', error_code = NULL, updated_at = now()",
+            "ON CONFLICT (user_id) WHERE status <> 'completed' DO NOTHING " +
+            "RETURNING id",
             [intent?.eventId ?? null, intent?.sequence ?? null, intent?.digest ?? null],
           );
+          if (inserted.rowCount !== 1) {
+            // Better Auth may retry before removing the auth identity. Rebind
+            // only the user's still-pending hook row, without granting API
+            // table-level UPDATE or read access to worker claim metadata.
+            const updated = await db.query<{ id: string }>(
+              "UPDATE orbit.account_deletion_jobs SET id = COALESCE($1::uuid, id), " +
+              "ledger_sequence = $2::bigint, ledger_digest = $3::text, " +
+              "error_code = NULL, updated_at = now() " +
+              "WHERE user_id = orbit.current_user_id() AND status = 'pending_auth_delete' " +
+              "RETURNING id",
+              [intent?.eventId ?? null, intent?.sequence ?? null, intent?.digest ?? null],
+            );
+            if (updated.rowCount !== 1) throw new Error("ACCOUNT_DELETION_JOB_NOT_REBINDABLE");
+          }
         });
       },
       afterDelete: async (user) => {
