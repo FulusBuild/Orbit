@@ -232,6 +232,20 @@ async function main(): Promise<void> {
 }
 
 main().catch((error: unknown) => {
+  if (error && typeof error === "object") {
+    const safeValue = (value: unknown): string =>
+      typeof value === "string" && /^[A-Za-z0-9_]{1,48}$/u.test(value)
+        ? value
+        : "UNKNOWN";
+    const errorCode = "code" in error ? safeValue(error.code) : "UNKNOWN";
+    if (errorCode === "ERR_SYSTEM_ERROR") {
+      const errno = "errno" in error && typeof error.errno === "number" && Number.isSafeInteger(error.errno)
+        ? String(error.errno)
+        : "UNKNOWN";
+      const syscall = "syscall" in error ? safeValue(error.syscall) : "UNKNOWN";
+      process.stderr.write(`ORBIT_PARSER_CHILD_SYSTEM_ERROR errno=${errno} syscall=${syscall}\n`);
+    }
+  }
   const code = error instanceof Error && /^[A-Z0-9_]+$/u.test(error.message)
     ? error.message
     : "DOCUMENT_PARSE_FAILED";
