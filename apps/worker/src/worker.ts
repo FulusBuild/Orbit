@@ -52,6 +52,7 @@ type AttemptRecord = {
   extractor_version: string;
   status: "queued" | "running" | "completed" | "failed" | "cancelled";
   updated_at?: string;
+  claim_token?: string | null;
   payload: {
     sourceId?: string;
     passageIds?: string[];
@@ -63,7 +64,7 @@ type PassageRecord = {
   text_excerpt: string;
 };
 
-type ProcessInput = {
+type ProcessInputBase = {
   attemptId: string;
   userId: string;
   importId: string;
@@ -74,6 +75,8 @@ type ProcessInput = {
   passageIds: string[];
 };
 
+type ProcessInput = ProcessInputBase & { claimToken: string };
+
 const storage = createLocalFileStorage(env.ORBIT_STORAGE_DIR);
 const requireFromWorker = createRequire(import.meta.url);
 const parserOutputSchema = z.object({
@@ -81,7 +84,7 @@ const parserOutputSchema = z.object({
   pageCount: z.number().int().positive().max(100).optional(),
 }).strict();
 
-async function readTrustedAttempt(input: z.infer<typeof jobSchema>): Promise<ProcessInput | null> {
+async function readTrustedAttempt(input: z.infer<typeof jobSchema>): Promise<ProcessInputBase | null> {
   // Jobs contain identifiers only; passages and storage metadata are read under owner context.
   const result = await workerPool.query<AttemptRecord>(
     "SELECT id, user_id, import_id, extractor_version, status, payload, updated_at::text AS updated_at " +
@@ -122,6 +125,21 @@ async function readTrustedAttempt(input: z.infer<typeof jobSchema>): Promise<Pro
     passageIds: passageIds ? passageIds.data : [],
   };
 }
+async function claimAttempt(input: ProcessInputBase): Promise<ProcessInput | null> {
+  const claimToken = randomUUID();
+  const result = await withUser(workerPool, input.userId, async (db) =>
+    db.query(
+      "UPDATE orbit.processing_attempts " +
+      "SET status = 'running', claim_token = $2::uuid, attempt_count = attempt_count + 1, " +
+      "error_code = NULL, updated_at = now() " +
+      "WHERE id = $1::uuid AND import_id = $3::uuid AND status IN ('queued','failed') " +
+      "RETURNING id",
+      [input.attemptId, claimToken, input.importId],
+    ),
+  { ensureOwner: false });
+  return result.rowCount === 1 ? { ...input, claimToken } : null;
+}
+
 async function parseFileInChild(
   buffer: Buffer,
   extension: string,
@@ -245,25 +263,24 @@ async function ensurePassages(input: ProcessInput): Promise<ProcessInput | null>
   if (input.passageIds.length > 0) return input;
 
   const mayParse = await withUser(workerPool, input.userId, async (db) => {
-    const attempt = await db.query<{ status: string }>(
-      "SELECT status FROM orbit.processing_attempts WHERE id = $1::uuid FOR UPDATE",
+    const attempt = await db.query<{ status: string; claim_token: string | null }>(
+      "SELECT status, claim_token FROM orbit.processing_attempts WHERE id = $1::uuid FOR UPDATE",
       [input.attemptId],
     );
-    if (attempt.rowCount !== 1 || !["queued", "failed"].includes(attempt.rows[0].status)) {
-      return false;
-    }
+    if (attempt.rowCount !== 1 || attempt.rows[0].status !== "running" ||
+        attempt.rows[0].claim_token !== input.claimToken) return false;
 
     const consent = await db.query(
-      "SELECT 1 FROM orbit.ai_processing_consents " +
-      "WHERE consent_version = 'ai-processing-v1' AND revoked_at IS NULL LIMIT 1",
+      "SELECT 1 FROM orbit.ai_processing_consents WHERE consent_version = 'ai-processing-v1' AND revoked_at IS NULL LIMIT 1",
     );
     const globalControl = await db.query<{ circuit_open: boolean }>(
       "SELECT circuit_open FROM orbit.ai_global_usage WHERE singleton = true LIMIT 1",
     );
     if (globalControl.rowCount !== 1 || globalControl.rows[0].circuit_open) {
       await db.query(
-        "UPDATE orbit.processing_attempts SET status = 'failed', error_code = 'AI_GLOBAL_CIRCUIT_OPEN', updated_at = now() WHERE id = $1::uuid",
-        [input.attemptId],
+        "UPDATE orbit.processing_attempts SET status = 'failed', claim_token = NULL, error_code = 'AI_GLOBAL_CIRCUIT_OPEN', updated_at = now() " +
+        "WHERE id = $1::uuid AND status = 'running' AND claim_token = $2::uuid",
+        [input.attemptId, input.claimToken],
       );
       await db.query(
         "UPDATE orbit.imports SET status = 'failed', error_code = 'AI_GLOBAL_CIRCUIT_OPEN', updated_at = now() WHERE id = $1::uuid",
@@ -273,8 +290,9 @@ async function ensurePassages(input: ProcessInput): Promise<ProcessInput | null>
     }
     if (consent.rowCount !== 1) {
       await db.query(
-        "UPDATE orbit.processing_attempts SET status = 'failed', error_code = 'AI_CONSENT_MISSING', updated_at = now() WHERE id = $1::uuid",
-        [input.attemptId],
+        "UPDATE orbit.processing_attempts SET status = 'failed', claim_token = NULL, error_code = 'AI_CONSENT_MISSING', updated_at = now() " +
+        "WHERE id = $1::uuid AND status = 'running' AND claim_token = $2::uuid",
+        [input.attemptId, input.claimToken],
       );
       await db.query(
         "UPDATE orbit.imports SET status = 'failed', error_code = 'AI_CONSENT_MISSING', updated_at = now() WHERE id = $1::uuid",
@@ -282,14 +300,14 @@ async function ensurePassages(input: ProcessInput): Promise<ProcessInput | null>
       );
       return false;
     }
+
     await db.query(
-      "UPDATE orbit.processing_attempts SET status = 'running', error_code = 'SOURCE_PARSING', " +
-      "attempt_count = attempt_count + 1, updated_at = now() WHERE id = $1::uuid",
-      [input.attemptId],
+      "UPDATE orbit.processing_attempts SET error_code = 'SOURCE_PARSING', updated_at = now() " +
+      "WHERE id = $1::uuid AND status = 'running' AND claim_token = $2::uuid",
+      [input.attemptId, input.claimToken],
     );
     return true;
   }, { ensureOwner: false });
-
   if (!mayParse) return null;
 
   const extension = input.sourceStorageKey.split(".").pop()?.toLowerCase() ?? "";
@@ -298,22 +316,22 @@ async function ensurePassages(input: ProcessInput): Promise<ProcessInput | null>
   const passages = splitSourceText(parsed.text);
 
   return withUser(workerPool, input.userId, async (db) => {
-    const attempt = await db.query<{ status: string; error_code: string | null }>(
-      "SELECT status, error_code FROM orbit.processing_attempts WHERE id = $1::uuid FOR UPDATE",
+    const attempt = await db.query<{ status: string; error_code: string | null; claim_token: string | null }>(
+      "SELECT status, error_code, claim_token FROM orbit.processing_attempts WHERE id = $1::uuid FOR UPDATE",
       [input.attemptId],
     );
-    if (attempt.rowCount !== 1 || attempt.rows[0].status !== "running" || attempt.rows[0].error_code !== "SOURCE_PARSING") {
-      return null;
-    }
+    if (attempt.rowCount !== 1 || attempt.rows[0].status !== "running" ||
+        attempt.rows[0].error_code !== "SOURCE_PARSING" ||
+        attempt.rows[0].claim_token !== input.claimToken) return null;
 
     const consent = await db.query(
-      "SELECT 1 FROM orbit.ai_processing_consents " +
-      "WHERE consent_version = 'ai-processing-v1' AND revoked_at IS NULL LIMIT 1",
+      "SELECT 1 FROM orbit.ai_processing_consents WHERE consent_version = 'ai-processing-v1' AND revoked_at IS NULL LIMIT 1",
     );
     if (consent.rowCount !== 1) {
       await db.query(
-        "UPDATE orbit.processing_attempts SET status = 'cancelled', error_code = 'AI_CONSENT_REVOKED', updated_at = now() WHERE id = $1::uuid",
-        [input.attemptId],
+        "UPDATE orbit.processing_attempts SET status = 'cancelled', claim_token = NULL, error_code = 'AI_CONSENT_REVOKED', updated_at = now() " +
+        "WHERE id = $1::uuid AND status = 'running' AND claim_token = $2::uuid",
+        [input.attemptId, input.claimToken],
       );
       await db.query(
         "UPDATE orbit.imports SET status = 'failed', error_code = 'AI_CONSENT_REVOKED', updated_at = now() WHERE id = $1::uuid",
@@ -328,8 +346,9 @@ async function ensurePassages(input: ProcessInput): Promise<ProcessInput | null>
     );
     if (source.rowCount !== 1) {
       await db.query(
-        "UPDATE orbit.processing_attempts SET status = 'cancelled', error_code = 'SOURCE_DELETED', updated_at = now() WHERE id = $1::uuid",
-        [input.attemptId],
+        "UPDATE orbit.processing_attempts SET status = 'cancelled', claim_token = NULL, error_code = 'SOURCE_DELETED', updated_at = now() " +
+        "WHERE id = $1::uuid AND status = 'running' AND claim_token = $2::uuid",
+        [input.attemptId, input.claimToken],
       );
       return null;
     }
@@ -343,25 +362,17 @@ async function ensurePassages(input: ProcessInput): Promise<ProcessInput | null>
         "INSERT INTO orbit.source_passages " +
         "(id, user_id, source_id, locator, text_excerpt, content_hash, dedupe_key) " +
         "VALUES ($1, orbit.current_user_id(), $2, $3::jsonb, $4, $5, $6)",
-        [
-          passageId,
-          input.sourceId,
+        [passageId, input.sourceId,
           JSON.stringify({ kind: "character_range", start: passage.start, end: passage.end }),
-          passage.text,
-          hash.contentHash,
-          hash.dedupeKey,
-        ],
+          passage.text, hash.contentHash, hash.dedupeKey],
       );
     }
 
     await db.query(
-      "UPDATE orbit.processing_attempts " +
-      "SET payload = jsonb_set(payload, '{passageIds}', $2::jsonb, true), " +
-      "status = 'queued', error_code = NULL, updated_at = now() " +
-      "WHERE id = $1::uuid",
-      [input.attemptId, JSON.stringify(passageIds)],
+      "UPDATE orbit.processing_attempts SET payload = jsonb_set(payload, '{passageIds}', $2::jsonb, true), " +
+      "error_code = NULL, updated_at = now() WHERE id = $1::uuid AND status = 'running' AND claim_token = $3::uuid",
+      [input.attemptId, JSON.stringify(passageIds), input.claimToken],
     );
-
     return { ...input, passageIds };
   }, { ensureOwner: false });
 }
@@ -377,36 +388,31 @@ async function prepareAttempt(input: ProcessInput): Promise<
   | { kind: "already_done" | "busy" | "consent_missing" | "daily_limit" | "global_limited" }
 > {
   return withUser(workerPool, input.userId, async (db) => {
-    const attempt = await db.query<{ status: string }>(
-      `SELECT status FROM orbit.processing_attempts
-       WHERE id = $1::uuid AND import_id = $2::uuid
-       FOR UPDATE`,
+    const attempt = await db.query<{ status: string; claim_token: string | null }>(
+      `SELECT status, claim_token FROM orbit.processing_attempts
+       WHERE id = $1::uuid AND import_id = $2::uuid FOR UPDATE`,
       [input.attemptId, input.importId],
     );
-    if (attempt.rowCount !== 1 || attempt.rows[0].status === "completed" || attempt.rows[0].status === "cancelled") {
+    if (attempt.rowCount !== 1 || attempt.rows[0].status !== "running" ||
+        attempt.rows[0].claim_token !== input.claimToken) {
       return { kind: "already_done" as const };
-    }
-    if (attempt.rows[0].status === "running") {
-      return { kind: "busy" as const };
     }
 
     const consent = await db.query(
       `SELECT 1 FROM orbit.ai_processing_consents
        WHERE user_id = orbit.current_user_id()
          AND consent_version = 'ai-processing-v1'
-         AND revoked_at IS NULL
-       LIMIT 1`,
+         AND revoked_at IS NULL LIMIT 1`,
     );
     if (consent.rowCount !== 1) {
       await db.query(
-        `UPDATE orbit.processing_attempts
-         SET status = 'failed', error_code = 'AI_CONSENT_MISSING', updated_at = now()
-         WHERE id = $1::uuid`,
-        [input.attemptId],
+        `UPDATE orbit.processing_attempts SET status = 'failed', claim_token = NULL,
+          error_code = 'AI_CONSENT_MISSING', updated_at = now()
+         WHERE id = $1::uuid AND status = 'running' AND claim_token = $2::uuid`,
+        [input.attemptId, input.claimToken],
       );
       await db.query(
-        `UPDATE orbit.imports
-         SET status = 'failed', error_code = 'AI_CONSENT_MISSING', updated_at = now()
+        `UPDATE orbit.imports SET status = 'failed', error_code = 'AI_CONSENT_MISSING', updated_at = now()
          WHERE id = $1::uuid`,
         [input.importId],
       );
@@ -418,31 +424,24 @@ async function prepareAttempt(input: ProcessInput): Promise<
        FROM orbit.source_passages p
        JOIN orbit.sources s ON s.id = p.source_id AND s.user_id = p.user_id
        WHERE p.user_id = orbit.current_user_id()
-         AND s.import_id = $1::uuid
-         AND s.id = $2::uuid
+         AND s.import_id = $1::uuid AND s.id = $2::uuid
          AND p.id = ANY($3::uuid[])
        ORDER BY (p.locator->>'start')::integer ASC`,
       [input.importId, input.sourceId, input.passageIds],
     );
-    if (passages.rowCount !== input.passageIds.length) {
-      throw new Error("SOURCE_PASSAGE_MISMATCH");
-    }
+    if (passages.rowCount !== input.passageIds.length) throw new Error("SOURCE_PASSAGE_MISMATCH");
 
-    const estimatedInputTokens = passages.rows.reduce((sum, passage) => sum + Buffer.byteLength(passage.text_excerpt, "utf8"), 0) + 2_000;
+    const estimatedInputTokens = passages.rows.reduce(
+      (sum, passage) => sum + Buffer.byteLength(passage.text_excerpt, "utf8"), 0,
+    ) + 2_000;
     await db.query("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))", [input.userId]);
-
     const usage = await db.query<{ request_count: number; input_tokens: number }>(
-      `SELECT count(*)::integer AS request_count,
-              coalesce(sum(input_tokens), 0)::integer AS input_tokens
-       FROM orbit.ai_usage
-       WHERE user_id = orbit.current_user_id()
+      `SELECT count(*)::integer AS request_count, coalesce(sum(input_tokens), 0)::integer AS input_tokens
+       FROM orbit.ai_usage WHERE user_id = orbit.current_user_id()
          AND created_at >= date_trunc('day', now())`,
     );
-
-    if (
-      usage.rows[0].request_count >= env.AI_MAX_DAILY_REQUESTS ||
-      usage.rows[0].input_tokens + estimatedInputTokens > env.AI_MAX_DAILY_INPUT_TOKENS
-    ) {
+    if (usage.rows[0].request_count >= env.AI_MAX_DAILY_REQUESTS ||
+        usage.rows[0].input_tokens + estimatedInputTokens > env.AI_MAX_DAILY_INPUT_TOKENS) {
       await db.query(
         `INSERT INTO orbit.ai_usage
            (user_id, processing_attempt_id, provider_key, model_key, outcome, input_tokens, output_tokens)
@@ -450,14 +449,13 @@ async function prepareAttempt(input: ProcessInput): Promise<
         [env.AI_MODEL ?? "unconfigured", input.attemptId],
       );
       await db.query(
-        `UPDATE orbit.processing_attempts
-         SET status = 'failed', error_code = 'AI_DAILY_LIMIT', updated_at = now()
-         WHERE id = $1::uuid`,
-        [input.attemptId],
+        `UPDATE orbit.processing_attempts SET status = 'failed', claim_token = NULL,
+          error_code = 'AI_DAILY_LIMIT', updated_at = now()
+         WHERE id = $1::uuid AND status = 'running' AND claim_token = $2::uuid`,
+        [input.attemptId, input.claimToken],
       );
       await db.query(
-        `UPDATE orbit.imports
-         SET status = 'failed', error_code = 'AI_DAILY_LIMIT', updated_at = now()
+        `UPDATE orbit.imports SET status = 'failed', error_code = 'AI_DAILY_LIMIT', updated_at = now()
          WHERE id = $1::uuid`,
         [input.importId],
       );
@@ -470,11 +468,8 @@ async function prepareAttempt(input: ProcessInput): Promise<
       "WHERE singleton = true AND usage_day < current_date",
     );
     const globalUsage = await db.query<{
-      usage_day: string;
-      request_count: number;
-      input_tokens: number;
-      estimated_cost_microusd: string;
-      circuit_open: boolean;
+      usage_day: string; request_count: number; input_tokens: number;
+      estimated_cost_microusd: string; circuit_open: boolean;
     }>(
       "SELECT usage_day::text AS usage_day, request_count::integer AS request_count, " +
       "input_tokens::integer AS input_tokens, estimated_cost_microusd::text AS estimated_cost_microusd, circuit_open " +
@@ -489,9 +484,7 @@ async function prepareAttempt(input: ProcessInput): Promise<
       BigInt(globalUsage.rows[0].estimated_cost_microusd) + estimatedCostMicroUsd >
         BigInt(env.AI_GLOBAL_MAX_DAILY_COST_MICROUSD ?? 0);
     if (globalUsage.rows[0].circuit_open || globalLimitReached) {
-      const errorCode = globalUsage.rows[0].circuit_open
-        ? "AI_GLOBAL_CIRCUIT_OPEN"
-        : "AI_GLOBAL_DAILY_LIMIT";
+      const errorCode = globalUsage.rows[0].circuit_open ? "AI_GLOBAL_CIRCUIT_OPEN" : "AI_GLOBAL_DAILY_LIMIT";
       await db.query(
         "INSERT INTO orbit.ai_usage " +
         "(user_id, processing_attempt_id, provider_key, model_key, outcome, input_tokens, output_tokens, estimated_cost_microusd) " +
@@ -499,8 +492,9 @@ async function prepareAttempt(input: ProcessInput): Promise<
         [env.AI_MODEL ?? "unconfigured", input.attemptId],
       );
       await db.query(
-        "UPDATE orbit.processing_attempts SET status = 'failed', error_code = $2, updated_at = now() WHERE id = $1::uuid",
-        [input.attemptId, errorCode],
+        "UPDATE orbit.processing_attempts SET status = 'failed', claim_token = NULL, error_code = $2, updated_at = now() " +
+        "WHERE id = $1::uuid AND status = 'running' AND claim_token = $3::uuid",
+        [input.attemptId, errorCode, input.claimToken],
       );
       await db.query(
         "UPDATE orbit.imports SET status = 'failed', error_code = $2, updated_at = now() WHERE id = $1::uuid",
@@ -510,13 +504,10 @@ async function prepareAttempt(input: ProcessInput): Promise<
     }
 
     await db.query(
-      "UPDATE orbit.ai_global_usage " +
-      "SET request_count = request_count + 1, input_tokens = input_tokens + $1, " +
-      "estimated_cost_microusd = estimated_cost_microusd + $2::bigint, updated_at = now() " +
-      "WHERE singleton = true",
+      "UPDATE orbit.ai_global_usage SET request_count = request_count + 1, input_tokens = input_tokens + $1, " +
+      "estimated_cost_microusd = estimated_cost_microusd + $2::bigint, updated_at = now() WHERE singleton = true",
       [estimatedInputTokens, estimatedCostMicroUsd.toString()],
     );
-
     const reservation = await db.query<{ id: string }>(
       `INSERT INTO orbit.ai_usage
          (user_id, processing_attempt_id, provider_key, model_key, input_tokens, output_tokens, estimated_cost_microusd, outcome)
@@ -524,22 +515,20 @@ async function prepareAttempt(input: ProcessInput): Promise<
        RETURNING id`,
       [input.attemptId, env.AI_MODEL ?? "unconfigured", estimatedInputTokens, estimatedCostMicroUsd.toString()],
     );
-
     await db.query(
-      `UPDATE orbit.processing_attempts
-       SET status = 'running', attempt_count = attempt_count + 1,
-           error_code = NULL, updated_at = now()
-       WHERE id = $1::uuid`,
-      [input.attemptId],
+      "UPDATE orbit.processing_attempts SET error_code = NULL, updated_at = now() " +
+      "WHERE id = $1::uuid AND status = 'running' AND claim_token = $2::uuid",
+      [input.attemptId, input.claimToken],
     );
     await db.query(
-      `UPDATE orbit.imports
-       SET status = 'processing', error_code = NULL, updated_at = now()
-       WHERE id = $1::uuid`,
+      `UPDATE orbit.imports SET status = 'processing', error_code = NULL, updated_at = now() WHERE id = $1::uuid`,
       [input.importId],
     );
-
-    return { kind: "ready" as const, passages: passages.rows, estimatedInputTokens, usageId: reservation.rows[0].id, reservationDay: globalUsage.rows[0].usage_day, estimatedCostMicroUsd: estimatedCostMicroUsd.toString() };
+    return {
+      kind: "ready" as const, passages: passages.rows, estimatedInputTokens,
+      usageId: reservation.rows[0].id, reservationDay: globalUsage.rows[0].usage_day,
+      estimatedCostMicroUsd: estimatedCostMicroUsd.toString(),
+    };
   }, { ensureOwner: false });
 }
 
@@ -549,28 +538,33 @@ async function markFailure(input: ProcessInput, errorCode: string, usageId: stri
       "UPDATE orbit.ai_usage SET outcome = 'failed' WHERE id = $1::uuid AND user_id = orbit.current_user_id()",
       [usageId],
     );
-    await db.query(
-      "UPDATE orbit.processing_attempts SET status = 'failed', error_code = $2, updated_at = now() WHERE id = $1::uuid AND status <> 'cancelled'",
-      [input.attemptId, errorCode],
+    const failed = await db.query(
+      "UPDATE orbit.processing_attempts SET status = 'failed', claim_token = NULL, error_code = $2, updated_at = now() " +
+      "WHERE id = $1::uuid AND status = 'running' AND claim_token = $3::uuid RETURNING id",
+      [input.attemptId, errorCode, input.claimToken],
     );
-    await db.query(
-      "UPDATE orbit.imports SET status = 'failed', error_code = $2, updated_at = now() WHERE id = $1::uuid",
-      [input.importId, errorCode],
-    );
+    if (failed.rowCount === 1) {
+      await db.query(
+        "UPDATE orbit.imports SET status = 'failed', error_code = $2, updated_at = now() WHERE id = $1::uuid",
+        [input.importId, errorCode],
+      );
+    }
   }, { ensureOwner: false });
 }
 
 async function markUnavailable(input: ProcessInput): Promise<void> {
   await withUser(workerPool, input.userId, async (db) => {
-    await db.query(
-      "UPDATE orbit.processing_attempts SET status = 'failed', error_code = 'AI_NOT_CONFIGURED', updated_at = now() " +
-      "WHERE id = $1::uuid AND status <> 'cancelled'",
-      [input.attemptId],
+    const failed = await db.query(
+      "UPDATE orbit.processing_attempts SET status = 'failed', claim_token = NULL, error_code = 'AI_NOT_CONFIGURED', updated_at = now() " +
+      "WHERE id = $1::uuid AND status = 'running' AND claim_token = $2::uuid RETURNING id",
+      [input.attemptId, input.claimToken],
     );
-    await db.query(
-      "UPDATE orbit.imports SET status = 'failed', error_code = 'AI_NOT_CONFIGURED', updated_at = now() WHERE id = $1::uuid",
-      [input.importId],
-    );
+    if (failed.rowCount === 1) {
+      await db.query(
+        "UPDATE orbit.imports SET status = 'failed', error_code = 'AI_NOT_CONFIGURED', updated_at = now() WHERE id = $1::uuid",
+        [input.importId],
+      );
+    }
   }, { ensureOwner: false });
 }
 
@@ -588,32 +582,34 @@ async function releaseUnsentReservation(
       [usageId],
     );
     await db.query(
-      "UPDATE orbit.ai_global_usage " +
-      "SET request_count = GREATEST(0, request_count - 1), " +
+      "UPDATE orbit.ai_global_usage SET request_count = GREATEST(0, request_count - 1), " +
       "input_tokens = GREATEST(0, input_tokens - $1), " +
       "estimated_cost_microusd = GREATEST(0, estimated_cost_microusd - $2::bigint), updated_at = now() " +
       "WHERE singleton = true AND usage_day = $3::date",
       [estimatedInputTokens, estimatedCostMicroUsd, reservationDay],
     );
     await db.query(
-      "UPDATE orbit.processing_attempts SET status = 'cancelled', error_code = 'SOURCE_OR_CONSENT_REVOKED', updated_at = now() " +
-      "WHERE id = $1::uuid AND status <> 'cancelled'",
-      [input.attemptId],
+      "UPDATE orbit.processing_attempts SET status = 'cancelled', claim_token = NULL, " +
+      "error_code = 'SOURCE_OR_CONSENT_REVOKED', updated_at = now() " +
+      "WHERE id = $1::uuid AND status = 'running' AND claim_token = $2::uuid",
+      [input.attemptId, input.claimToken],
     );
   }, { ensureOwner: false });
 }
 
 async function markParseFailure(input: ProcessInput, errorCode: string): Promise<void> {
   await withUser(workerPool, input.userId, async (db) => {
-    await db.query(
-      "UPDATE orbit.processing_attempts SET status = 'failed', error_code = $2, updated_at = now() " +
-      "WHERE id = $1::uuid AND status <> 'cancelled'",
-      [input.attemptId, errorCode],
+    const failed = await db.query(
+      "UPDATE orbit.processing_attempts SET status = 'failed', claim_token = NULL, error_code = $2, updated_at = now() " +
+      "WHERE id = $1::uuid AND status = 'running' AND claim_token = $3::uuid RETURNING id",
+      [input.attemptId, errorCode, input.claimToken],
     );
-    await db.query(
-      "UPDATE orbit.imports SET status = 'failed', error_code = $2, updated_at = now() WHERE id = $1::uuid",
-      [input.importId, errorCode],
-    );
+    if (failed.rowCount === 1) {
+      await db.query(
+        "UPDATE orbit.imports SET status = 'failed', error_code = $2, updated_at = now() WHERE id = $1::uuid",
+        [input.importId, errorCode],
+      );
+    }
   }, { ensureOwner: false });
 }
 
@@ -629,11 +625,12 @@ async function persistCandidates(
   const actualCostMicroUsd = estimateCostMicroUsd(usage.inputTokens, usage.outputTokens).toString();
 
   return withUser(workerPool, input.userId, async (db) => {
-    const attempt = await db.query<{ status: string }>(
-      "SELECT status FROM orbit.processing_attempts WHERE id = $1::uuid AND import_id = $2::uuid FOR UPDATE",
+    const attempt = await db.query<{ status: string; claim_token: string | null }>(
+      "SELECT status, claim_token FROM orbit.processing_attempts WHERE id = $1::uuid AND import_id = $2::uuid FOR UPDATE",
       [input.attemptId, input.importId],
     );
-    if (attempt.rowCount !== 1 || attempt.rows[0].status !== "running") {
+    if (attempt.rowCount !== 1 || attempt.rows[0].status !== "running" ||
+        attempt.rows[0].claim_token !== input.claimToken) {
       await db.query(
         "UPDATE orbit.ai_usage SET input_tokens = $2, output_tokens = $3, outcome = 'failed', estimated_cost_microusd = $4::bigint WHERE id = $1::uuid",
         [usageId, usage.inputTokens, usage.outputTokens, actualCostMicroUsd],
@@ -670,8 +667,9 @@ async function persistCandidates(
         [usage.inputTokens, estimatedInputTokens, usage.outputTokens, actualCostMicroUsd, estimatedCostMicroUsd, reservationDay],
       );
       await db.query(
-        "UPDATE orbit.processing_attempts SET status = 'cancelled', error_code = 'SOURCE_DELETED', updated_at = now() WHERE id = $1::uuid",
-        [input.attemptId],
+        "UPDATE orbit.processing_attempts SET status = 'cancelled', claim_token = NULL, error_code = 'SOURCE_DELETED', updated_at = now() " +
+        "WHERE id = $1::uuid AND status = 'running' AND claim_token = $2::uuid",
+        [input.attemptId, input.claimToken],
       );
       return false;
     }
@@ -733,8 +731,9 @@ async function persistCandidates(
     );
 
     await db.query(
-      "UPDATE orbit.processing_attempts SET status = 'completed', error_code = NULL, updated_at = now() WHERE id = $1::uuid",
-      [input.attemptId],
+      "UPDATE orbit.processing_attempts SET status = 'completed', claim_token = NULL, error_code = NULL, updated_at = now() " +
+      "WHERE id = $1::uuid AND status = 'running' AND claim_token = $2::uuid",
+      [input.attemptId, input.claimToken],
     );
 
     const incomplete = await db.query<{ count: number }>(
@@ -755,7 +754,9 @@ async function handleJob(rawData: unknown): Promise<void> {
   const parsed = jobSchema.safeParse(rawData);
   if (!parsed.success) throw new Error("INVALID_EXTRACTION_JOB");
 
-  const input = await readTrustedAttempt(parsed.data);
+  const unclaimedInput = await readTrustedAttempt(parsed.data);
+  if (!unclaimedInput) return;
+  const input = await claimAttempt(unclaimedInput);
   if (!input) return;
 
   if (!extractor) {
@@ -785,10 +786,10 @@ async function handleJob(rawData: unknown): Promise<void> {
         "SELECT 1 FROM orbit.processing_attempts a " +
         "JOIN orbit.ai_processing_consents c ON c.user_id = a.user_id " +
         "AND c.consent_version = 'ai-processing-v1' " +
-        "WHERE a.id = $1::uuid AND a.status = 'running' AND c.revoked_at IS NULL " +
+        "WHERE a.id = $1::uuid AND a.status = 'running' AND a.claim_token = $2::uuid AND c.revoked_at IS NULL " +
         "AND NOT EXISTS (SELECT 1 FROM orbit.ai_global_usage WHERE singleton = true AND circuit_open = true) " +
         "LIMIT 1",
-        [preparedInput.attemptId],
+        [preparedInput.attemptId, preparedInput.claimToken],
       );
       return result.rowCount === 1;
     }, { ensureOwner: false });
@@ -985,7 +986,7 @@ async function recoverSourcePurgeJobs(): Promise<void> {
 
 async function recoverQueuedAttempts(): Promise<void> {
   const pending = await workerPool.query<AttemptRecord>(
-    `SELECT id, user_id, import_id, extractor_version, status, payload,
+`SELECT id, user_id, import_id, extractor_version, status, payload, claim_token,
             updated_at::text AS updated_at
      FROM orbit.processing_attempts
      WHERE status = 'queued'
@@ -1007,13 +1008,14 @@ async function recoverQueuedAttempts(): Promise<void> {
       await withUser(workerPool, attempt.user_id, async (db) => {
         const failed = await db.query(
           `UPDATE orbit.processing_attempts
-           SET status = 'failed', error_code = 'INVALID_ATTEMPT_PAYLOAD', updated_at = now()
+           SET status = 'failed', claim_token = NULL, error_code = 'INVALID_ATTEMPT_PAYLOAD', updated_at = now()
            WHERE id = $1::uuid
              AND status = $2
              AND updated_at = $3::timestamptz
+             AND claim_token IS NOT DISTINCT FROM $4::uuid
              AND (status = 'queued' OR (status = 'running' AND updated_at < now() - interval '15 minutes'))
            RETURNING id`,
-          [attempt.id, attempt.status, observedUpdatedAt],
+          [attempt.id, attempt.status, observedUpdatedAt, attempt.claim_token ?? null],
         );
         if (failed.rowCount === 1) {
           await db.query(
@@ -1033,13 +1035,14 @@ async function recoverQueuedAttempts(): Promise<void> {
     const canRequeue = await withUser(workerPool, attempt.user_id, async (db) => {
       const result = await db.query(
         `UPDATE orbit.processing_attempts
-         SET status = 'queued', updated_at = now()
+         SET status = 'queued', claim_token = NULL, error_code = NULL, updated_at = now()
          WHERE id = $1::uuid
            AND status = $2
            AND updated_at = $3::timestamptz
+           AND claim_token IS NOT DISTINCT FROM $4::uuid
            AND (status = 'queued' OR (status = 'running' AND updated_at < now() - interval '15 minutes'))
          RETURNING id`,
-        [attempt.id, attempt.status, observedUpdatedAt],
+        [attempt.id, attempt.status, observedUpdatedAt, attempt.claim_token ?? null],
       );
       return result.rowCount === 1;
     }, { ensureOwner: false });
