@@ -159,7 +159,7 @@ Database tests require migrations and restricted role grants to have been applie
 
 ## 10. Verification status and release gates
 
-The latest completed branch-head verification is **ORBIT CI #667**, completed on 31 December 2026 for commit `d51f8799335c7228b3b146f3b53e97bb8bd4befb` ([run](https://github.com/FulusBuild/Orbit/actions/runs/52987859478)). Its `verify` job passed Terraform initialization/validation, database migrations/RLS/grants, private-storage and deletion-ledger tests including KMS request assertions, API/worker/web builds, parser sandbox checks and account-lifecycle E2E. ORBIT CI #579 remains the first-use API-journey verification record.
+The latest complete branch-head verification is **ORBIT CI #675**, completed on 31 December 2026 for commit `7c5439707e205ba29ddcd612054d89f997e69ec2` ([run](https://github.com/FulusBuild/Orbit/actions/runs/53007605117)). All 41 workflow steps passed, including Terraform validation, migration 020 and database security checks, storage and worker tests, API/worker/web builds, parser sandbox checks and account-lifecycle E2E. ORBIT CI #579 remains the first-use API-journey verification record.
 
 The result is evidence about disposable CI resources only. It does not prove that a separately deployed database has identical roles, memberships, ownership, grants, RLS policies or login attributes. Run the read-only security inventory against each deployment before accepting user data or enabling hosted AI. CI does not provision AWS resources, prove live cross-account IAM/KMS access, validate Object Lock behavior, restore a pre-deletion backup or conduct human usability research.
 
