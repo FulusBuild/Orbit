@@ -14,6 +14,10 @@ output "restore_data_bucket_name" {
   value = module.restore_data.bucket_name
 }
 
+output "restore_data_bucket_arn" {
+  value = module.restore_data.bucket_arn
+}
+
 output "restore_data_bucket_region" {
   value = var.aws_region
 }
