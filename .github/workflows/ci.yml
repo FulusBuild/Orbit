@@ -135,6 +135,9 @@ jobs:
       - name: Build API
         run: npm run build:api
 
+      - name: Test API upload validation
+        run: npm run test:api
+
       - name: Test auth journeys, memory routes and tenant isolation end to end
         env:
           NODE_ENV: test

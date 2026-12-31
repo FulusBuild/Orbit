@@ -22,7 +22,8 @@
     "queue:smoke": "tsx scripts/check-queue-runtime.ts",
     "build:storage": "npm run build --workspace @orbit/storage",
     "test:storage": "npm run test --workspace @orbit/storage",
-    "test:worker": "npm run test --workspace @orbit/worker"
+    "test:worker": "npm run test --workspace @orbit/worker",
+    "test:api": "npm run test --workspace @orbit/api"
   },
   "engines": {
     "node": ">=22.16.0",

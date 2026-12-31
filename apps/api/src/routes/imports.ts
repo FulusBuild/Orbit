@@ -8,6 +8,7 @@ import { auth } from "../auth.js";
 import { appPool } from "../database.js";
 import { aiConfigured, env } from "../env.js";
 import { enqueueExtraction, enqueueSourcePurge, type ExtractionJob } from "../queue.js";
+import { validateUploadFile } from "../upload-validation.js";
 
 const CONSENT_VERSION = "ai-processing-v1";
 const EXTRACTOR_VERSION = "hosted-extraction-v1";
@@ -131,39 +132,22 @@ export async function registerImportRoutes(app: FastifyInstance): Promise<void> 
     if (!part) return reply.code(400).send({ error: "Choose a file to import." });
     if (part.fieldname !== "file") return reply.code(400).send({ error: "Upload the document using the file field." });
 
-    const originalName = (part.filename || "Imported file").split(/[\\/]/u).pop() ?? "Imported file";
-    const extension = originalName.split(".").pop()?.toLowerCase() ?? "";
-    const allowedExtensions = ["txt", "md", "pdf", "docx", "json"] as const;
-    if (!allowedExtensions.includes(extension as (typeof allowedExtensions)[number])) {
-      return reply.code(415).send({ error: "ORBIT supports TXT, Markdown, PDF, DOCX and JSON conversation files." });
-    }
-
     let fileBytes: Buffer;
     try {
       fileBytes = await part.toBuffer();
     } catch {
       return reply.code(413).send({ error: "This file is too large. Choose a file under the upload limit." });
     }
-    if (fileBytes.length === 0) return reply.code(400).send({ error: "This file is empty." });
 
-    try {
-      if (extension === "pdf" && fileBytes.subarray(0, 5).toString("ascii") !== "%PDF-") {
-        return reply.code(415).send({ error: "This file does not appear to be a valid PDF." });
-      }
-      if (extension === "docx" && fileBytes.subarray(0, 4).toString("hex") !== "504b0304") {
-        return reply.code(415).send({ error: "This file does not appear to be a valid DOCX document." });
-      }
-      if (extension === "txt" || extension === "md" || extension === "json") {
-        const decoded = new TextDecoder("utf-8", { fatal: true }).decode(fileBytes);
-        if (decoded.includes("\u0000")) {
-          return reply.code(415).send({ error: "This text file contains unsupported binary data." });
-        }
-      }
-    } catch {
-      return reply.code(415).send({ error: "This file is not valid UTF-8 text." });
+    const validation = validateUploadFile({
+      filename: part.filename || "Imported file",
+      bytes: fileBytes,
+      maxBytes: env.IMPORT_MAX_FILE_BYTES,
+    });
+    if (!validation.ok) {
+      return reply.code(validation.status).send({ error: validation.error });
     }
-
-    const title = originalName.replace(/[\u0000-\u001f\u007f]/gu, "").slice(0, 160) || "Imported file";
+    const { extension, title, mimeType } = validation;
     const sourceId = randomUUID();
     const importIdempotencyHash = createHash("sha256")
       .update("orbit-file-import:v1\n", "utf8")
@@ -211,13 +195,7 @@ export async function registerImportRoutes(app: FastifyInstance): Promise<void> 
               sourceId,
               inserted.rows[0].id,
               title,
-              ({
-                txt: "text/plain",
-                md: "text/markdown",
-                pdf: "application/pdf",
-                docx: "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
-                json: "application/json",
-              } as const)[extension as "txt" | "md" | "pdf" | "docx" | "json"],
+              mimeType,
               storageKey,
               contentHash,
             ],
