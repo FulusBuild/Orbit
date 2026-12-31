@@ -204,6 +204,21 @@ async function startAiProviderStub(apiKey) {
     request.response.end(body);
   }
 
+  function respondStatus(request, status) {
+    if (!request || request.responded || request.response.destroyed || request.response.writableEnded) {
+      throw new Error("AI_STUB_RESPONSE_NOT_PENDING");
+    }
+    if (!Number.isInteger(status) || status < 400 || status > 599) {
+      throw new Error("AI_STUB_STATUS_INVALID");
+    }
+    request.responded = true;
+    request.response.writeHead(status, {
+      "Content-Length": "0",
+      "Cache-Control": "no-store",
+    });
+    request.response.end();
+  }
+
   async function close() {
     for (const item of requests) {
       if (!item.responded && !item.response.destroyed && !item.response.writableEnded) {
@@ -218,6 +233,7 @@ async function startAiProviderStub(apiKey) {
     baseUrl: `http://127.0.0.1:${address.port}/v1/`,
     waitForPassage,
     respond,
+    respondStatus,
     close,
   };
 }
@@ -1218,6 +1234,78 @@ try {
   assert.equal(activeCandidateCount, 1, "The recovered worker did not persist exactly one candidate.");
   await stopChild(worker2);
   worker2 = null;
+
+  // A transient hosted-provider failure must reach pg-boss, be retried with
+  // the same durable attempt, and complete without duplicating the memory.
+  const retryMarker = `ORBIT E2E provider retry source ${id}: keep the selected archive preferences.`;
+  const retryImport = await apiRequest("/v1/imports/text", {
+    body: { title: "Provider retry", text: retryMarker, confirmAiProcessing: true },
+    cookie: secondLogin.cookie,
+    headers: { "Idempotency-Key": `orbit-provider-retry-${id}` },
+  });
+  assert.equal(retryImport.status, 202, "Could not create the provider-retry import.");
+  const retryImportId = retryImport.json?.import?.id;
+  assert.ok(typeof retryImportId === "string", "Provider-retry import returned no import ID.");
+  const retryAttemptId = runPsql(
+    `SELECT id FROM orbit.processing_attempts WHERE import_id = ${sqlLiteral(retryImportId)} LIMIT 1`,
+  );
+  assert.ok(retryAttemptId, "Provider-retry import did not create a processing attempt.");
+
+  const firstRetryRequest = await aiProvider.waitForPassage(retryMarker);
+  const firstRetryState = runPsql(
+    `SELECT status || ':' || attempt_count::text
+     FROM orbit.processing_attempts WHERE id = ${sqlLiteral(retryAttemptId)}`,
+  );
+  assert.equal(firstRetryState, "running:1", "Initial provider failure did not start from the first attempt.");
+  const failedAt = Date.now();
+  aiProvider.respondStatus(firstRetryRequest.request, 503);
+
+  // API enqueue uses retryLimit=4, retryDelay=30 seconds and retryBackoff=true.
+  // Allow a generous bound for scheduler and shared-runner load.
+  const secondRetryRequest = await aiProvider.waitForPassage(
+    retryMarker,
+    firstRetryRequest.index + 1,
+    120_000,
+  );
+  const retryElapsedMs = Date.now() - failedAt;
+  const secondRetryState = runPsql(
+    `SELECT status || ':' || attempt_count::text || ':' || coalesce(claim_token::text, '')
+     FROM orbit.processing_attempts WHERE id = ${sqlLiteral(retryAttemptId)}`,
+  );
+  assert.match(
+    secondRetryState,
+    /^running:2:[0-9a-f-]{36}$/u,
+    "The queue retry did not reclaim the failed attempt with a fresh claim token.",
+  );
+  assert.ok(retryElapsedMs >= 1_000, "The provider failure was retried without a scheduled delay.");
+
+  const retriedCandidateContent = `ORBIT E2E retried candidate ${id}: keep the selected archive preferences.`;
+  aiProvider.respond(secondRetryRequest.request, retriedCandidateContent);
+  const retryCompletionDeadline = Date.now() + 20_000;
+  let retriedState = "";
+  while (Date.now() < retryCompletionDeadline) {
+    retriedState = runPsql(
+      `SELECT status || ':' || attempt_count::text || ':' || coalesce(claim_token::text, '')
+       FROM orbit.processing_attempts WHERE id = ${sqlLiteral(retryAttemptId)}`,
+    );
+    if (retriedState === "completed:2:") break;
+    await delay(100);
+  }
+  assert.equal(retriedState, "completed:2:", "The retried provider request did not complete the durable attempt.");
+
+  const retryUsageOutcomes = runPsql(
+    `SELECT count(*) FILTER (WHERE outcome = 'failed')::text || ':' ||
+            count(*) FILTER (WHERE outcome = 'succeeded')::text
+     FROM orbit.ai_usage WHERE processing_attempt_id = ${sqlLiteral(retryAttemptId)}`,
+  );
+  assert.equal(retryUsageOutcomes, "1:1", "Provider retry did not record one failed reservation and one successful retry.");
+  const retriedCandidateCount = Number(runPsql(
+    `SELECT count(*) FROM orbit.memories
+     WHERE user_id = ${sqlLiteral(secondMe.json.user.id)}
+       AND content = ${sqlLiteral(retriedCandidateContent)}
+       AND status = 'candidate'`,
+  ));
+  assert.equal(retriedCandidateCount, 1, "The provider retry did not persist exactly one candidate.");
 
   // Confirmed-only export generation, request idempotency, private downloads
   // and asynchronous file deletion are exercised with the real worker.
