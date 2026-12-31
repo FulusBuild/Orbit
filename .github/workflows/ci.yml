@@ -149,9 +149,7 @@ jobs:
           PARSER_SANDBOX_AUTH_TOKEN: orbit-ci-parser-token-0123456789abcdef0123456789abcdef
         run: |
           docker network create --internal orbit-parser-ci
-          docker run -d --name orbit-parser-ci --network orbit-parser-ci -p 127.0.0.1:8787:8080 --read-only --tmpfs /tmp:rw,noexec,nosuid,nodev,size=32m --memory=384m --memory-swap=384m --cpus=1 --pids-limit=32 --cap-drop=ALL --security-opt=no-new-privileges:true --user 65532:65532 --env NODE_ENV=production --env PARSER_SANDBOX_AUTH_TOKEN="$PARSER_SANDBOX_AUTH_TOKEN" orbit-parser-sandbox-ci
-          echo "PARSER_SANDBOX_URL=http://127.0.0.1:8787" >> "$GITHUB_ENV"
-          echo "PARSER_SANDBOX_AUTH_TOKEN=$PARSER_SANDBOX_AUTH_TOKEN" >> "$GITHUB_ENV"
+          docker run -d --name orbit-parser-ci --network orbit-parser-ci --read-only --tmpfs /tmp:rw,noexec,nosuid,nodev,size=32m --memory=384m --memory-swap=384m --cpus=1 --pids-limit=32 --cap-drop=ALL --security-opt=no-new-privileges:true --user 65532:65532 --env NODE_ENV=production --env PARSER_SANDBOX_AUTH_TOKEN="$PARSER_SANDBOX_AUTH_TOKEN" orbit-parser-sandbox-ci
           echo "PARSER_SANDBOX_CONTAINER=orbit-parser-ci" >> "$GITHUB_ENV"
           echo "PARSER_SANDBOX_NETWORK=orbit-parser-ci" >> "$GITHUB_ENV"
 
