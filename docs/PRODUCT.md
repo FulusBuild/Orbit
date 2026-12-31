@@ -20,7 +20,7 @@ This vision requires portable data representation, stable integration contracts,
 
 The analogy describes portability and user control; it does not mean ORBIT is literally a removable storage device or that every application can connect without integration work.
 
-**V1 boundary:** the current V1 builds the trusted context store and its management lifecycle. It does not yet implement third-party application connectors, OAuth authorization, MCP, a public integration API or live context synchronisation. Existing Markdown and JSON exports provide basic portability, but are not the final integration experience.
+**V1 boundary:** the current V1 builds the trusted context store and its management lifecycle. Its JSON export now follows the versioned, application-neutral Portable Context Format V1; Markdown remains a human-readable export. Both are user-triggered snapshots, not live connections. V1 does not implement third-party application connectors, OAuth authorization, MCP, a public integration API, portable-context import or live context synchronisation.
 
 ## The core experience
 
