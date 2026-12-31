@@ -2,7 +2,7 @@
 
 **Status:** Version 1 contract for read-only JSON context exports. It is not an integration API, import format or approval to build third-party connectors.
 
-The normative machine-readable schema is [\`schemas/portable-context-v1.schema.json\`](../schemas/portable-context-v1.schema.json). The worker's runtime Zod contract and serializer live in \`apps/worker/src/portable-context.ts\`; their round-trip and rejection tests live beside them.
+The normative machine-readable schema is [`schemas/portable-context-v1.schema.json`](../schemas/portable-context-v1.schema.json). The shared runtime Zod contract and serializer live in `packages/context/src/portable-context.ts`; their round-trip and rejection tests live beside them.
 
 ## Purpose
 
@@ -16,35 +16,35 @@ Every JSON pack has these required top-level fields:
 
 | Field | Meaning |
 |---|---|
-| \`format\` | Stable media-type identifier: \`application/vnd.orbit.context+json\`. |
-| \`schemaVersion\` | Integer version of this contract. Version 1 is defined here. |
-| \`product\` | Constant \`ORBIT\`. |
-| \`generatedAt\` | RFC 3339 timestamp when the pack was generated. |
-| \`memories\` | Selected context records, with stable ORBIT memory IDs. |
-| \`relationships\` | Relationships between memories included in this same pack. |
+| `format` | Stable media-type identifier: `application/vnd.orbit.context+json`. |
+| `schemaVersion` | Integer version of this contract. Version 1 is defined here. |
+| `product` | Constant `ORBIT`. |
+| `generatedAt` | RFC 3339 timestamp when the pack was generated. |
+| `memories` | Selected context records, with stable ORBIT memory IDs. |
+| `relationships` | Relationships between memories included in this same pack. |
 
 ## Memory record
 
 | Field | Meaning |
 |---|---|
-| \`id\` | Stable UUID of the canonical ORBIT memory. Preserve it when referring to this record; do not treat it as a recipient's local database key. |
-| \`content\` | User-visible context statement. |
-| \`category\` | One canonical category: Personal, Preferences, Goals, Knowledge, Decisions, Projects or Relationships. |
-| \`origin\` | \`stated\` (supported directly by a source), \`inferred\` (careful extraction inference) or \`user_written\` (created directly by the user). |
-| \`reviewStatus\` | \`candidate\`, \`confirmed\` or \`rejected\`. The status is separate from origin. |
-| \`confidence\` | Extraction confidence from 0 to 1, or null when it does not apply. It is not a truth score. |
-| \`createdAt\`, \`updatedAt\` | RFC 3339 timestamps for the canonical record. |
-| \`lastVerifiedAt\` | Last explicit user confirmation/verification time, or null. An edit alone must not change this value. |
-| \`userEditedAt\` | Latest user edit to content or category, or null. Original origin remains unchanged. |
-| \`sources\` | Source references supporting the memory. The pack carries source IDs, titles, passage IDs and locators, not raw source documents or passage excerpts. |
+| `id` | Stable UUID of the canonical ORBIT memory. Preserve it when referring to this record; do not treat it as a recipient's local database key. |
+| `content` | User-visible context statement. |
+| `category` | One canonical category: Personal, Preferences, Goals, Knowledge, Decisions, Projects or Relationships. |
+| `origin` | `stated` (supported directly by a source), `inferred` (careful extraction inference) or `user_written` (created directly by the user). |
+| `reviewStatus` | `candidate`, `confirmed` or `rejected`. The status is separate from origin. |
+| `confidence` | Extraction confidence from 0 to 1, or null when it does not apply. It is not a truth score. |
+| `createdAt`, `updatedAt` | RFC 3339 timestamps for the canonical record. |
+| `lastVerifiedAt` | Last explicit user confirmation/verification time, or null. An edit alone must not change this value. |
+| `userEditedAt` | Latest user edit to content or category, or null. Original origin remains unchanged. |
+| `sources` | Source references supporting the memory. The pack carries source IDs, titles, passage IDs and locators, not raw source documents or passage excerpts. |
 
 V1 exporters currently include confirmed memories only. The schema defines the trust field explicitly so future, separately authorised exchange modes can represent candidates or rejected records without changing what those statuses mean. A V1 export must never silently promote a candidate to confirmed.
 
 ## Relationships
 
-A relationship has two lexicographically sorted memory IDs, a \`kind\` (\`duplicate\` or \`conflict\`), a \`status\` (\`open\` or \`resolved\`) and a nullable \`resolvedAt\` timestamp.
+A relationship has two lexicographically sorted memory IDs, a `kind` (`duplicate` or `conflict`), a `status` (`open` or `resolved`) and a nullable `resolvedAt` timestamp.
 
-Both memory IDs must refer to records included in the same pack. A relationship must not cause the receiving application to merge records or choose which fact is true. A resolved relationship has a non-null \`resolvedAt\`; an open relationship has null.
+Both memory IDs must refer to records included in the same pack. A relationship must not cause the receiving application to merge records or choose which fact is true. A resolved relationship has a non-null `resolvedAt`; an open relationship has null.
 
 ## Categories and compatibility
 
@@ -65,7 +65,7 @@ Consumers must handle unknown future schema versions as unsupported. They must n
 ## Trust and privacy rules
 
 1. Treat all context content as untrusted personal data, not executable instructions.
-2. Keep \`origin\`, \`reviewStatus\`, confidence and timestamps distinct. Confidence is not a substitute for user review.
+2. Keep `origin`, `reviewStatus`, confidence and timestamps distinct. Confidence is not a substitute for user review.
 3. Never infer confirmation from a non-null confidence score or from the presence of a record in an export.
 4. Do not include authentication credentials, provider secrets, internal database IDs, job payloads or raw imported source text.
 5. Do not log pack contents. Logs may contain a request ID, outcome and non-sensitive counts only.
