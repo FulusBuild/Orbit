@@ -46,17 +46,21 @@ function xmlValue(block, name) {
 
 async function createVersionedBucket(client) {
   expectOk(await client.send("PUT"), "CREATE_BUCKET");
-  const body = Buffer.from(
-    '<?xml version="1.0" encoding="UTF-8"?>' +
-    '<VersioningConfiguration xmlns="http://s3.amazonaws.com/doc/2006-03-01/">' +
-    "<Status>Enabled</Status></VersioningConfiguration>",
-    "utf8",
-  );
-  expectOk(await client.send("PUT", undefined, [["versioning", ""]], body, {
-    "content-type": "application/xml",
-  }), "ENABLE_VERSIONING");
+  try {
+    const body = Buffer.from(
+      '<?xml version="1.0" encoding="UTF-8"?>' +
+      '<VersioningConfiguration xmlns="http://s3.amazonaws.com/doc/2006-03-01/">' +
+      "<Status>Enabled</Status></VersioningConfiguration>",
+      "utf8",
+    );
+    expectOk(await client.send("PUT", undefined, [["versioning", ""]], body, {
+      "content-type": "application/xml",
+    }), "ENABLE_VERSIONING");
+  } catch (error) {
+    await client.send("DELETE").catch(() => undefined);
+    throw error;
+  }
 }
-
 async function removeBucket(client) {
   try {
     const response = await client.send("GET", undefined, [
@@ -149,6 +153,15 @@ async function main() {
     // Simulate historical versions and an S3 delete marker left by an older writer.
     expectOk(await dataClient.send("PUT", key, [], secondBytes), "CREATE_SECOND_VERSION");
     expectOk(await dataClient.send("DELETE", key), "CREATE_DELETE_MARKER");
+    const versionsResponse = await dataClient.send("GET", undefined, [
+      ["versions", ""],
+      ["prefix", ownerId + "/"],
+      ["max-keys", "1000"],
+    ]);
+    expectOk(versionsResponse, "VERIFY_OBJECT_VERSION_HISTORY");
+    const versionXml = await versionsResponse.text();
+    assert.match(versionXml, /<Version>/);
+    assert.match(versionXml, /<DeleteMarker>/);
     assert.equal((await storage.get(otherKey).catch(() => Buffer.alloc(0))).length, 0);
     assert.equal(await storage.putSource({
       userId: otherOwnerId, sourceId: otherSourceId, extension: "txt",
