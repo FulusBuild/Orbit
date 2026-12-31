@@ -14,13 +14,13 @@ data "aws_iam_policy_document" "kms" {
   }
 
   statement {
-    sid    = "AllowLedgerWorkloadsAndRestore"
-    effect = "Allow"
-    actions = [
+    sid       = "AllowLedgerWorkloadsAndRestore"
+    effect    = "Allow"
+    actions   = [
       "kms:Decrypt",
       "kms:Encrypt",
       "kms:GenerateDataKey",
-      "kms:DescribeKey"
+      "kms:DescribeKey",
     ]
     resources = ["*"]
 
@@ -148,11 +148,11 @@ data "aws_iam_policy_document" "bucket" {
   }
 
   statement {
-    sid    = "AllowCrossAccountLedgerWriters"
-    effect = "Allow"
-    actions = [
+    sid       = "AllowCrossAccountLedgerWriters"
+    effect    = "Allow"
+    actions   = [
       "s3:GetObject",
-      "s3:PutObject"
+      "s3:PutObject",
     ]
     resources = ["${aws_s3_bucket.ledger.arn}/ledger/*"]
 
