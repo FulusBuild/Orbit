@@ -582,7 +582,7 @@ server.listen(${aiRelayPort}, "127.0.0.1");
     "node:22-bookworm-slim",
     "sh",
     "-c",
-    `node -e "eval(Buffer.from('${encodedRelay}', 'base64').toString())" & exec node apps/worker/dist/worker.js`,
+    `node --input-type=module -e "import('data:text/javascript;base64,${encodedRelay}')" & exec node apps/worker/dist/worker.js`,
   );
 
   dockerCall(createArgs, 30_000);
