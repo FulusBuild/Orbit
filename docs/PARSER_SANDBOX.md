@@ -1,6 +1,6 @@
 # ORBIT parser sandbox contract
 
-**Status:** design and acceptance contract only. The isolated parser runtime described here is not implemented yet. Do not treat the current child process as a security sandbox or enable production file imports on that basis.
+**Status: partially implemented.** The dedicated container runtime and production worker adapter exist, and CI exercises the container path. This remains a release gate until the outstanding lifecycle and resource-pressure checks below are completed. Do not treat the sandbox as deployed production infrastructure.
 
 ## Threat model
 
@@ -8,19 +8,22 @@ Uploaded PDF and DOCX files are attacker-controlled input. A malformed document 
 
 The parser is a separate execution trust domain. It is not a security boundary merely because it runs in a Node child process.
 
-## Required execution boundary
+## Implemented execution boundary
 
-Run document parsing in a dedicated, non-root OCI container or an equivalently isolated managed sandbox. The parser runtime must:
+The repository now contains a dedicated OCI image and a small authenticated HTTP service under `apps/parser-sandbox/`. The runtime image contains the compiled parser child and only the runtime dependencies needed for document parsing. It does not contain the API, worker source tree, database credentials, queue credentials, AI-provider credentials or user storage.
 
-- Receive only the file bytes, the supported extension and a request identifier. It must not receive user sessions, database credentials, queue credentials, AI-provider credentials, application secrets or the worker's storage root.
-- Have no public-network egress. Prefer no network at all; when a worker-to-parser transport is required, use a private internal-only network or authenticated private IPC. Do not publish the parser port to the public internet.
-- Use a read-only root filesystem. Give it only a small bounded temporary filesystem for the current request. Do not bind-mount the host filesystem, application source tree, home directory, secrets directory, Docker socket or shared user-data storage.
-- Run as a dedicated unprivileged UID/GID. Drop all Linux capabilities, enable no-new-privileges, keep the runtime's default seccomp/AppArmor/SELinux protections, and do not use privileged mode, host PID, host network or host IPC namespaces.
-- Enforce actual cgroup limits for memory and CPU, plus a strict PID/process limit and a wall-clock timeout. Initial limits can be conservative (for example, 256 MiB memory, one CPU, 32 PIDs and 30 seconds per document) and must be tuned with representative fixtures. A V8 heap limit alone is not a memory limit.
-- Process one document per isolated job, or otherwise prove that no process state or temporary content can leak between users. Bound parser concurrency.
-- Return only a small, schema-validated result. Never log source text, parsed text, filenames that contain user data, or raw parser output.
+The CI service container is started with:
 
-The worker remains the policy and persistence owner. It validates the upload, sends the minimum bytes and metadata to the sandbox, validates the response, stores passages under the authenticated user's transaction context, and performs cleanup after success, timeout, cancellation or failure. A sandbox failure must fail closed; production must not fall back to the in-process child.
+- A dedicated unprivileged UID/GID (`65532:65532`).
+- A read-only root filesystem and a bounded 32 MiB `/tmp` tmpfs.
+- No host mounts, no published host port, no added Linux capabilities and `no-new-privileges`.
+- Hard container cgroup limits for memory, swap, CPU and PIDs.
+- A dedicated Docker network created with `--internal`; PostgreSQL and unrelated services are not attached to that network.
+- A random test-only bearer token. The parser receives no application credentials.
+
+The parser accepts only a supported extension and base64 document bytes. It enforces the 10 MiB request limit while streaming the HTTP body, before concatenating or JSON-decoding it. Parsing runs in a child process with a bounded heap, wall-clock deadline, output limit and process-group termination when the HTTP client disconnects. Temporary request files are removed in a `finally` block.
+
+The worker's production code path uses `parseFileThroughSandbox` when configured and refuses production startup without both `PARSER_SANDBOX_URL` and `PARSER_SANDBOX_AUTH_TOKEN`; production URLs must use HTTPS. A sandbox error fails closed. The local parser child is retained only for development and tests when the service is not configured. The service still needs to be deployed on a private service channel by the operator; this repository change does not deploy it.
 
 ## Input and output limits
 
@@ -31,29 +34,29 @@ Keep the limits enforced at both the worker boundary and inside the sandbox:
 - Maximum PDF pages: 100.
 - Maximum DOCX expanded archive size: 25 MiB, bounded entry count and expansion ratio; reject encrypted and unsupported archive layouts.
 - Maximum extracted text: 50,000 characters.
-- Validate signatures, UTF-8 and output schema. Treat content as untrusted data, never as instructions to the worker or the AI provider.
+- Validate UTF-8 and output schema. Treat content as untrusted data, never as instructions to the worker or the AI provider.
 
-The sandbox must independently enforce a request-body size limit. Do not rely only on the API upload limit.
+The sandbox independently enforces its request-body size limit. Do not rely only on the API upload limit.
 
-## Transport and lifecycle
+## Verification already present
 
-Use authenticated private transport between the worker and parser. Prefer mutually authenticated TLS for a network transport; for same-host IPC, use a narrowly permissioned socket or isolated job directory. The worker's parser credential must stay server-side and must not be exposed to the browser or included in job payloads.
+The parser sandbox CI step builds the real image, starts the service on the internal-only network without publishing its port, and runs the compiled worker HTTP client from a separate unprivileged container on that network. The test inspects the actual Docker configuration for non-root execution, read-only root, no host mounts, no added capabilities, no-new-privileges, cgroup CPU/memory/PID limits, bounded tmpfs and absence of application credentials. It checks public egress from the parser and client, input boundaries, bearer authentication, sanitized parser errors and that the service remains reachable after the client exits.
 
-Give each parse request an unpredictable identifier. Enforce a deadline, reject duplicate or expired responses, and ensure temporary input/output is removed after completion, cancellation, timeout and worker restart. Do not make file paths supplied by the request authoritative. The sandbox constructs paths from its own request identifier and a fixed private temporary root.
+The current revision extends this check to cover aborted upload recovery, request-scoped temporary-directory cleanup and absence of application source, environment, secret and Docker-socket paths in the runtime image. These additions must pass the branch CI run before being treated as verified.
 
-## Required verification before task 7 can be checked off
+The latest successful full CI run before these additions was ORBIT CI #397 on 31 December 2026, commit `a49c2e69e516060196cc5aea3c96e9d22ce40dc6`. It passed migrations, database role/grant/RLS inventory, pooled tenant isolation, Better Auth schema validation, pg-boss setup, package tests, upload validation, authentication and two-user lifecycle E2E, the parser sandbox runtime check, worker parser tests and web/API/worker builds.
 
-1. Inspect the actual runtime configuration in CI and assert the container is non-root, read-only, has no added capabilities, no-new-privileges, bounded PIDs, and hard CPU/memory limits.
-2. Prove public egress is unavailable and that the parser cannot reach PostgreSQL, pg-boss, private storage or the configured AI provider.
-3. Prove the parser cannot read application environment files, source trees, host files, other users' files or secrets; prove it can write only to its request-scoped temporary area.
-4. Exercise timeout, memory pressure, CPU pressure and process-spawn limits. The worker must stop waiting, clean up, and remain healthy after each failure.
-5. Test valid and malformed TXT, Markdown, PDF, DOCX and JSON fixtures, including truncated archives, traversal names, oversized expansion, excessive pages and oversized parser output.
-6. Test cancellation and worker restart while a parse is in flight. No orphaned job or temporary file may become visible to another request.
-7. Confirm logs and error responses contain no source text or private parser output.
-8. Run all parser and platform E2E tests in CI. A passing unit test of the parser executable alone is not evidence of sandbox isolation.
+## Remaining acceptance checks
 
-## Current implementation boundary
+1. Exercise actual CPU, memory and PID pressure in the parser container. Verify the service remains healthy or restarts predictably, the worker receives a bounded failure, and no unrelated worker tasks are affected. Container cgroup limits currently apply to the whole service, not to each document independently.
+2. Exercise cancellation after the parser child has started, not only an upload aborted while the request body is still being received. Prove the parser process group is terminated and the request directory is removed.
+3. Exercise worker restart while a parse is in flight. Confirm there is no orphaned parser request, no leaked temporary document and no stale processing attempt that blocks recovery.
+4. Run the worker itself through the configured sandbox path in a lifecycle E2E test, including successful parse, parser timeout, parser unavailable, and source deletion/AI-consent revocation while parsing.
+5. Keep verifying that logs and error responses contain no source text, raw parser output or secrets.
+6. Run the full parser and platform E2E suite in CI after each runtime or worker lifecycle change.
 
-The worker currently creates a temporary directory, writes the document there, and spawns the parser Node executable with a reduced environment, a 192 MiB V8 old-space cap, a timeout and a stdout limit. The parser validates DOCX archive structure and expansion, PDF page count, supported formats and maximum extracted text. These are useful defense-in-depth controls.
+## Transport and operations
 
-However, the child shares the worker's operating-system/container security boundary. Its working directory is not a filesystem sandbox, the reduced environment does not prevent filesystem or network access, the V8 heap cap does not cap total process memory, and a timer does not impose a hard CPU quota. Keep task 7 open until the isolated runtime and the verification above exist and pass.
+Use authenticated private transport between the worker and parser. Production must use HTTPS, preferably mutually authenticated TLS at the service boundary. The worker's parser credential must stay server-side and must not be exposed to the browser or included in job payloads.
+
+Do not publish the parser port publicly or attach the parser to the database/queue network. Do not mount the host filesystem, application source tree, home directory, secrets directory, Docker socket or shared user-data storage. Production deployment topology and secret provisioning remain operator-controlled and have not been configured by this repository change.

@@ -167,6 +167,30 @@ try {
 }
 process.stdout.write(clientOutput);
 
+// The runtime image must not contain the application checkout, environment
+// files, Docker socket or mounted secret directories.
+const filesystemProbe = `import { access } from "node:fs/promises";
+const paths = ["/repo", "/workspace", "/app", "/opt/orbit/parser/.env", "/run/secrets", "/var/run/docker.sock"];
+const present = [];
+for (const path of paths) {
+  try { await access(path); present.push(path); } catch { /* absent or inaccessible */ }
+}
+process.stdout.write(JSON.stringify(present));`;
+const unexpectedPaths = JSON.parse(docker([
+  "exec", containerName, "node", "--input-type=module", "-e", filesystemProbe,
+], { timeout: 5_000 }));
+assert.deepEqual(unexpectedPaths, [], "Parser runtime unexpectedly contains an application, environment, secret or Docker-socket path.");
+
+// Every request-scoped temporary directory must be removed after successful,
+// malformed and client-aborted requests.
+const tempCleanupProbe = `import { readdir } from "node:fs/promises";
+const leftovers = (await readdir("/tmp")).filter((name) => name.startsWith("orbit-parser-request-"));
+process.stdout.write(JSON.stringify(leftovers));`;
+const leftoverRequestDirectories = JSON.parse(docker([
+  "exec", containerName, "node", "--input-type=module", "-e", tempCleanupProbe,
+], { timeout: 5_000 }));
+assert.deepEqual(leftoverRequestDirectories, [], "Parser left request-scoped temporary directories behind.");
+
 const [currentNetwork] = dockerJson(["network", "inspect", networkName]);
 assert.equal(currentNetwork.Internal, true, "Parser network lost its internal-only setting.");
 assert.ok(
@@ -182,4 +206,4 @@ const readonlyProbe = "import { writeFile } from 'node:fs/promises'; try { await
 const readonly = docker(["exec", containerName, "node", "--input-type=module", "-e", readonlyProbe], { timeout: 5_000 });
 assert.equal(readonly, "READ_ONLY", "Parser could write into its read-only application filesystem.");
 
-console.log("ORBIT parser sandbox E2E passed: isolated network access from client container, worker parser client, input boundaries, no source leakage, non-root/read-only service, cgroup limits, no host mounts/port publishing and blocked public egress.");
+console.log("ORBIT parser sandbox E2E passed: isolated network access, parser client, input boundaries, sanitized errors, non-root/read-only service, cgroup limits, no host mounts/port publishing, blocked egress, filesystem boundary and request-temp cleanup.");
