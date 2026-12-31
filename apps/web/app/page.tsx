@@ -64,6 +64,20 @@ function importStatusLabel(status: ImportStatus): string {
 }
 
 
+function getPendingIdempotencyKey(keys: Map<string, string>, fingerprint: string): string {
+  const existing = keys.get(fingerprint);
+  if (existing) return existing;
+  const key = crypto.randomUUID();
+  keys.set(fingerprint, key);
+  return key;
+}
+
+async function fileImportFingerprint(file: File): Promise<string> {
+  const digest = await crypto.subtle.digest("SHA-256", await file.arrayBuffer());
+  const hash = Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, "0")).join("");
+  return JSON.stringify({ name: file.name, hash });
+}
+
 export default function HomePage() {
   const sessionState = authClient.useSession();
   const user = sessionState.data?.user;
@@ -115,6 +129,9 @@ export default function HomePage() {
   const [aiConsent, setAiConsent] = useState(false);
   const [importSaving, setImportSaving] = useState(false);
   const [activeImportId, setActiveImportId] = useState<string | null>(null);
+  const pendingTextImportKeysRef = useRef(new Map<string, string>());
+  const pendingFileImportKeysRef = useRef(new Map<string, string>());
+  const pendingExportKeysRef = useRef(new Map<string, string>());
   const [importStatus, setImportStatus] = useState<ImportStatus | null>(null);
   const [importStatusMessage, setImportStatusMessage] = useState("");
 
@@ -390,13 +407,19 @@ export default function HomePage() {
     setImportStatus(null);
     setActiveImportId(null);
 
+    const fingerprint = JSON.stringify({
+      title: importTitle.trim() || "Pasted text",
+      text: importText.trim(),
+    });
+    const idempotencyKey = getPendingIdempotencyKey(pendingTextImportKeysRef.current, fingerprint);
+
     try {
       const response = await fetch(API_URL + "/v1/imports/text", {
         method: "POST",
         credentials: "include",
         headers: {
           "Content-Type": "application/json",
-          "Idempotency-Key": crypto.randomUUID(),
+          "Idempotency-Key": idempotencyKey,
         },
         body: JSON.stringify({
           title: importTitle.trim() || undefined,
@@ -412,6 +435,7 @@ export default function HomePage() {
       if (!response.ok) throw new Error(result.error ?? "We couldn't import this text.");
       if (!result.import) throw new Error("The import was accepted but no status was returned.");
 
+      pendingTextImportKeysRef.current.delete(fingerprint);
       setActiveImportId(result.import.id);
       setImportStatus(result.import.status);
       setImportText("");
@@ -435,13 +459,16 @@ export default function HomePage() {
     setImportStatus(null);
     setActiveImportId(null);
 
+    const fingerprint = await fileImportFingerprint(selectedFile);
+    const idempotencyKey = getPendingIdempotencyKey(pendingFileImportKeysRef.current, fingerprint);
+
     try {
       const form = new FormData();
       form.append("file", selectedFile);
       const response = await fetch(API_URL + "/v1/imports/file", {
         method: "POST",
         credentials: "include",
-        headers: { "Idempotency-Key": crypto.randomUUID(), "X-ORBIT-AI-Consent": "true" },
+        headers: { "Idempotency-Key": idempotencyKey, "X-ORBIT-AI-Consent": "true" },
         body: form,
       });
       const result = await response.json() as {
@@ -452,6 +479,7 @@ export default function HomePage() {
       if (!response.ok) throw new Error(result.error ?? "We couldn't upload this file.");
       if (!result.import) throw new Error("ORBIT accepted the file but did not return its status.");
 
+      pendingFileImportKeysRef.current.delete(fingerprint);
       setActiveImportId(result.import.id);
       setImportStatus(result.import.status);
       setSelectedFile(null);
@@ -683,13 +711,22 @@ export default function HomePage() {
     setNotice("");
     setActiveExportId(null);
     setActiveExportStatus(null);
+    const normalizedMemoryIds = selectedOnly
+      ? [...new Set(selectedMemoryIds)].sort()
+      : undefined;
+    const fingerprint = JSON.stringify({
+      format: exportFormat,
+      selection: normalizedMemoryIds ? { mode: "selected", memoryIds: normalizedMemoryIds } : { mode: "all_confirmed" },
+    });
+    const idempotencyKey = getPendingIdempotencyKey(pendingExportKeysRef.current, fingerprint);
+
     try {
       const response = await fetch(API_URL + "/v1/exports", {
         method: "POST",
         credentials: "include",
         headers: {
           "Content-Type": "application/json",
-          "Idempotency-Key": crypto.randomUUID(),
+          "Idempotency-Key": idempotencyKey,
         },
         body: JSON.stringify({
           format: exportFormat,
@@ -699,6 +736,7 @@ export default function HomePage() {
       const result = await response.json() as { error?: string; export?: { id: string; status: ExportStatus } };
       if (!response.ok) throw new Error(result.error ?? "We couldn't start your export.");
       if (!result.export) throw new Error("ORBIT accepted the export but did not return its status.");
+      pendingExportKeysRef.current.delete(fingerprint);
       setActiveExportId(result.export.id);
       setActiveExportStatus(result.export.status);
       setActiveExportFormat(exportFormat);
