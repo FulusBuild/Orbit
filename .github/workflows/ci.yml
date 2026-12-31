@@ -63,6 +63,7 @@ jobs:
           git diff -- infra/terraform
           terraform init -backend=false
           terraform validate
+          node --test ../../scripts/terraform-private-data-iam.test.mjs
       - name: Build shared workspace packages
         run: |
           npm run build --workspace @orbit/context
