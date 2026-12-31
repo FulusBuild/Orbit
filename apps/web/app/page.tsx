@@ -85,6 +85,7 @@ export default function HomePage() {
   const [section, setSection] = useState<Section>("Home");
   const [query, setQuery] = useState("");
   const [debouncedQuery, setDebouncedQuery] = useState("");
+  const [memoryCategoryFilter, setMemoryCategoryFilter] = useState<MemoryCategory | "all">("all");
   const [memories, setMemories] = useState<Memory[]>([]);
   const [loadingMemories, setLoadingMemories] = useState(false);
   const [loadError, setLoadError] = useState("");
@@ -187,6 +188,9 @@ export default function HomePage() {
       try {
         const params = new URLSearchParams();
         if (debouncedQuery.trim()) params.set("q", debouncedQuery.trim());
+        if (section === "Memories" && memoryCategoryFilter !== "all") {
+          params.set("category", memoryCategoryFilter);
+        }
         const response = await fetch(`${API_URL}/v1/memories?${params.toString()}`, {
           credentials: "include",
           cache: "no-store",
@@ -203,7 +207,7 @@ export default function HomePage() {
     };
     void load();
     return () => controller.abort();
-  }, [user?.id, query, debouncedQuery, refreshKey]);
+  }, [user?.id, query, debouncedQuery, refreshKey, section, memoryCategoryFilter]);
 
   useEffect(() => {
     if (!user?.id) { setConflicts([]); return; }
@@ -890,7 +894,14 @@ export default function HomePage() {
         {section === "Memories" && <>
           <div className="page-intro"><p className="eyebrow">YOUR INFORMATION</p><h1>Memories</h1><p className="intro">The details, ideas and decisions you choose to keep.</p></div>
           <label className="search-wrap"><span aria-hidden="true">⌕</span><input value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Search memories..." aria-label="Search memories"/></label>
-          <div className="memory-toolbar"><span>{memories.length} {query.trim() ? "matching " : ""}{memories.length === 1 ? "memory" : "memories"}</span><button className="text-button" onClick={() => setSection("Import")}>＋ Add memory</button></div>
+          <div className="export-options memory-filter">
+            <label htmlFor="memory-category-filter">Filter by category</label>
+            <select id="memory-category-filter" value={memoryCategoryFilter} onChange={(event) => setMemoryCategoryFilter(event.target.value as MemoryCategory | "all")}>
+              <option value="all">All categories</option>
+              {CATEGORIES.map((item) => <option key={item} value={item}>{item}</option>)}
+            </select>
+          </div>
+          <div className="memory-toolbar"><span>{memories.length} {query.trim() || memoryCategoryFilter !== "all" ? "matching " : ""}{memories.length === 1 ? "memory" : "memories"}</span><button className="text-button" onClick={() => setSection("Import")}>＋ Add memory</button></div>
           <div className="export-controls">
             <div className="export-options">
               <label htmlFor="export-format">Export format</label>
@@ -937,7 +948,7 @@ export default function HomePage() {
             <span>{activeExportStatus === "completed" ? "Your confirmed memories are ready." : activeExportStatus === "failed" ? "This export could not be prepared. You can try again." : "You can continue using ORBIT while it is prepared."}</span>
             {activeExportStatus === "completed" && activeExportId && <button className="primary-button" onClick={() => void downloadExport(activeExportId, activeExportFormat)}>Download export</button>}
           </div>}
-          {loadingMemories ? <p className="empty-state" role="status">Loading your memories...</p> : memories.length > 0 ? <MemoryList memories={memories} onEdit={(memory) => { setEditingId(memory.id); setEditingContent(memory.content); }} onUpdate={updateMemory} onDelete={removeMemory} onCancelEdit={() => setEditingId(null)} editingId={editingId} editingContent={editingContent} setEditingContent={setEditingContent} selectable selectedIds={selectedMemoryIds} onToggleSelection={toggleMemorySelection} reviewSelectable selectedReviewIds={selectedCandidateIds} onToggleReviewSelection={toggleCandidateSelection} conflictSelectable={conflictSelectionMode} selectedConflictIds={selectedConflictIds} onToggleConflictSelection={toggleConflictSelection} onViewSource={viewSource}/> : query.trim() ? <div className="empty-state" role="status"><p>No memories match “{query.trim()}”. Try another word or clear your search.</p><button className="text-button" onClick={() => setQuery("")}>Clear search</button></div> : <p className="empty-state">Nothing here yet. Add your first memory or bring in some information.</p>}
+          {loadingMemories ? <p className="empty-state" role="status">Loading your memories...</p> : memories.length > 0 ? <MemoryList memories={memories} onEdit={(memory) => { setEditingId(memory.id); setEditingContent(memory.content); }} onUpdate={updateMemory} onDelete={removeMemory} onCancelEdit={() => setEditingId(null)} editingId={editingId} editingContent={editingContent} setEditingContent={setEditingContent} selectable selectedIds={selectedMemoryIds} onToggleSelection={toggleMemorySelection} reviewSelectable selectedReviewIds={selectedCandidateIds} onToggleReviewSelection={toggleCandidateSelection} conflictSelectable={conflictSelectionMode} selectedConflictIds={selectedConflictIds} onToggleConflictSelection={toggleConflictSelection} onViewSource={viewSource}/> : query.trim() || memoryCategoryFilter !== "all" ? <div className="empty-state" role="status"><p>No memories match your search and category filters.</p><button className="text-button" onClick={() => { setQuery(""); setMemoryCategoryFilter("all"); }}>Clear filters</button></div> : <p className="empty-state">Nothing here yet. Add your first memory or bring in some information.</p>}
           {conflicts.length > 0 && <section className="conflict-review-panel">
             <div className="section-heading"><div><p className="eyebrow">YOUR REVIEW</p><h2>Memories to compare</h2></div></div>
             <p>These pairs were linked by you. ORBIT will not decide which fact is correct or combine the memories.</p>

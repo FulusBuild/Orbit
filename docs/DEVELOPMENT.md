@@ -117,7 +117,7 @@ Authentication:
 - `GET /v1/public-config`: safe public AI provider name, terms and availability only.
 
 Memories:
-- `GET /v1/memories?q=&status=&limit=`: owner-scoped search and listing with source provenance.
+- `GET /v1/memories?q=&status=&category=&limit=`: owner-scoped search/filtering by review status and category, with source provenance.
 - `POST /v1/memories`: create a confirmed user-written memory.
 - `PATCH /v1/memories/:id`: edit, confirm or reject.
 - `POST /v1/memories/bulk`: confirm or reject up to 100 candidates.
