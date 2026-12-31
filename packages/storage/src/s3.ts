@@ -62,7 +62,7 @@ function signingKey(secret: string, date: string, region: string): Buffer {
 
 function xmlText(block: string, name: string): string | undefined {
   const escapedName = name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-  const match = block.match(new RegExp(`<${escapedName}(?:\\s[^>]*)?>([\\s\\S]*?)</${escapedName}>`));
+  const match = block.match(new RegExp(`<${escapedName}(?:\s[^>]*)?>([\s\S]*?)</${escapedName}>`));
   if (!match) return undefined;
   return match[1]
     .replace(/&lt;/g, "<")
@@ -371,7 +371,7 @@ export function createS3FileStorage(options: S3FileStorageOptions): PrivateFileS
     ]);
     if (!response.ok) throw new StorageError("io_error");
     const xml = await response.text();
-    for (const match of xml.matchAll(/<Contents(?:\\s[^>]*)?>([\\s\\S]*?)<\\/Contents>/g)) {
+    for (const match of xml.matchAll(/<Contents(?:\s[^>]*)?>([\s\S]*?)<\/Contents>/g)) {
       if (xmlText(match[1], "Key") === marker) return true;
     }
     return false;
