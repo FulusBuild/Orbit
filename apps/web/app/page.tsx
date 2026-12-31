@@ -370,7 +370,7 @@ export default function HomePage() {
       const result = await response.json() as { error?: string };
       if (!response.ok) throw new Error(result.error ?? "We couldn't save that memory.");
       setDraft("");
-      setCategory("Personal");
+      setCategory(DEFAULT_MEMORY_CATEGORY);
       setNotice("Your memory has been saved.");
       setSection("Memories");
       setRefreshKey((value) => value + 1);
