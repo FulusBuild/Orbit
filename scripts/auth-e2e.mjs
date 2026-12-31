@@ -3211,6 +3211,7 @@ try {
     ip: "198.51.100.42",
   });
   assert.ok(accountDelete.ok, `Password-confirmed account deletion failed with HTTP ${accountDelete.status}: ${accountDelete.text.slice(0, 500)}`);
+  process.stdout.write("ORBIT E2E checkpoint: account deletion request accepted; waiting for storage retry lifecycle.\\n");
   await aiProvider.waitForAbort(deletionPendingProviderRequest.request);
   const deletedLateCandidate = `ORBIT E2E account deletion late response ${id}: must not be saved after deletion.`;
   assert.throws(
@@ -3336,6 +3337,7 @@ try {
   assert.equal(accountDeletionCompleted, true, "A worker did not complete account deletion after storage was repaired.");
   assert.equal(observedConcurrentRetry, true,
     "The duplicate-delivery retry did not expose a running claimed execution to the concurrent worker window.");
+  process.stdout.write("ORBIT E2E checkpoint: account deletion completed after durable retry and duplicate-worker fencing.\\n");
 
   await delay(500);
   const finalDeletionState = runPsql(
@@ -3404,6 +3406,7 @@ try {
      FROM orbit.account_deletion_jobs WHERE id = ${sqlLiteral(deletionJobId)}::uuid`,
   );
   assert.ok(finalFenceReceipt, "The worker did not persist the delayed final storage-fence purge receipt.");
+  process.stdout.write("ORBIT E2E checkpoint: delayed final purge removed the simulated late object.\\n");
   await assert.rejects(
     access(deletionStoragePath),
     { code: "ENOENT" },
@@ -3439,6 +3442,7 @@ try {
   runPsql(
     "INSERT INTO orbit.account_deletion_jobs (id, user_id, status, updated_at) VALUES " + sweepRows,
   );
+  process.stdout.write("ORBIT E2E checkpoint: inserted 101 eligible final-purge receipts and local object fixtures.\\n");
 
   worker = spawn(process.execPath, ["apps/worker/dist/worker.js"], {
     cwd: process.cwd(),
@@ -3462,6 +3466,7 @@ try {
      WHERE id = ANY(${sweepJobArray}) AND storage_fence_verified_at IS NOT NULL`,
   ));
   assert.equal(firstSweepCount, 100, "One recovery pass must cap delayed final purges at 100 receipts.");
+  process.stdout.write("ORBIT E2E checkpoint: first bounded pass acknowledged exactly 100 of 101 receipts.\\n");
   const remainingSweepUserId = runPsql(
     `SELECT user_id::text FROM orbit.account_deletion_jobs
      WHERE id = ANY(${sweepJobArray}) AND storage_fence_verified_at IS NULL LIMIT 1`,
@@ -3494,6 +3499,7 @@ try {
      WHERE id = ANY(${sweepJobArray}) AND storage_fence_verified_at IS NOT NULL`,
   ));
   assert.equal(finalSweepCount, 101, "A subsequent recovery pass must finish the bounded purge backlog.");
+  process.stdout.write("ORBIT E2E checkpoint: second worker pass completed all 101 final-purge receipts.\\n");
   await assert.rejects(
     access(remainingSweepPath),
     { code: "ENOENT" },
