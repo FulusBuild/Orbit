@@ -16,7 +16,7 @@ module "restore_data" {
 
 resource "terraform_data" "deletion_ledger_retention_guard" {
   input = {
-    retention_days                   = var.deletion_ledger_retention_days
+    retention_days                     = var.deletion_ledger_retention_days
     maximum_restorable_backup_age_days = var.maximum_restorable_backup_age_days
   }
 
@@ -24,6 +24,24 @@ resource "terraform_data" "deletion_ledger_retention_guard" {
     precondition {
       condition     = var.deletion_ledger_retention_days >= var.maximum_restorable_backup_age_days
       error_message = "Deletion-ledger COMPLIANCE retention must be at least the maximum restorable database/object backup age."
+    }
+
+    precondition {
+      condition = length(distinct([
+        var.private_data_bucket_name,
+        var.restore_data_bucket_name,
+        var.deletion_ledger_bucket_name,
+      ])) == 3
+      error_message = "Private data, staging restore and deletion ledger buckets must have three distinct globally unique names."
+    }
+
+    precondition {
+      condition = length(distinct([
+        var.api_role_arn,
+        var.worker_role_arn,
+        var.ledger_restore_role_arn,
+      ])) == 3
+      error_message = "API, worker and isolated staging restore must use three distinct IAM roles."
     }
   }
 }
