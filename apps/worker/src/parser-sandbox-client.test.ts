@@ -118,3 +118,41 @@ test("parser sandbox client applies a hard request timeout", async () => {
     );
   });
 });
+
+
+test("parser sandbox client aborts the HTTP request when the caller cancels", async () => {
+  let requestStarted: (() => void) | undefined;
+  let connectionClosed: (() => void) | undefined;
+  const started = new Promise<void>((resolve) => { requestStarted = resolve; });
+  const closed = new Promise<void>((resolve) => { connectionClosed = resolve; });
+
+  await withServer((_request, response) => {
+    response.once("close", () => {
+      if (!response.writableEnded) connectionClosed?.();
+    });
+    requestStarted?.();
+  }, async (url) => {
+    const controller = new AbortController();
+    const pending = parseFileThroughSandbox(Buffer.from("private source"), "txt", {
+      url, authToken: token, timeoutMs: 5_000, maxCharacters: 50_000, signal: controller.signal,
+    });
+    await started;
+    controller.abort();
+    await assert.rejects(pending, /DOCUMENT_PARSE_CANCELLED/u);
+    await Promise.race([
+      closed,
+      new Promise((_, reject) => setTimeout(() => reject(new Error("Parser connection did not close after cancellation.")), 2_000)),
+    ]);
+  });
+});
+
+test("parser sandbox client rejects a pre-aborted request without contacting the service", async () => {
+  const controller = new AbortController();
+  controller.abort();
+  await assert.rejects(
+    parseFileThroughSandbox(Buffer.from("private source"), "txt", {
+      url: "http://127.0.0.1:1", authToken: token, timeoutMs: 1_000, maxCharacters: 50_000, signal: controller.signal,
+    }),
+    /DOCUMENT_PARSE_CANCELLED/u,
+  );
+});

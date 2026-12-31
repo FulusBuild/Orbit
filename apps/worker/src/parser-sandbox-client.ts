@@ -13,6 +13,7 @@ export type ParserSandboxOptions = {
   authToken: string;
   timeoutMs: number;
   maxCharacters: number;
+  signal?: AbortSignal;
 };
 
 export async function parseFileThroughSandbox(
@@ -24,6 +25,17 @@ export async function parseFileThroughSandbox(
   if (!SUPPORTED_EXTENSIONS.has(extension)) throw new Error("UNSUPPORTED_FILE_TYPE");
   if (options.authToken.length < 32) throw new Error("PARSER_SANDBOX_CONFIGURATION_INVALID");
 
+  if (options.signal?.aborted) throw new Error("DOCUMENT_PARSE_CANCELLED");
+
+  const controller = new AbortController();
+  let timedOut = false;
+  const abortFromCaller = () => controller.abort();
+  options.signal?.addEventListener("abort", abortFromCaller, { once: true });
+  const timer = setTimeout(() => {
+    timedOut = true;
+    controller.abort();
+  }, options.timeoutMs);
+
   let response: Response;
   try {
     response = await fetch(new URL("/v1/parse", options.url), {
@@ -34,11 +46,14 @@ export async function parseFileThroughSandbox(
         "Cache-Control": "no-store",
       },
       body: JSON.stringify({ extension, fileBase64: buffer.toString("base64") }),
-      signal: AbortSignal.timeout(options.timeoutMs),
+      signal: controller.signal,
       redirect: "error",
     });
   } catch (error) {
-    if (error instanceof Error && (error.name === "TimeoutError" || error.name === "AbortError")) {
+    clearTimeout(timer);
+    options.signal?.removeEventListener("abort", abortFromCaller);
+    if (options.signal?.aborted) throw new Error("DOCUMENT_PARSE_CANCELLED");
+    if (timedOut || (error instanceof Error && (error.name === "TimeoutError" || error.name === "AbortError"))) {
       throw new Error("DOCUMENT_PARSE_TIMEOUT");
     }
     throw new Error("PARSER_SANDBOX_UNAVAILABLE");
@@ -48,13 +63,21 @@ export async function parseFileThroughSandbox(
   try {
     responseText = await response.text();
   } catch {
+    clearTimeout(timer);
+    options.signal?.removeEventListener("abort", abortFromCaller);
+    if (options.signal?.aborted) throw new Error("DOCUMENT_PARSE_CANCELLED");
+    if (timedOut) throw new Error("DOCUMENT_PARSE_TIMEOUT");
     throw new Error("PARSER_SANDBOX_INVALID_RESPONSE");
   }
   if (responseText.length > options.maxCharacters * 4 + 2_048) {
+    clearTimeout(timer);
+    options.signal?.removeEventListener("abort", abortFromCaller);
     throw new Error("PARSER_SANDBOX_INVALID_RESPONSE");
   }
 
   if (!response.ok) {
+    clearTimeout(timer);
+    options.signal?.removeEventListener("abort", abortFromCaller);
     switch (response.status) {
       case 401:
       case 403:
@@ -86,9 +109,18 @@ export async function parseFileThroughSandbox(
   try {
     payload = JSON.parse(responseText);
   } catch {
+    clearTimeout(timer);
+    options.signal?.removeEventListener("abort", abortFromCaller);
     throw new Error("PARSER_SANDBOX_INVALID_RESPONSE");
   }
   const parsed = parserOutputSchema(options.maxCharacters).safeParse(payload);
-  if (!parsed.success) throw new Error("PARSER_SANDBOX_INVALID_RESPONSE");
+  if (!parsed.success) {
+    clearTimeout(timer);
+    options.signal?.removeEventListener("abort", abortFromCaller);
+    throw new Error("PARSER_SANDBOX_INVALID_RESPONSE");
+  }
+  clearTimeout(timer);
+  options.signal?.removeEventListener("abort", abortFromCaller);
+  if (options.signal?.aborted) throw new Error("DOCUMENT_PARSE_CANCELLED");
   return parsed.data;
 }

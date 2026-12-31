@@ -143,7 +143,9 @@ async function claimAttempt(input: ProcessInputBase): Promise<ProcessInput | nul
 async function parseFileInChild(
   buffer: Buffer,
   extension: string,
+  signal?: AbortSignal,
 ): Promise<{ text: string; pageCount?: number }> {
+  if (signal?.aborted) throw new Error("DOCUMENT_PARSE_CANCELLED");
   if (buffer.byteLength > 10 * 1024 * 1024) throw new Error("SOURCE_FILE_TOO_LARGE");
   if (!["txt", "md", "json", "docx", "pdf"].includes(extension)) {
     throw new Error("UNSUPPORTED_FILE_TYPE");
@@ -155,6 +157,7 @@ async function parseFileInChild(
       authToken: env.PARSER_SANDBOX_AUTH_TOKEN,
       timeoutMs: env.PARSER_SANDBOX_TIMEOUT_MS,
       maxCharacters: env.AI_MAX_IMPORT_CHARACTERS,
+      signal,
     });
   }
   if (env.NODE_ENV === "production") throw new Error("PARSER_SANDBOX_REQUIRED");
@@ -182,15 +185,27 @@ async function parseFileInChild(
     let stdout = "";
     let tooMuchOutput = false;
     let timedOut = false;
+    let cancelled = false;
 
     const exit = await new Promise<{ code: number | null; signal: NodeJS.Signals | null }>((resolveExit, rejectExit) => {
       const timer = setTimeout(() => {
         timedOut = true;
         child.kill("SIGKILL");
       }, env.IMPORT_PARSER_TIMEOUT_MS);
+      const onAbort = () => {
+        cancelled = true;
+        child.kill("SIGKILL");
+      };
+      const cleanup = () => {
+        clearTimeout(timer);
+        signal?.removeEventListener("abort", onAbort);
+      };
+
+      if (signal?.aborted) onAbort();
+      else signal?.addEventListener("abort", onAbort, { once: true });
 
       if (!child.stdout) {
-        clearTimeout(timer);
+        cleanup();
         child.kill("SIGKILL");
         rejectExit(new Error("PARSER_STDOUT_UNAVAILABLE"));
         return;
@@ -205,15 +220,16 @@ async function parseFileInChild(
       });
 
       child.once("error", (error) => {
-        clearTimeout(timer);
+        cleanup();
         rejectExit(error);
       });
-      child.once("close", (code, signal) => {
-        clearTimeout(timer);
-        resolveExit({ code, signal });
+      child.once("close", (code, childSignal) => {
+        cleanup();
+        resolveExit({ code, signal: childSignal });
       });
     });
 
+    if (cancelled || signal?.aborted) throw new Error("DOCUMENT_PARSE_CANCELLED");
     if (timedOut) throw new Error("DOCUMENT_PARSE_TIMEOUT");
     if (tooMuchOutput) throw new Error("PARSED_TEXT_LIMIT_EXCEEDED");
     if (exit.code !== 0) throw new Error("DOCUMENT_PARSE_FAILED");
@@ -259,7 +275,7 @@ function sourcePassageHash(text: string): { contentHash: Buffer; dedupeKey: Buff
   return { contentHash, dedupeKey };
 }
 
-async function ensurePassages(input: ProcessInput): Promise<ProcessInput | null> {
+async function ensurePassages(input: ProcessInput, signal?: AbortSignal): Promise<ProcessInput | null> {
   if (input.passageIds.length > 0) return input;
 
   const mayParse = await withUser(workerPool, input.userId, async (db) => {
@@ -312,7 +328,7 @@ async function ensurePassages(input: ProcessInput): Promise<ProcessInput | null>
 
   const extension = input.sourceStorageKey.split(".").pop()?.toLowerCase() ?? "";
   const sourceBuffer = await storage.get(input.sourceStorageKey);
-  const parsed = await parseFileInChild(sourceBuffer, extension);
+  const parsed = await parseFileInChild(sourceBuffer, extension, signal);
   const passages = splitSourceText(parsed.text);
 
   return withUser(workerPool, input.userId, async (db) => {
@@ -750,7 +766,7 @@ async function persistCandidates(
   }, { ensureOwner: false });
 }
 
-async function providerRequestAllowed(input: ProcessInput): Promise<boolean> {
+async function processingAttemptAllowed(input: ProcessInput): Promise<boolean> {
   const result = await withUser(workerPool, input.userId, async (db) =>
     db.query(
       "SELECT 1 FROM orbit.processing_attempts a " +
@@ -765,7 +781,7 @@ async function providerRequestAllowed(input: ProcessInput): Promise<boolean> {
   return result.rowCount === 1;
 }
 
-function monitorProviderRequest(
+function monitorProcessingAttempt(
   input: ProcessInput,
   controller: AbortController,
 ): { readonly verificationFailed: boolean; stop: () => Promise<void> } {
@@ -776,7 +792,7 @@ function monitorProviderRequest(
       await new Promise<void>((resolve) => setTimeout(resolve, 500));
       if (stopped || controller.signal.aborted) return;
       try {
-        if (!(await providerRequestAllowed(input))) {
+        if (!(await processingAttemptAllowed(input))) {
           controller.abort();
           return;
         }
@@ -815,15 +831,28 @@ async function handleJob(rawData: unknown): Promise<void> {
   }
 
   let preparedInput: ProcessInput | null;
+  const parserAbort = new AbortController();
+  const parserMonitor = monitorProcessingAttempt(input, parserAbort);
   try {
-    preparedInput = await ensurePassages(input);
-  } catch {
     try {
-      await markParseFailure(input, "DOCUMENT_PARSE_FAILED");
-    } catch {
-      // A source may have been deleted while parsing. Preserve queue safety.
+      preparedInput = await ensurePassages(input, parserAbort.signal);
+    } catch (error) {
+      if (error instanceof Error && error.message === "DOCUMENT_PARSE_CANCELLED" && !parserMonitor.verificationFailed) {
+        return;
+      }
+      try {
+        await markParseFailure(
+          input,
+          parserMonitor.verificationFailed ? "PROCESSING_STATE_CHECK_FAILED" : "DOCUMENT_PARSE_FAILED",
+        );
+      } catch {
+        // A source may have been deleted while parsing. Preserve queue safety.
+      }
+      if (parserMonitor.verificationFailed) throw new Error("ATTEMPT_STATE_CHECK_FAILED");
+      throw new Error("SOURCE_PARSING_FAILED");
     }
-    throw new Error("SOURCE_PARSING_FAILED");
+  } finally {
+    await parserMonitor.stop();
   }
   if (!preparedInput) return;
 
@@ -832,7 +861,7 @@ async function handleJob(rawData: unknown): Promise<void> {
 
   let stillAllowed: boolean;
   try {
-    stillAllowed = await providerRequestAllowed(preparedInput);
+    stillAllowed = await processingAttemptAllowed(preparedInput);
   } catch {
     try {
       await markFailure(preparedInput, "AI_STATE_CHECK_FAILED", prepared.usageId);
@@ -853,7 +882,7 @@ async function handleJob(rawData: unknown): Promise<void> {
   }
 
   const providerAbort = new AbortController();
-  const cancellationMonitor = monitorProviderRequest(preparedInput, providerAbort);
+  const cancellationMonitor = monitorProcessingAttempt(preparedInput, providerAbort);
   try {
     const result = await extractor.extract(
       prepared.passages.map((passage) => ({ id: passage.id, text: passage.text_excerpt })),

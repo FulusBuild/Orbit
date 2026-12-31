@@ -3,7 +3,7 @@ import { writeSync } from "node:fs";
 import { spawn } from "node:child_process";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { createServer } from "node:http";
 
@@ -131,11 +131,11 @@ function killProcessGroup(child) {
   }
 }
 
-async function runParser(sourcePath, extension, response) {
+export async function runParser(sourcePath, extension, response, parserPath = PARSER_PATH, timeoutMs = PARSER_TIMEOUT_MS) {
   return new Promise((resolve, reject) => {
     const child = spawn(process.execPath, [
       "--max-old-space-size=192",
-      PARSER_PATH,
+      parserPath,
       sourcePath,
       extension,
     ], {
@@ -172,7 +172,7 @@ async function runParser(sourcePath, extension, response) {
     const timer = setTimeout(() => {
       timedOut = true;
       killProcessGroup(child);
-    }, PARSER_TIMEOUT_MS);
+    }, timeoutMs);
 
     if (!child.stdout) {
       cleanup();
@@ -359,6 +359,8 @@ const server = createServer(async (request, response) => {
 server.requestTimeout = 30_000;
 server.headersTimeout = 10_000;
 server.keepAliveTimeout = 1_000;
-server.listen(PORT, HOST, () => {
-  process.stdout.write("ORBIT parser sandbox ready.\n");
-});
+if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  server.listen(PORT, HOST, () => {
+    process.stdout.write("ORBIT parser sandbox ready.\n");
+  });
+}
