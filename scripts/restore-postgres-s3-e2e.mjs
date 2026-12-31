@@ -315,7 +315,7 @@ async function main() {
       ["orbit_restore_queue", queuePassword],
     ]) {
       const statement = await maintenancePool.query(
-        "SELECT format('ALTER ROLE %I LOGIN PASSWORD %L', $1, $2) AS sql",
+        "SELECT format('ALTER ROLE %I LOGIN PASSWORD %L', $1::text, $2::text) AS sql",
         [role, password],
       );
       await maintenancePool.query(statement.rows[0].sql);
