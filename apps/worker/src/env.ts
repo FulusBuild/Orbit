@@ -19,6 +19,7 @@ const schema = z.object({
   ORBIT_S3_KMS_KEY_ID: z.string().min(1).optional(),
   ORBIT_DELETION_LEDGER_BUCKET: z.string().min(3).optional(),
   ORBIT_DELETION_LEDGER_REGION: z.string().min(1).optional(),
+  ORBIT_DELETION_LEDGER_KMS_KEY_ID: z.string().min(1).optional(),
   ORBIT_DELETION_LEDGER_ENDPOINT_URL: z.string().url().optional(),
   ORBIT_DELETION_LEDGER_HMAC_KEY: z.string().min(1).optional(),
   AWS_ACCESS_KEY_ID: z.string().min(1).optional(),
@@ -50,12 +51,13 @@ const schema = z.object({
   if (value.NODE_ENV === "production" && (
     !value.ORBIT_DELETION_LEDGER_BUCKET ||
     !value.ORBIT_DELETION_LEDGER_REGION ||
+    !value.ORBIT_DELETION_LEDGER_KMS_KEY_ID ||
     !value.ORBIT_DELETION_LEDGER_HMAC_KEY
   )) {
     context.addIssue({
       code: "custom",
       path: ["ORBIT_DELETION_LEDGER_BUCKET"],
-      message: "Production requires a separately provisioned deletion-ledger bucket, region and integrity key.",
+      message: "Production requires a separately provisioned deletion-ledger bucket, region, KMS key and integrity key.",
     });
   }
   if (value.ORBIT_STORAGE_DRIVER === "s3" && value.ORBIT_S3_BUCKET && value.ORBIT_S3_BUCKET === value.ORBIT_DELETION_LEDGER_BUCKET) {
