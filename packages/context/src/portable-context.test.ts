@@ -195,6 +195,38 @@ test("portable context rejects relationships outside the selected context", () =
   ));
 });
 
+test("portable context rejects unsorted and repeated relationship pairs", () => {
+  const context = buildPortableContextV1(
+    generatedAt,
+    [memory(), memory({ id: secondId })],
+    [],
+    [{
+      memory_a: firstId,
+      memory_b: secondId,
+      kind: "duplicate",
+      resolved_at: null,
+    }],
+  );
+  const unsorted = {
+    ...context,
+    relationships: [{
+      ...context.relationships[0],
+      memoryIds: [secondId, firstId] as [string, string],
+    }],
+  };
+  assert.equal(portableContextV1Schema.safeParse(unsorted).success, false);
+
+  assert.throws(() => buildPortableContextV1(
+    generatedAt,
+    [memory(), memory({ id: secondId })],
+    [],
+    [
+      { memory_a: firstId, memory_b: secondId, kind: "duplicate", resolved_at: null },
+      { memory_a: firstId, memory_b: secondId, kind: "conflict", resolved_at: generatedAt },
+    ],
+  ));
+});
+
 test("portable context rejects duplicate IDs and inconsistent relationship state", () => {
   assert.throws(() => buildPortableContextV1(generatedAt, [memory(), memory()], [], []));
   const invalid = {
