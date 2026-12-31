@@ -13,6 +13,7 @@ import { createLocalFileStorage } from "@orbit/storage";
 import { workerPool } from "./database.js";
 import { aiConfigured, env } from "./env.js";
 import { handleExportJob, handleExportPurgeJob, recoverExportJobs } from "./exports.js";
+import { parseFileThroughSandbox } from "./parser-sandbox-client.js";
 
 const QUEUE_NAME = "orbit-extract-memories";
 const jobSchema = z.object({
@@ -129,6 +130,16 @@ async function parseFileInChild(
   if (!["txt", "md", "json", "docx", "pdf"].includes(extension)) {
     throw new Error("UNSUPPORTED_FILE_TYPE");
   }
+
+  if (env.PARSER_SANDBOX_URL && env.PARSER_SANDBOX_AUTH_TOKEN) {
+    return parseFileThroughSandbox(buffer, extension, {
+      url: env.PARSER_SANDBOX_URL,
+      authToken: env.PARSER_SANDBOX_AUTH_TOKEN,
+      timeoutMs: env.PARSER_SANDBOX_TIMEOUT_MS,
+      maxCharacters: env.AI_MAX_IMPORT_CHARACTERS,
+    });
+  }
+  if (env.NODE_ENV === "production") throw new Error("PARSER_SANDBOX_REQUIRED");
 
   const directory = await mkdtemp(join(tmpdir(), "orbit-parser-"));
   try {

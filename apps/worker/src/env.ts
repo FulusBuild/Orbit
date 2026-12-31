@@ -12,6 +12,9 @@ const schema = z.object({
   QUEUE_DATABASE_URL: z.string().url(),
   ORBIT_STORAGE_DIR: z.string().min(1).optional(),
   IMPORT_PARSER_TIMEOUT_MS: z.coerce.number().int().min(1_000).max(120_000).default(30_000),
+  PARSER_SANDBOX_URL: z.string().url().optional(),
+  PARSER_SANDBOX_AUTH_TOKEN: z.string().min(32).optional(),
+  PARSER_SANDBOX_TIMEOUT_MS: z.coerce.number().int().min(1_000).max(120_000).default(45_000),
   AI_MAX_IMPORT_CHARACTERS: z.coerce.number().int().min(1_000).max(200_000).default(50_000),
   AI_PROCESSING_ENABLED: z.enum(["true", "false"]).default("true").transform((value) => value === "true"),
   AI_API_BASE_URL: z.string().url().optional(),
@@ -29,6 +32,20 @@ const schema = z.object({
   AI_GLOBAL_MAX_DAILY_COST_MICROUSD: z.coerce.number().int().min(1).max(1_000_000_000_000).optional(),
   WORKER_CONCURRENCY: z.coerce.number().int().min(1).max(8).default(2),
 }).superRefine((value, context) => {
+  const parserUrl = value.PARSER_SANDBOX_URL;
+  const parserToken = value.PARSER_SANDBOX_AUTH_TOKEN;
+  if (Boolean(parserUrl) !== Boolean(parserToken)) {
+    context.addIssue({ code: "custom", path: ["PARSER_SANDBOX_AUTH_TOKEN"], message: "PARSER_SANDBOX_URL and PARSER_SANDBOX_AUTH_TOKEN must be configured together." });
+  }
+  if (value.NODE_ENV === "production" && (!parserUrl || !parserToken)) {
+    context.addIssue({ code: "custom", path: ["PARSER_SANDBOX_URL"], message: "A private parser sandbox URL and token are required in production." });
+  }
+  if (parserUrl && !["http:", "https:"].includes(new URL(parserUrl).protocol)) {
+    context.addIssue({ code: "custom", path: ["PARSER_SANDBOX_URL"], message: "Parser sandbox URL must use HTTP or HTTPS." });
+  }
+  if (value.NODE_ENV === "production" && parserUrl && new URL(parserUrl).protocol !== "https:") {
+    context.addIssue({ code: "custom", path: ["PARSER_SANDBOX_URL"], message: "Parser sandbox URL must use HTTPS in production." });
+  }
   const aiFields = [value.AI_API_BASE_URL, value.AI_API_KEY, value.AI_MODEL];
   const configured = aiFields.filter(Boolean).length;
   if (configured !== 0 && configured !== aiFields.length) {

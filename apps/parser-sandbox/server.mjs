@@ -1,0 +1,255 @@
+import { timingSafeEqual } from "node:crypto";
+import { spawn } from "node:child_process";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { createServer } from "node:http";
+
+const HOST = "0.0.0.0";
+const PORT = Number(process.env.PORT ?? "8080");
+const AUTH_TOKEN = process.env.PARSER_SANDBOX_AUTH_TOKEN ?? "";
+const MAX_FILE_BYTES = 10 * 1024 * 1024;
+const MAX_BODY_BYTES = Math.ceil(MAX_FILE_BYTES * 4 / 3) + 2_048;
+const MAX_TEXT_CHARACTERS = 50_000;
+const PARSER_TIMEOUT_MS = 30_000;
+const ALLOWED_EXTENSIONS = new Set(["txt", "md", "json", "docx", "pdf"]);
+const PARSER_PATH = fileURLToPath(new URL("./parser-child.js", import.meta.url));
+
+if (AUTH_TOKEN.length < 32) {
+  process.stderr.write("PARSER_SANDBOX_AUTH_TOKEN must contain at least 32 characters.\n");
+  process.exit(1);
+}
+if (!Number.isInteger(PORT) || PORT < 1 || PORT > 65_535) {
+  process.stderr.write("PARSER_SANDBOX_PORT_INVALID\n");
+  process.exit(1);
+}
+
+function send(response, status, payload) {
+  if (response.destroyed || response.writableEnded) return;
+  const body = Buffer.from(JSON.stringify(payload), "utf8");
+  response.writeHead(status, {
+    "Content-Type": "application/json; charset=utf-8",
+    "Content-Length": body.length,
+    "Cache-Control": "no-store",
+    "X-Content-Type-Options": "nosniff",
+  });
+  response.end(body);
+}
+
+function authorized(request) {
+  const header = request.headers.authorization ?? "";
+  const prefix = "Bearer ";
+  if (!header.startsWith(prefix)) return false;
+  const provided = Buffer.from(header.slice(prefix.length), "utf8");
+  const expected = Buffer.from(AUTH_TOKEN, "utf8");
+  return provided.length === expected.length && timingSafeEqual(provided, expected);
+}
+
+async function readJsonBody(request, response) {
+  const declaredLength = Number(request.headers["content-length"] ?? "0");
+  if (Number.isFinite(declaredLength) && declaredLength > MAX_BODY_BYTES) {
+    request.resume();
+    send(response, 413, { error: "SOURCE_FILE_TOO_LARGE" });
+    return null;
+  }
+
+  const chunks = [];
+  let total = 0;
+  let tooLarge = false;
+  for await (const chunk of request) {
+    if (tooLarge) continue;
+    const buffer = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
+    total += buffer.length;
+    if (total > MAX_BODY_BYTES) {
+      tooLarge = true;
+      chunks.length = 0;
+      continue;
+    }
+    chunks.push(buffer);
+  }
+  if (tooLarge) {
+    send(response, 413, { error: "SOURCE_FILE_TOO_LARGE" });
+    return null;
+  }
+  try {
+    return JSON.parse(Buffer.concat(chunks, total).toString("utf8"));
+  } catch {
+    send(response, 400, { error: "PARSER_REQUEST_INVALID" });
+    return null;
+  }
+}
+
+function killProcessGroup(child) {
+  if (!child.pid) return;
+  try {
+    process.kill(-child.pid, "SIGKILL");
+  } catch {
+    child.kill("SIGKILL");
+  }
+}
+
+async function runParser(sourcePath, extension, response) {
+  return new Promise((resolve, reject) => {
+    const child = spawn(process.execPath, [
+      "--max-old-space-size=192",
+      PARSER_PATH,
+      sourcePath,
+      extension,
+    ], {
+      cwd: join(sourcePath, ".."),
+      env: { NODE_ENV: "production", PATH: process.env.PATH ?? "/usr/local/bin:/usr/bin:/bin" },
+      stdio: ["ignore", "pipe", "ignore"],
+      windowsHide: true,
+      detached: true,
+    });
+
+    let stdout = "";
+    let tooMuchOutput = false;
+    let timedOut = false;
+    let disconnected = false;
+
+    const cleanup = () => {
+      clearTimeout(timer);
+      response.off("close", onResponseClose);
+    };
+    const onResponseClose = () => {
+      if (!response.writableEnded) {
+        disconnected = true;
+        killProcessGroup(child);
+      }
+    };
+    response.once("close", onResponseClose);
+
+    const timer = setTimeout(() => {
+      timedOut = true;
+      killProcessGroup(child);
+    }, PARSER_TIMEOUT_MS);
+
+    if (!child.stdout) {
+      cleanup();
+      killProcessGroup(child);
+      reject(new Error("PARSER_PROCESS_FAILED"));
+      return;
+    }
+    child.stdout.setEncoding("utf8");
+    child.stdout.on("data", (chunk) => {
+      if (stdout.length + chunk.length > MAX_TEXT_CHARACTERS * 4 + 2_048) {
+        tooMuchOutput = true;
+        killProcessGroup(child);
+        return;
+      }
+      stdout += chunk;
+    });
+    child.once("error", () => {
+      cleanup();
+      reject(new Error("PARSER_PROCESS_FAILED"));
+    });
+    child.once("close", (code) => {
+      cleanup();
+      if (disconnected) return resolve(null);
+      if (timedOut) return reject(new Error("DOCUMENT_PARSE_TIMEOUT"));
+      if (tooMuchOutput) return reject(new Error("PARSED_TEXT_LIMIT_EXCEEDED"));
+      if (code !== 0) return reject(new Error("DOCUMENT_PARSE_FAILED"));
+      let value;
+      try {
+        value = JSON.parse(stdout);
+      } catch {
+        return reject(new Error("DOCUMENT_PARSE_INVALID_OUTPUT"));
+      }
+      if (
+        !value || typeof value !== "object" || Array.isArray(value) ||
+        typeof value.text !== "string" || value.text.trim().length === 0 ||
+        value.text.length > MAX_TEXT_CHARACTERS ||
+        (Object.keys(value).some((key) => key !== "text" && key !== "pageCount")) ||
+        (value.pageCount !== undefined && (!Number.isInteger(value.pageCount) || value.pageCount < 1 || value.pageCount > 100))
+      ) {
+        return reject(new Error("DOCUMENT_PARSE_INVALID_OUTPUT"));
+      }
+      resolve({ text: value.text, ...(value.pageCount === undefined ? {} : { pageCount: value.pageCount }) });
+    });
+  });
+}
+
+let busy = false;
+const server = createServer(async (request, response) => {
+  if (request.method === "GET" && request.url === "/healthz") {
+    send(response, 200, { status: "ok" });
+    return;
+  }
+  if (request.method !== "POST" || request.url !== "/v1/parse") {
+    request.resume();
+    send(response, 404, { error: "NOT_FOUND" });
+    return;
+  }
+  if (!authorized(request)) {
+    request.resume();
+    send(response, 401, { error: "UNAUTHORIZED" });
+    return;
+  }
+  if (busy) {
+    request.resume();
+    send(response, 429, { error: "PARSER_BUSY" });
+    return;
+  }
+  if (!String(request.headers["content-type"] ?? "").toLowerCase().startsWith("application/json")) {
+    request.resume();
+    send(response, 415, { error: "UNSUPPORTED_CONTENT_TYPE" });
+    return;
+  }
+
+  busy = true;
+  let directory;
+  try {
+    const body = await readJsonBody(request, response);
+    if (body === null) return;
+    if (
+      !body || typeof body !== "object" || Array.isArray(body) ||
+      typeof body.extension !== "string" ||
+      typeof body.fileBase64 !== "string" ||
+      Object.keys(body).some((key) => key !== "extension" && key !== "fileBase64")
+    ) {
+      send(response, 400, { error: "PARSER_REQUEST_INVALID" });
+      return;
+    }
+    if (!ALLOWED_EXTENSIONS.has(body.extension)) {
+      send(response, 415, { error: "UNSUPPORTED_FILE_TYPE" });
+      return;
+    }
+    if (!/^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/u.test(body.fileBase64)) {
+      send(response, 400, { error: "PARSER_REQUEST_INVALID" });
+      return;
+    }
+    const buffer = Buffer.from(body.fileBase64, "base64");
+    if (buffer.length > MAX_FILE_BYTES || buffer.toString("base64") !== body.fileBase64) {
+      send(response, 413, { error: "SOURCE_FILE_TOO_LARGE" });
+      return;
+    }
+    if (buffer.length === 0) {
+      send(response, 400, { error: "PARSER_REQUEST_INVALID" });
+      return;
+    }
+
+    directory = await mkdtemp(join(tmpdir(), "orbit-parser-request-"));
+    const sourcePath = join(directory, "source." + body.extension);
+    await writeFile(sourcePath, buffer, { mode: 0o600, flag: "wx" });
+    const result = await runParser(sourcePath, body.extension, response);
+    if (result) send(response, 200, result);
+  } catch (error) {
+    const code = error instanceof Error ? error.message : "DOCUMENT_PARSE_FAILED";
+    const safeCode = new Set(["DOCUMENT_PARSE_TIMEOUT", "PARSED_TEXT_LIMIT_EXCEEDED"]).has(code)
+      ? code
+      : "DOCUMENT_PARSE_FAILED";
+    send(response, 422, { error: safeCode });
+  } finally {
+    if (directory) await rm(directory, { recursive: true, force: true }).catch(() => undefined);
+    busy = false;
+  }
+});
+
+server.requestTimeout = 30_000;
+server.headersTimeout = 10_000;
+server.keepAliveTimeout = 1_000;
+server.listen(PORT, HOST, () => {
+  process.stdout.write("ORBIT parser sandbox ready.\n");
+});

@@ -10,4 +10,10 @@ Start it from the repository root after database, auth and queue setup:
 npm run dev:worker
 ```
 
-See [development setup](../../docs/DEVELOPMENT.md) and [the task register](../../docs/TASKS.md). Parser hardening, worker retry/restart/cancellation race tests and end-to-end deletion verification remain outstanding. The worker is not production-ready.
+## Document parsing
+
+In development and unit tests, the worker may use the local parser child when no sandbox endpoint is configured. **Production startup requires** `PARSER_SANDBOX_URL` and `PARSER_SANDBOX_AUTH_TOKEN`; it refuses to start without them, and the URL must use HTTPS. When configured, the worker forwards document bytes over an authenticated private channel and validates the response. A failed or unavailable parser does not fall back to the local child.
+
+Deploy the parser from [the isolated parser runtime](../parser-sandbox/README.md). Run it as a non-root container with a read-only root filesystem, request-scoped bounded `/tmp`, no Linux capabilities, no-new-privileges, no public network egress, and hard CPU/memory/PID cgroup limits. Do not mount the worker's storage, database credentials, app source, secrets or Docker socket into the parser container.
+
+See [development setup](../../docs/DEVELOPMENT.md), [parser sandbox requirements](../../docs/PARSER_SANDBOX.md) and [the task register](../../docs/TASKS.md). Worker retry/restart/cancellation races, backup restore reconciliation and usability research remain open. The worker is not production-ready.

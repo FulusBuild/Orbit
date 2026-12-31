@@ -1,0 +1,9 @@
+{
+  "name": "orbit-parser-sandbox-runtime",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "mammoth": "1.13.1",
+    "pdf-parse": "2.4.5"
+  }
+}
