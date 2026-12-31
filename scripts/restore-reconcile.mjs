@@ -152,6 +152,7 @@ async function main() {
     bucket: required("ORBIT_DELETION_LEDGER_BUCKET"),
     region: required("ORBIT_DELETION_LEDGER_REGION"),
     endpoint: process.env.ORBIT_DELETION_LEDGER_ENDPOINT_URL,
+    kmsKeyId: required("ORBIT_DELETION_LEDGER_KMS_KEY_ID"),
     integrityKey: required("ORBIT_DELETION_LEDGER_HMAC_KEY"),
   });
 
