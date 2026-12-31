@@ -918,9 +918,10 @@ async function handleAccountDeletionJob(rawData: unknown): Promise<void> {
     }
 
     await withUser(workerPool, userId, async (db) => {
-      // ON DELETE CASCADE removes all tenant memories, source passages, imports,
-      // exports, tombstones, usage records, sessions linked through app data,
-      // and pending per-user purge records after their files are gone.
+      // Suppression tombstones are useful while an account remains active, but
+      // must not be recreated by memory cascades during permanent account deletion.
+      // This flag is transaction-local and is checked by the memory trigger.
+      await db.query("SELECT set_config('orbit.account_deleting', 'true', true)");
       await db.query(
         "DELETE FROM orbit.users WHERE id = orbit.current_user_id()",
       );
