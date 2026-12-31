@@ -9,7 +9,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { createRequire } from "node:module";
-import { createLocalFileStorage } from "@orbit/storage";
+import { storage } from "./storage.js";
 import { workerPool } from "./database.js";
 import { aiConfigured, env } from "./env.js";
 import { handleExportJob, handleExportPurgeJob, recoverExportJobs } from "./exports.js";
@@ -77,7 +77,7 @@ type ProcessInputBase = {
 
 type ProcessInput = ProcessInputBase & { claimToken: string };
 
-const storage = createLocalFileStorage(env.ORBIT_STORAGE_DIR);
+
 const requireFromWorker = createRequire(import.meta.url);
 const parserOutputSchema = z.object({
   text: z.string().trim().min(1).max(env.AI_MAX_IMPORT_CHARACTERS),
@@ -1037,6 +1037,8 @@ async function handleAccountDeletionJob(rawData: unknown): Promise<void> {
 
   try {
     await refreshAccountDeletionClaim(deletionId, userId, claimToken);
+    // Fence late uploads/exports before enumerating and deleting this account's objects.
+    await storage.markUserDeleting(userId);
     const keys = await withUser(workerPool, userId, async (db) => {
       const result = await db.query<{ storage_key: string }>(
         "SELECT storage_key FROM orbit.sources " +
@@ -1056,6 +1058,8 @@ async function handleAccountDeletionJob(rawData: unknown): Promise<void> {
       }
       await storage.delete(key);
     }
+    // Prefix-wide purge also catches orphaned files created before a DB row committed.
+    await storage.deleteUserObjects(userId);
 
     // Lock the exact execution claim in the same transaction as account removal
     // and completion. A stale worker cannot delete the user or overwrite status.
