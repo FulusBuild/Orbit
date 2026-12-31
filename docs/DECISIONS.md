@@ -21,12 +21,12 @@
 19. Keep the portable-context integration layer outside the current V1 delivery scope. Do not introduce OAuth authorization, MCP, public connector APIs, third-party client credentials or live context synchronisation without a separate architecture and security review. V1's confirmed-memory exports are a basic portability mechanism, not the final SD-card-like attach-and-use experience.
 20. Design future portability around a documented, versioned and application-neutral context representation, scoped access, consent, revocation, expiry, auditability and data minimisation. Do not couple the canonical context model to one AI provider or application.
 21. Preserve original memory origin separately from later user curation. Content/category edits set `user_edited_at`; they do not change `origin` or `last_verified_at`. Only explicit confirmation/verification (and initial user-written creation) records `last_verified_at`.
-22. When a user deletes a source/import, remove its raw content, passages and source links. Remove an extracted memory only when it is still unreviewed and unedited and depends solely on the deleted source. Retain confirmed or user-edited context, but remove its now-unavailable source references. User-written memories are independent of imported source deletion.
+22. When a user deletes a source/import, remove its raw content, passages and source links. Remove an extracted memory only when it is still an unreviewed candidate, is unedited and depends solely on the deleted source. Retain rejected decisions (and their suppression tombstones), confirmed or user-edited context, but remove now-unavailable source references. User-written memories are independent of imported source deletion.
 
 ## Deletion
 
 - Memory deletion removes the active memory and source links, excludes it from search/export, and writes a suppression tombstone so exact re-extraction cannot recreate it. Reworded semantic equivalents are not guaranteed to be detected in V1; near-duplicate review remains available.
-- Rejection is distinct from deletion. Rejected memories remain as review decisions but are not searchable/exportable and must be suppressed during reprocessing.
+- Rejection is distinct from deletion. Rejected memories remain visible to their owner as review decisions, are excluded from confirmed-only exports, are suppressed during reprocessing and can be deliberately confirmed again by the user.
 - Source deletion removes its original file, parsed text, passages/excerpts, metadata and source links. Unreviewed, unedited candidate memories supported only by that source are removed. Rejected decisions, confirmed memories, user-edited extracted context and user-written memories remain, but their source links are removed when the source is purged.
 - Import deletion removes its associated source material and pending processing work.
 - Export deletion revokes download access and purges the generated file.
