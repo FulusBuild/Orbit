@@ -247,24 +247,31 @@ async function main() {
     });
     const ledgerOwnerA = randomUUID();
     const ledgerOwnerB = randomUUID();
-    const [first, retry] = await Promise.all([
+    const [ownerAEvent, ownerBEvent] = await Promise.all([
       ledger.appendDeletionIntent(ledgerOwnerA),
-      ledger.appendDeletionIntent(ledgerOwnerA),
+      ledger.appendDeletionIntent(ledgerOwnerB),
     ]);
-    assert.equal(first.eventId, retry.eventId);
-    assert.equal(first.sequence, retry.sequence);
-    const second = await ledger.appendDeletionIntent(ledgerOwnerB);
-    assert.equal(second.sequence, first.sequence + 1);
+    assert.notEqual(ownerAEvent.sequence, ownerBEvent.sequence);
+    assert.deepEqual(
+      [ownerAEvent.sequence, ownerBEvent.sequence].sort((a, b) => a - b),
+      [1, 2],
+    );
+    const retry = await ledger.appendDeletionIntent(ledgerOwnerA);
+    assert.equal(ownerAEvent.eventId, retry.eventId);
+    assert.equal(ownerAEvent.digest, retry.digest);
+    assert.equal(ownerAEvent.sequence, retry.sequence);
 
     const fullChain = await ledger.listDeletionIntents();
     assert.equal(fullChain.length, 2);
+    assert.deepEqual(fullChain.map((event) => event.sequence), [1, 2]);
     assert.deepEqual(
-      (await ledger.listDeletionIntents(first.sequence, first.digest)).map((event) => event.eventId),
-      [second.eventId],
+      (await ledger.listDeletionIntents(fullChain[0].sequence, fullChain[0].digest))
+        .map((event) => event.eventId),
+      [fullChain[1].eventId],
     );
 
     // Corrupt a committed event at the object-store boundary: restore must fail closed.
-    const eventKey = "ledger/events/" + String(second.sequence).padStart(16, "0") + ".json";
+    const eventKey = "ledger/events/" + String(fullChain[1].sequence).padStart(16, "0") + ".json";
     const original = await ledgerClient.send("GET", eventKey);
     expectOk(original, "READ_EVENT_FOR_TAMPER_TEST");
     const originalBytes = Buffer.from(await original.arrayBuffer());
@@ -286,7 +293,7 @@ async function main() {
       objectVersionAndDeleteMarkerPurge: true,
       ownerIsolation: true,
       ownerWriteFence: true,
-      concurrentIdempotentLedgerAppend: true,
+      concurrentDifferentOwnerLedgerAppend: true,\n      sequentialSameOwnerRetry: true,
       fullChainAndCheckpointVerification: true,
       corruptedEventFailsClosed: true,
       dataBucket,
