@@ -810,6 +810,14 @@ try {
   const exportMemoryId = exportMemory.json?.memory?.id;
   assert.ok(typeof exportMemoryId === "string", "Export memory has no ID.");
 
+  const hostileExportCreate = await apiRequest("/v1/exports", {
+    body: { format: "markdown" },
+    cookie: newLogin.cookie,
+    origin: "https://attacker.example",
+    headers: { "Idempotency-Key": `orbit-hostile-export-${id}` },
+  });
+  assert.equal(hostileExportCreate.status, 403, "Export creation accepted an untrusted origin.");
+
   const candidateContent = `ORBIT E2E unconfirmed candidate ${id}`;
   const candidateId = runPsql(
     `INSERT INTO orbit.memories
@@ -988,6 +996,19 @@ try {
     `INSERT INTO orbit.file_purges (user_id, storage_key, reason)
      VALUES (${sqlLiteral(deletionUserId)}::uuid, ${sqlLiteral(deletionStorageKey)}, 'account_deleted')`,
   ], { stdio: "pipe" });
+
+  const hostileAccountDelete = await apiRequest("/api/auth/delete-user", {
+    body: { password: oldPassword },
+    cookie: deletionLogin.cookie,
+    ip: "198.51.100.42",
+    origin: "https://attacker.example",
+  });
+  assert.ok(
+    hostileAccountDelete.status === 403,
+    `Account deletion accepted an untrusted origin (HTTP ${hostileAccountDelete.status}).`,
+  );
+  const sessionAfterHostileDelete = await apiRequest("/v1/me", { cookie: deletionLogin.cookie });
+  assert.equal(sessionAfterHostileDelete.status, 200, "A rejected cross-origin delete request affected the current session.");
 
   const accountDelete = await apiRequest("/api/auth/delete-user", {
     body: { password: oldPassword },
