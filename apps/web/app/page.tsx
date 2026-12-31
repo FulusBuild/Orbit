@@ -761,7 +761,7 @@ export default function HomePage() {
         <p className="side-label">YOUR SPACE</p>
         <nav aria-label="Main navigation">
           {(["Home", "Memories", "Import", "Settings"] as Section[]).map((item) => (
-            <button key={item} className={section === item ? "nav-item active" : "nav-item"} onClick={() => setSection(item)}>
+            <button key={item} className={section === item ? "nav-item active" : "nav-item"} aria-current={section === item ? "page" : undefined} onClick={() => setSection(item)}>
               <span className="nav-dot" aria-hidden="true"/>{item}
             </button>
           ))}
@@ -780,7 +780,7 @@ export default function HomePage() {
 
         {notice && <div className="notice" role="status">{notice}<button onClick={() => setNotice("")} aria-label="Dismiss message">×</button></div>}
         {loadError && <div className="notice error" role="alert">{loadError}</div>}
-        {sourcePreview && <div className="source-backdrop" role="presentation" onClick={() => setSourcePreview(null)}><section ref={sourceDialogRef} className="source-dialog" role="dialog" aria-modal="true" aria-labelledby="source-dialog-title" tabIndex={-1} onClick={(event) => event.stopPropagation()}><button className="source-close" onClick={() => setSourcePreview(null)} aria-label="Close source">×</button><p className="eyebrow">ORIGINAL SOURCE</p><h2 id="source-dialog-title">{sourcePreview.title}</h2><p className="source-excerpt">{sourcePreview.text_excerpt}</p><button className="secondary-button" onClick={() => setSourcePreview(null)}>Close</button></section></div>}
+        {sourcePreview && <div className="source-backdrop" role="presentation" onClick={() => setSourcePreview(null)}><section ref={sourceDialogRef} className="source-dialog" role="dialog" aria-modal="true" aria-labelledby="source-dialog-title" aria-describedby="source-dialog-excerpt" tabIndex={-1} onClick={(event) => event.stopPropagation()}><button className="source-close" onClick={() => setSourcePreview(null)} aria-label="Close source">×</button><p className="eyebrow">ORIGINAL SOURCE</p><h2 id="source-dialog-title">{sourcePreview.title}</h2><p id="source-dialog-excerpt" className="source-excerpt">{sourcePreview.text_excerpt}</p><button className="secondary-button" onClick={() => setSourcePreview(null)}>Close</button></section></div>}
 
         {section === "Home" && <>
           <div className="welcome">
