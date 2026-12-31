@@ -137,19 +137,25 @@ async function main() {
     throw new Error("RESTORE_REQUIRES_PRIVATE_S3_STORAGE");
   }
 
+  const restoreBucket = required("ORBIT_S3_BUCKET");
+  const ledgerBucket = required("ORBIT_DELETION_LEDGER_BUCKET");
+  if (restoreBucket === ledgerBucket) {
+    throw new Error("RESTORE_DATA_AND_LEDGER_BUCKETS_MUST_BE_DISTINCT");
+  }
+
   const workerPool = new Pool({ connectionString: required("WORKER_DATABASE_URL"), max: 2 });
   const queuePool = new Pool({ connectionString: required("QUEUE_DATABASE_URL"), max: 1 });
 
   const storage = createPrivateFileStorage({
     driver: "s3",
-    bucket: required("ORBIT_S3_BUCKET"),
+    bucket: restoreBucket,
     region: required("ORBIT_S3_REGION"),
     endpoint: process.env.ORBIT_S3_ENDPOINT_URL,
     forcePathStyle: process.env.ORBIT_S3_FORCE_PATH_STYLE === "true",
     kmsKeyId: required("ORBIT_S3_KMS_KEY_ID"),
   });
   const ledger = new S3DeletionLedger({
-    bucket: required("ORBIT_DELETION_LEDGER_BUCKET"),
+    bucket: ledgerBucket,
     region: required("ORBIT_DELETION_LEDGER_REGION"),
     endpoint: process.env.ORBIT_DELETION_LEDGER_ENDPOINT_URL,
     kmsKeyId: required("ORBIT_DELETION_LEDGER_KMS_KEY_ID"),

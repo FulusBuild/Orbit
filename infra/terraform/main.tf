@@ -12,6 +12,7 @@ module "restore_data" {
   bucket_name     = var.restore_data_bucket_name
   api_role_arn    = var.ledger_restore_role_arn
   worker_role_arn = var.ledger_restore_role_arn
+  restore_only    = true
 }
 
 resource "terraform_data" "deletion_ledger_retention_guard" {

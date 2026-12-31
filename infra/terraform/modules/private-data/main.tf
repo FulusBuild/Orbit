@@ -262,24 +262,90 @@ data "aws_iam_policy_document" "worker" {
   }
 }
 
+data "aws_iam_policy_document" "restore" {
+  statement {
+    sid       = "DeleteOnlyStagingObjectVersions"
+    effect    = "Allow"
+    actions   = ["s3:DeleteObjectVersion"]
+    resources = ["${aws_s3_bucket.private_data.arn}/????????-????-????-????-????????????/*"]
+  }
+
+  statement {
+    sid       = "CreateStagingDeletionMarkers"
+    effect    = "Allow"
+    actions   = ["s3:PutObject"]
+    resources = ["${aws_s3_bucket.private_data.arn}/_orbit/deleting/*"]
+  }
+
+  statement {
+    sid       = "CheckStagingDeletionMarkers"
+    effect    = "Allow"
+    actions   = ["s3:ListBucket"]
+    resources = [aws_s3_bucket.private_data.arn]
+
+    condition {
+      test     = "StringLike"
+      variable = "s3:prefix"
+      values   = ["_orbit/deleting/*"]
+    }
+  }
+
+  statement {
+    sid       = "ListStagingObjectVersions"
+    effect    = "Allow"
+    actions   = ["s3:ListBucketVersions"]
+    resources = [aws_s3_bucket.private_data.arn]
+
+    condition {
+      test     = "StringLike"
+      variable = "s3:prefix"
+      values   = ["????????-????-????-????-????????????/*", "_orbit/deleting/*"]
+    }
+  }
+
+  statement {
+    sid       = "UseStagingMarkerEncryptionKey"
+    effect    = "Allow"
+    actions   = ["kms:GenerateDataKey", "kms:DescribeKey"]
+    resources = [aws_kms_key.private_data.arn]
+  }
+}
+
 resource "aws_iam_policy" "api" {
+  count       = var.restore_only ? 0 : 1
   name        = "orbit-private-data-api-${replace(var.bucket_name, ".", "-")}"
   description = "ORBIT API access to private source/export objects."
   policy      = data.aws_iam_policy_document.api.json
 }
 
 resource "aws_iam_policy" "worker" {
+  count       = var.restore_only ? 0 : 1
   name        = "orbit-private-data-worker-${replace(var.bucket_name, ".", "-")}"
   description = "ORBIT worker access to private source/export objects and version purge."
   policy      = data.aws_iam_policy_document.worker.json
 }
 
+resource "aws_iam_policy" "restore" {
+  count       = var.restore_only ? 1 : 0
+  name        = "orbit-private-data-restore-${replace(var.bucket_name, ".", "-")}"
+  description = "ORBIT staging restore may fence owners and purge only staging object versions."
+  policy      = data.aws_iam_policy_document.restore.json
+}
+
 resource "aws_iam_role_policy_attachment" "api" {
+  count      = var.restore_only ? 0 : 1
   role       = element(reverse(split("/", var.api_role_arn)), 0)
-  policy_arn = aws_iam_policy.api.arn
+  policy_arn = aws_iam_policy.api[0].arn
 }
 
 resource "aws_iam_role_policy_attachment" "worker" {
+  count      = var.restore_only ? 0 : 1
   role       = element(reverse(split("/", var.worker_role_arn)), 0)
-  policy_arn = aws_iam_policy.worker.arn
+  policy_arn = aws_iam_policy.worker[0].arn
+}
+
+resource "aws_iam_role_policy_attachment" "restore" {
+  count      = var.restore_only ? 1 : 0
+  role       = element(reverse(split("/", var.api_role_arn)), 0)
+  policy_arn = aws_iam_policy.restore[0].arn
 }

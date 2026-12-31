@@ -11,9 +11,13 @@ output "kms_key_arn" {
 }
 
 output "api_policy_arn" {
-  value = aws_iam_policy.api.arn
+  value = try(aws_iam_policy.api[0].arn, null)
 }
 
 output "worker_policy_arn" {
-  value = aws_iam_policy.worker.arn
+  value = try(aws_iam_policy.worker[0].arn, null)
+}
+
+output "restore_policy_arn" {
+  value = try(aws_iam_policy.restore[0].arn, null)
 }
