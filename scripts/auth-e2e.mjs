@@ -3604,11 +3604,19 @@ try {
 } finally {
   if (workerPaused && worker && worker.exitCode === null) worker.kill("SIGCONT");
   await stopChild(realParserWorker);
+  process.stdout.write("ORBIT E2E cleanup: real parser worker stopped.\\n");
   await stopChild(worker2);
+  process.stdout.write("ORBIT E2E cleanup: second worker stopped.\\n");
   await stopChild(worker);
+  process.stdout.write("ORBIT E2E cleanup: primary worker stopped.\\n");
   await stopChild(api);
+  process.stdout.write("ORBIT E2E cleanup: API stopped.\\n");
   await parserSandbox.close();
+  process.stdout.write("ORBIT E2E cleanup: parser mock closed.\\n");
   await aiProvider.close();
+  process.stdout.write("ORBIT E2E cleanup: AI mock closed.\\n");
   await smtp.close();
+  process.stdout.write("ORBIT E2E cleanup: SMTP mock closed.\\n");
   await rm(storageRoot, { recursive: true, force: true });
+  process.stdout.write("ORBIT E2E cleanup: temporary storage removed.\\n");
 }
