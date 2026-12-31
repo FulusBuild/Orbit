@@ -1,6 +1,9 @@
 #!/usr/bin/env node
 import assert from "node:assert/strict";
 import { spawn, execFileSync } from "node:child_process";
+import { access, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import net from "node:net";
 import { randomUUID } from "node:crypto";
 
@@ -166,6 +169,85 @@ async function apiRequest(path, options = {}) {
   return { response, status: response.status, ok: response.ok, json, text, cookie: setCookieHeader(response) };
 }
 
+async function uploadFileRequest(filename, bytes, cookie, idempotencyKey, origin = webOrigin) {
+  const form = new FormData();
+  form.append("file", new Blob([bytes]), filename);
+  const response = await fetch(`${apiBase}/v1/imports/file`, {
+    method: "POST",
+    headers: {
+      Origin: origin,
+      Cookie: cookie,
+      "X-ORBIT-AI-Consent": "true",
+      "Idempotency-Key": idempotencyKey,
+    },
+    body: form,
+    redirect: "manual",
+  });
+  const text = await response.text();
+  let json = null;
+  try {
+    json = text ? JSON.parse(text) : null;
+  } catch {
+    // Preserve the raw response for an informative assertion.
+  }
+  return { status: response.status, ok: response.ok, json, text };
+}
+
+function runPsql(query) {
+  return execFileSync("psql", [
+    databaseUrl,
+    "-v", "ON_ERROR_STOP=1",
+    "-t", "-A",
+    "-c", query,
+  ], { encoding: "utf8" }).trim();
+}
+
+function sqlLiteral(value) {
+  return `'${value.replaceAll("'", "''")}'`;
+}
+
+async function waitForWorker(worker, getOutput, timeoutMs = 25_000) {
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    if (worker.exitCode !== null) {
+      throw new Error(`ORBIT worker exited before becoming ready. Output:\\n${getOutput().slice(-5000)}`);
+    }
+    if (getOutput().includes("ORBIT worker started.")) return;
+    await delay(100);
+  }
+  throw new Error(`ORBIT worker did not become ready. Output:\\n${getOutput().slice(-5000)}`);
+}
+
+async function waitForSourcePurges(worker, getOutput, userId, expectedCount, timeoutMs = 30_000) {
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    if (worker.exitCode !== null) {
+      throw new Error(`ORBIT worker exited during source-purge recovery. Output:\\n${getOutput().slice(-5000)}`);
+    }
+    const completed = Number(runPsql(
+      `SELECT count(*) FROM orbit.file_purges WHERE user_id = ${sqlLiteral(userId)} AND status = 'completed'`,
+    ));
+    if (completed >= expectedCount) return;
+    await delay(150);
+  }
+  throw new Error(`Source purges did not complete after worker restart simulation. Expected ${expectedCount}. Output:\\n${getOutput().slice(-5000)}`);
+}
+
+async function stopChild(child) {
+  if (!child || child.exitCode !== null) return;
+  child.kill("SIGTERM");
+  await new Promise((resolve) => {
+    const timeout = setTimeout(() => {
+      child.kill("SIGKILL");
+      resolve();
+    }, 8000);
+    child.once("exit", () => {
+      clearTimeout(timeout);
+      resolve();
+    });
+  });
+}
+
 async function waitForApi(child) {
   const deadline = Date.now() + 25_000;
   while (Date.now() < deadline) {
@@ -184,6 +266,9 @@ async function waitForApi(child) {
 }
 
 const smtp = await startSmtpSink();
+const storageRoot = await mkdtemp(join(tmpdir(), "orbit-e2e-storage-"));
+let worker = null;
+let workerOutput = "";
 const api = spawn(process.execPath, ["apps/api/dist/server.js"], {
   cwd: process.cwd(),
   env: {
@@ -191,7 +276,7 @@ const api = spawn(process.execPath, ["apps/api/dist/server.js"], {
     NODE_ENV: "test",
     API_HOST: "127.0.0.1",
     API_PORT: String(apiPort),
-    AI_PROCESSING_ENABLED: "false",
+    ORBIT_STORAGE_DIR: storageRoot,
   },
   stdio: ["ignore", "pipe", "pipe"],
 });
@@ -451,6 +536,126 @@ try {
     "Deleting one user's memory affected another user's identical memory.",
   );
 
+  // Prove a filesystem failure does not create a database source row.
+  const secondUserId = secondMe.json?.user?.id;
+  assert.ok(typeof secondUserId === "string", "Second user's ID was missing from /v1/me.");
+  const storageBlocker = join(storageRoot, secondUserId);
+  await writeFile(storageBlocker, "This file deliberately blocks the user storage directory.");
+  const failedStorageUpload = await uploadFileRequest(
+    "blocked.txt",
+    Buffer.from("This upload must fail before database persistence."),
+    secondLogin.cookie,
+    `orbit-storage-failure-${id}`,
+  );
+  assert.equal(failedStorageUpload.status, 500, "A failed private storage write did not return a server error.");
+  const failedStorageSourceCount = Number(runPsql(
+    `SELECT count(*) FROM orbit.sources WHERE user_id = ${sqlLiteral(secondUserId)}`,
+  ));
+  assert.equal(failedStorageSourceCount, 0, "A failed storage write left a database source row.");
+  await rm(storageBlocker, { force: true });
+
+  // Invalid file types/signatures/text and the exact configured size boundary
+  // must be rejected or accepted before any import is persisted.
+  const invalidExtension = await uploadFileRequest(
+    "archive.zip", Buffer.from("not a supported file"), newLogin.cookie, `orbit-upload-type-${id}`,
+  );
+  assert.equal(invalidExtension.status, 415, "The upload route accepted an unsupported file extension.");
+
+  const invalidPdf = await uploadFileRequest(
+    "not-a-pdf.pdf", Buffer.from("plain text, not a PDF"), newLogin.cookie, `orbit-upload-pdf-${id}`,
+  );
+  assert.equal(invalidPdf.status, 415, "The upload route accepted a PDF with invalid signature bytes.");
+
+  const invalidUtf8 = await uploadFileRequest(
+    "invalid.txt", Buffer.from([0xc3, 0x28]), newLogin.cookie, `orbit-upload-utf8-${id}`,
+  );
+  assert.equal(invalidUtf8.status, 415, "The upload route accepted invalid UTF-8.");
+
+  const overLimit = await uploadFileRequest(
+    "too-large.txt", Buffer.alloc(1025, 0x20), newLogin.cookie, `orbit-upload-size-${id}`,
+  );
+  assert.equal(overLimit.status, 413, "The upload route accepted a file larger than the configured limit.");
+
+  const exactlyAtLimit = Buffer.alloc(1024, 0x20);
+  exactlyAtLimit.write("ORBIT upload E2E file", 0, "utf8");
+  const uploadKey = `orbit-upload-${id}`;
+  const firstUpload = await uploadFileRequest("memory.txt", exactlyAtLimit, newLogin.cookie, uploadKey);
+  assert.equal(firstUpload.status, 202, `A valid file at the configured size limit was rejected: ${firstUpload.text.slice(0, 500)}`);
+  const importId = firstUpload.json?.import?.id;
+  assert.ok(typeof importId === "string", "A successful file upload did not return an import ID.");
+
+  const duplicateUpload = await uploadFileRequest("memory.txt", exactlyAtLimit, newLogin.cookie, uploadKey);
+  assert.equal(duplicateUpload.status, 200, "An identical upload with the same idempotency key was not recognized.");
+  assert.equal(duplicateUpload.json?.import?.id, importId, "An identical retry created a second import.");
+
+  const conflictingUpload = await uploadFileRequest(
+    "memory.txt",
+    Buffer.from("A different file using the same idempotency key."),
+    newLogin.cookie,
+    uploadKey,
+  );
+  assert.equal(conflictingUpload.status, 409, "A reused upload key with different file content was not rejected.");
+
+  const sourceStorageKey = runPsql(
+    `SELECT storage_key FROM orbit.sources WHERE user_id = ${sqlLiteral(newMe.json.user.id)} AND import_id = ${sqlLiteral(importId)} LIMIT 1`,
+  );
+  assert.ok(sourceStorageKey, "The accepted upload did not create a source storage key.");
+  const storedSourcePath = join(storageRoot, ...sourceStorageKey.split("/"));
+  assert.deepEqual(
+    await readFile(storedSourcePath),
+    exactlyAtLimit,
+    "The private source file did not match the uploaded bytes.",
+  );
+
+  const deletedImport = await apiRequest(`/v1/imports/${importId}`, {
+    method: "DELETE",
+    cookie: newLogin.cookie,
+  });
+  assert.equal(deletedImport.status, 202, "The owner could not delete their imported file.");
+
+  // Simulate an abrupt worker exit after it claimed the file-purge records.
+  const expectedPurgeCount = Number(runPsql(
+    `SELECT count(*) FROM orbit.file_purges WHERE user_id = ${sqlLiteral(newMe.json.user.id)}`,
+  ));
+  assert.equal(expectedPurgeCount, 3, "The upload retry/conflict and source deletion did not each create a durable purge record.");
+  const markedStale = Number(runPsql(
+    `WITH stale AS (
+       UPDATE orbit.file_purges
+       SET status = 'running', updated_at = now() - interval '16 minutes'
+       WHERE user_id = ${sqlLiteral(newMe.json.user.id)} AND status <> 'completed'
+       RETURNING 1
+     )
+     SELECT count(*) FROM stale`,
+  ));
+  assert.equal(markedStale, expectedPurgeCount, "Could not prepare the stale purge state for restart recovery.");
+
+  worker = spawn(process.execPath, ["apps/worker/dist/worker.js"], {
+    cwd: process.cwd(),
+    env: {
+      ...process.env,
+      NODE_ENV: "test",
+      ORBIT_STORAGE_DIR: storageRoot,
+    },
+    stdio: ["ignore", "pipe", "pipe"],
+  });
+  worker.stdout.setEncoding("utf8").on("data", (chunk) => { workerOutput += chunk; });
+  worker.stderr.setEncoding("utf8").on("data", (chunk) => { workerOutput += chunk; });
+  await waitForWorker(worker, () => workerOutput);
+  await waitForSourcePurges(worker, () => workerOutput, newMe.json.user.id, expectedPurgeCount);
+
+  const purgedStorageKeys = runPsql(
+    `SELECT storage_key FROM orbit.file_purges WHERE user_id = ${sqlLiteral(newMe.json.user.id)} ORDER BY created_at`,
+  ).split(/\\r?\\n/u).filter(Boolean);
+  assert.equal(purgedStorageKeys.length, expectedPurgeCount, "Unexpected number of file-purge records.");
+  for (const storageKey of purgedStorageKeys) {
+    await assert.rejects(
+      access(join(storageRoot, ...storageKey.split("/"))),
+      "A source file remained after its purge job completed.",
+    );
+  }
+  await stopChild(worker);
+  worker = null;
+
   // Exercise the custom sign-in rate limit using one isolated test IP.
   const signinRateIp = "198.51.100.20";
   for (let attempt = 0; attempt < 5; attempt++) {
@@ -501,23 +706,15 @@ try {
   });
   assert.equal(recoveryLimited.status, 429, "The password-recovery rate limit did not reject the fourth request.");
 
-  console.log("ORBIT auth E2E passed: signup, unverified-login denial, email verification, sign-in, sign-out, session expiry, password recovery, reset-session revocation and rate limits.");
+  console.log("ORBIT platform E2E passed: authentication, two-user memory ownership, upload type/signature/size checks, idempotency, failed-storage handling and source-purge recovery after a stale worker state.");
 } catch (error) {
   console.error(error instanceof Error ? error.stack ?? error.message : String(error));
   if (apiOutput) console.error("API output (last 5 KB):\n" + apiOutput.slice(-5000));
+  if (workerOutput) console.error("Worker output (last 5 KB):\n" + workerOutput.slice(-5000));
   process.exitCode = 1;
 } finally {
-  api.kill("SIGTERM");
-  await new Promise((resolve) => {
-    if (api.exitCode !== null) return resolve();
-    const timeout = setTimeout(() => {
-      api.kill("SIGKILL");
-      resolve();
-    }, 5000);
-    api.once("exit", () => {
-      clearTimeout(timeout);
-      resolve();
-    });
-  });
+  await stopChild(worker);
+  await stopChild(api);
   await new Promise((resolve) => smtp.close(() => resolve()));
+  await rm(storageRoot, { recursive: true, force: true });
 }

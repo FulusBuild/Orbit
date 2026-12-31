@@ -138,7 +138,10 @@ jobs:
       - name: Test API upload validation
         run: npm run test:api
 
-      - name: Test auth journeys, memory routes and tenant isolation end to end
+      - name: Build worker for background lifecycle E2E
+        run: npm run build:worker
+
+      - name: Test auth, memory, upload lifecycle and source-purge recovery end to end
         env:
           NODE_ENV: test
           APP_DATABASE_URL: postgresql://orbit_api:api-test@localhost:5432/orbit
@@ -154,14 +157,24 @@ jobs:
           SMTP_USER: ci-test
           SMTP_PASSWORD: ci-test
           SMTP_FROM: "ORBIT <no-reply@example.com>"
-          AI_PROCESSING_ENABLED: "false"
+          QUEUE_DATABASE_URL: postgresql://orbit_queue:queue-test@localhost:5432/orbit
+          WORKER_DATABASE_URL: postgresql://orbit_worker:worker-test@localhost:5432/orbit
+          ORBIT_STORAGE_DIR: /tmp/orbit-ci-storage
+          IMPORT_MAX_FILE_BYTES: "1024"
+          AI_PROCESSING_ENABLED: "true"
+          AI_API_BASE_URL: https://ai-ci.example.test/v1
+          AI_API_KEY: ci-no-request-key
+          AI_MODEL: ci-no-request-model
+          AI_PROVIDER_NAME: ORBIT CI stub
+          AI_PROVIDER_PRIVACY_URL: https://example.test/privacy
+          AI_PROVIDER_DATA_TERMS_URL: https://example.test/data-terms
+          AI_INPUT_COST_MICROUSD_PER_MILLION_TOKENS: "1"
+          AI_OUTPUT_COST_MICROUSD_PER_MILLION_TOKENS: "1"
+          AI_GLOBAL_MAX_DAILY_COST_MICROUSD: "1000000"
         run: node scripts/auth-e2e.mjs
 
       - name: Test worker parser child
         run: npm run test:worker
-
-      - name: Build worker
-        run: npm run build:worker
 
       - name: Build web application
         run: npm run build:web
