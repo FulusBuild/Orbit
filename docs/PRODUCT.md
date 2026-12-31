@@ -67,7 +67,7 @@ A memory is a concise piece of information the user may want to find or reuse la
 - Origin and review status are independent.
 - Users can create, edit, confirm, reject and delete memories individually or in bulk where appropriate.
 - Users can inspect the original supporting passage and source while it exists.
-- Deleting a source or import removes its raw material, passages and source links. An unreviewed, unedited extraction supported only by that source is removed; a confirmed or user-edited memory is retained without a dangling source link. User-written memories are independent of imported sources.
+- Deleting a source or import removes its raw material, passages and source links. An unreviewed, unedited candidate supported only by that source is removed. Explicitly rejected decisions, confirmed memories and user-edited context are retained without a dangling source link. User-written memories are independent of imported sources.
 - Categories are helpful defaults, not mandatory filing work: Personal, Preferences, Goals, Knowledge, Decisions, Projects and Relationships. Users should not have to choose a category during import.
 
 ## Import and AI
