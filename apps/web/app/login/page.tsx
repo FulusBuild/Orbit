@@ -77,7 +77,7 @@ export default function LoginPage() {
           {mode === "signup" && <label>Your name<input autoComplete="name" value={name} onChange={(event) => setName(event.target.value)} required maxLength={80}/></label>}
           <label>Email address<input type="email" autoComplete="email" value={email} onChange={(event) => setEmail(event.target.value)} required/></label>
           {mode !== "forgot" && <label>Password<input type="password" autoComplete={mode === "signup" ? "new-password" : "current-password"} value={password} onChange={(event) => setPassword(event.target.value)} required minLength={mode === "signup" ? 12 : 1} maxLength={128}/>{mode === "signup" && <small>Use at least 12 characters.</small>}</label>}
-          {message && <p className={isError ? "form-message error" : "form-message"} role="status">{message}</p>}
+          {message && <p className={isError ? "form-message error" : "form-message"} role={isError ? "alert" : "status"}>{message}</p>}
           <button className="primary-button auth-submit" disabled={busy}>{busy ? "Please wait..." : mode === "signup" ? "Create account" : mode === "forgot" ? "Send reset link" : "Sign in"}</button>
         </form>
         <div className="auth-links">
