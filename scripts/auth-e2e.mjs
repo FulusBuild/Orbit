@@ -1719,6 +1719,7 @@ try {
       NODE_ENV: "test",
       ORBIT_STORAGE_DIR: storageRoot,
       ...aiProviderEnv,
+      ...parserSandboxEnv,
     },
     stdio: ["ignore", "pipe", "pipe"],
   });
