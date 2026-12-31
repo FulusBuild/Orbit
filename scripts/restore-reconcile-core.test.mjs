@@ -15,8 +15,12 @@ function event(userId, eventId, sequence, digest) {
     schemaVersion: 1,
     userId,
     eventId,
+    eventType: "account_deletion_intent",
+    createdAt: "2026-12-31T00:00:00.000Z",
     sequence,
+    previousDigest: sequence === 1 ? "0".repeat(64) : "a".repeat(64),
     digest,
+    signature: "c".repeat(64),
   };
 }
 

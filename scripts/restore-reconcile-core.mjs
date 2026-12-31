@@ -5,15 +5,31 @@ import { dirname, resolve } from "node:path";
 const uuidPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 const digestPattern = /^[a-f0-9]{64}$/i;
 
-function assertLedgerEvent(event) {
-  if (!event || !uuidPattern.test(event.userId ?? "") ||
-      !uuidPattern.test(event.eventId ?? "") ||
-      !Number.isSafeInteger(event.sequence) || event.sequence < 1 ||
-      !digestPattern.test(event.digest ?? "")) {
-    throw new Error("LEDGER_EVENT_INVALID");
+function assertLedgerEvents(events) {
+  if (!Array.isArray(events)) throw new Error("LEDGER_EVENT_LIST_INVALID");
+  const seenEventIds = new Set();
+  const seenUserIds = new Set();
+  let previousDigest = "0".repeat(64);
+
+  for (let index = 0; index < events.length; index += 1) {
+    const event = events[index];
+    if (!event || event.schemaVersion !== 1 ||
+        event.eventType !== "account_deletion_intent" ||
+        !uuidPattern.test(event.userId ?? "") ||
+        !uuidPattern.test(event.eventId ?? "") ||
+        !Number.isSafeInteger(event.sequence) || event.sequence !== index + 1 ||
+        event.previousDigest !== previousDigest ||
+        !digestPattern.test(event.digest ?? "") ||
+        !digestPattern.test(event.signature ?? "") ||
+        typeof event.createdAt !== "string" || !Number.isFinite(Date.parse(event.createdAt)) ||
+        seenEventIds.has(event.eventId) || seenUserIds.has(event.userId)) {
+      throw new Error("LEDGER_EVENT_INVALID");
+    }
+    seenEventIds.add(event.eventId);
+    seenUserIds.add(event.userId);
+    previousDigest = event.digest;
   }
 }
-
 export function lastCheckpoint(events) {
   const last = events.at(-1);
   return last
@@ -91,8 +107,8 @@ export async function reconcileDeletionIntents({
     let stable = false;
     for (let round = 0; round < maxRounds; round += 1) {
       const events = await ledger.listDeletionIntents();
+      assertLedgerEvents(events);
       for (const event of events) {
-        assertLedgerEvent(event);
         if (processed.has(event.eventId)) continue;
         await storage.markUserDeleting(event.userId);
         await storage.deleteUserObjects(event.userId);
@@ -110,7 +126,7 @@ export async function reconcileDeletionIntents({
       }
 
       const confirmation = await ledger.listDeletionIntents();
-      for (const event of confirmation) assertLedgerEvent(event);
+      assertLedgerEvents(confirmation);
       const processedHead = lastCheckpoint(events);
       const confirmedHead = lastCheckpoint(confirmation);
       manifest.ledgerHighWater = confirmedHead;
