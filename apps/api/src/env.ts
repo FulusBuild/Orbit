@@ -81,6 +81,13 @@ const schema = z.object({
       message: "Production must use private S3 object storage; local filesystem storage is development/test only.",
     });
   }
+  if (value.NODE_ENV === "production" && value.ORBIT_STORAGE_DRIVER === "s3" && !value.ORBIT_S3_KMS_KEY_ID) {
+    context.addIssue({
+      code: "custom",
+      path: ["ORBIT_S3_KMS_KEY_ID"],
+      message: "Production S3 storage requires an explicit customer-managed KMS key.",
+    });
+  }
   if (value.NODE_ENV === "production" && value.ORBIT_S3_ENDPOINT_URL && new URL(value.ORBIT_S3_ENDPOINT_URL).protocol !== "https:") {
     context.addIssue({
       code: "custom",
