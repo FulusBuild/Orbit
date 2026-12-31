@@ -432,9 +432,12 @@ export function createS3FileStorage(options: S3FileStorageOptions): PrivateFileS
     async markUserDeleting(userId) {
       assertUuid(userId);
       const key = `_orbit/deleting/${userId}`;
-      const response = await client.send("PUT", key, [], Buffer.from(new Date().toISOString()), {
-        "if-none-match": "*",
-      });
+      const headers: Record<string, string> = { "if-none-match": "*" };
+      if (options.kmsKeyId) {
+        headers["x-amz-server-side-encryption"] = "aws:kms";
+        headers["x-amz-server-side-encryption-aws-kms-key-id"] = options.kmsKeyId;
+      }
+      const response = await client.send("PUT", key, [], Buffer.from(new Date().toISOString()), headers);
       if (response.status === 412) return;
       if (!response.ok) throw new StorageError("io_error");
     },
