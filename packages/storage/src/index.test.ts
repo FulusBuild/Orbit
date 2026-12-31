@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
@@ -61,6 +61,39 @@ test("stores and reads original sources using private opaque keys", async () => 
     });
     assert.equal(key, `${userId}/${sourceId}.txt`);
     assert.deepEqual(await storage.get(key), content);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+
+test("removes a temporary source file when publishing to storage fails", async () => {
+  const root = await mkdtemp(join(tmpdir(), "orbit-source-storage-failure-"));
+  const storage = createLocalFileStorage(root);
+  const userId = "10000000-0000-4000-8000-000000000001";
+  const sourceId = "30000000-0000-4000-8000-000000000001";
+  const userDirectory = join(root, userId);
+  const blockedDestination = join(userDirectory, sourceId + ".txt");
+
+  try {
+    await mkdir(blockedDestination, { recursive: true });
+    await writeFile(join(blockedDestination, "sentinel"), "keep this directory intact");
+
+    await assert.rejects(
+      storage.putSource({
+        userId,
+        sourceId,
+        extension: "txt",
+        content: Buffer.from("temporary source bytes"),
+      }),
+      (error: unknown) => error instanceof StorageError && error.code === "io_error",
+    );
+
+    assert.deepEqual(await readdir(userDirectory), [sourceId + ".txt"]);
+    assert.equal(
+      await readFile(join(blockedDestination, "sentinel"), "utf8"),
+      "keep this directory intact",
+    );
   } finally {
     await rm(root, { recursive: true, force: true });
   }

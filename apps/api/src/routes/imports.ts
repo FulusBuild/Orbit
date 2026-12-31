@@ -250,7 +250,7 @@ export async function registerImportRoutes(app: FastifyInstance): Promise<void> 
         return reply.code(409).send({ error: "This idempotency key was already used for a different file." });
       }
       if (outcome.kind === "existing") {
-        await queuePrivateFilePurge(session.user.id, storageKey).catch(() => undefined);
+        await queuePrivateFilePurge(session.user.id, storageKey).catch(async () => sourceStorage.delete(storageKey).catch(() => undefined));
         if (outcome.attemptId && outcome.existingSourceId) {
           try {
             await enqueueExtraction({
