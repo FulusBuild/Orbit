@@ -333,8 +333,22 @@ export function createS3FileStorage(options: S3FileStorageOptions): PrivateFileS
   }
 
   async function hasVersion(prefix: string): Promise<boolean> {
-    const page = await listVersionPage(prefix);
-    return page.versions.some((version) => version.key.startsWith(prefix));
+    let keyMarker: string | undefined;
+    let versionIdMarker: string | undefined;
+    const seenMarkers = new Set<string>();
+
+    for (let pageCount = 0; pageCount < 10_000; pageCount += 1) {
+      const page = await listVersionPage(prefix, keyMarker, versionIdMarker);
+      if (page.versions.some((version) => version.key.startsWith(prefix))) return true;
+      if (!page.truncated) return false;
+      if (page.nextKeyMarker === undefined) throw new StorageError("io_error");
+      const marker = `${page.nextKeyMarker}\\u0000${page.nextVersionIdMarker ?? ""}`;
+      if (seenMarkers.has(marker)) throw new StorageError("io_error");
+      seenMarkers.add(marker);
+      keyMarker = page.nextKeyMarker;
+      versionIdMarker = page.nextVersionIdMarker;
+    }
+    throw new StorageError("io_error");
   }
 
   async function removeAllVersions(prefix: string, exactKey?: string): Promise<void> {
