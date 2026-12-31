@@ -656,7 +656,7 @@ export async function registerImportRoutes(app: FastifyInstance): Promise<void> 
     return reply.code(202).send({ message: "The source was deleted. Memories supported only by it were removed." });
   });
 
-  app.get<{ Params: { id: string }; Querystring: { passageId?: string } }>("/v1/sources/:id/passages/:passageId", async (request, reply) => {
+  app.get<{ Params: { id: string; passageId: string } }>("/v1/sources/:id/passages/:passageId", async (request, reply) => {
     const session = await requireSession(request, reply);
     if (!session) return;
     const sourceId = z.string().uuid().safeParse(request.params.id);
@@ -702,7 +702,7 @@ export async function registerImportRoutes(app: FastifyInstance): Promise<void> 
     });
 
     return reply.send({
-      revoked: outcome > 0,
+      revoked: outcome !== null && outcome > 0,
       message: "Automatic processing consent has been withdrawn. Pending suggestions will not be saved.",
     });
   });
