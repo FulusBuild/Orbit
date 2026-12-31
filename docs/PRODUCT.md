@@ -4,6 +4,24 @@ ORBIT is a personal digital memory and context management platform. It helps peo
 
 The product promise is: **Your digital life. Your context. Your control.**
 
+## Long-term product vision: a portable context container
+
+ORBIT is intended to become a portable container for a person's digital context. The SD-card analogy is useful: the person keeps their context in ORBIT and can connect it to compatible applications when they need it. The application is a place where the person works; it should not become the exclusive owner or permanent home of their context.
+
+A future user journey should allow a person to:
+
+1. Maintain their canonical personal context in ORBIT.
+2. Connect ORBIT to a compatible AI or productivity application.
+3. Choose or approve the context that application may use for a task.
+4. Work in that application with relevant context available.
+5. Disconnect the application or revoke its access, while keeping the canonical context in ORBIT.
+
+This vision requires portable data representation, stable integration contracts, explicit permissions, scoped context sharing, revocation and clear records of access. It does not require every application to receive the entire context. Applications should receive only the information needed for the task and only under the user's authority.
+
+The analogy describes portability and user control; it does not mean ORBIT is literally a removable storage device or that every application can connect without integration work.
+
+**V1 boundary:** the current V1 builds the trusted context store and its management lifecycle. It does not yet implement third-party application connectors, OAuth authorization, MCP, a public integration API or live context synchronisation. Existing Markdown and JSON exports provide basic portability, but are not the final integration experience.
+
 ## The core experience
 
 1. **Bring information in:** upload a supported file, paste text or create a memory yourself.
@@ -91,6 +109,10 @@ Users can search using ordinary words and phrases. Search results should show co
 - Users can delete memories, sources, imports, exports and accounts. Deletion covers active database records, original files, parsed text, passages/excerpts, generated exports and pending work.
 - Design for mobile first, low bandwidth, interrupted uploads, readable typography, sufficient contrast, keyboard use and assistive technologies.
 - Use plain language, useful empty states and actionable error messages.
+
+## Long-term capabilities (not V1 commitments)
+
+The longer-term direction may include a versioned portable context format, a permissioned connection layer, application-specific context selection, access revocation, audit history, and supported connectors or standards such as OAuth-based integrations or MCP where they fit. These must be separately designed and threat-modelled before implementation. Do not treat this list as approval to add them to V1.
 
 ## V1 non-goals
 
