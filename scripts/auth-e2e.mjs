@@ -1543,6 +1543,9 @@ try {
     cookie: newLogin.cookie,
   });
   assert.equal(editedExtracted.status, 200, "Could not edit source-derived context before source deletion.");
+  assert.equal(editedExtracted.json?.memory?.origin, "stated", "Editing extracted context rewrote its original source origin.");
+  assert.ok(editedExtracted.json?.memory?.user_edited_at, "Editing extracted context did not record user curation.");
+  assert.equal(editedExtracted.json?.memory?.last_verified_at, null, "Editing an unconfirmed candidate incorrectly marked it verified.");
   const confirmedExtracted = await apiRequest("/v1/memories/" + confirmedExtractedMemoryId, {
     method: "PATCH",
     body: { status: "confirmed" },
