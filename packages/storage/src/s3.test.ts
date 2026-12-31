@@ -241,3 +241,66 @@ test("SigV4 matches the published AWS S3 canonical-signature example", async () 
     );
   });
 });
+
+test("S3 upload racing with an account deletion fence is purged and rejected", async () => {
+  await withAwsCredentials(async () => {
+    let markerWritten = false;
+    let markerChecks = 0;
+    let versionLists = 0;
+    const deleted: string[] = [];
+    const objectKey = userId + "/" + sourceId + ".txt";
+
+    const fetchImpl: typeof fetch = async (input, init) => {
+      const details = requestDetails(input, init);
+      if (details.method === "GET" && details.url.searchParams.get("list-type") === "2") {
+        markerChecks += 1;
+        assert.equal(details.url.searchParams.get("prefix"), "_orbit/deleting/" + userId);
+        return response(markerWritten
+          ? "<ListBucketResult><Contents><Key>_orbit/deleting/" + userId + "</Key></Contents><IsTruncated>false</IsTruncated></ListBucketResult>"
+          : "<ListBucketResult><IsTruncated>false</IsTruncated></ListBucketResult>");
+      }
+
+      if (details.method === "PUT" && details.url.pathname.endsWith("/" + objectKey)) {
+        // Simulate another deletion worker publishing the permanent fence
+        // after this upload's preflight check but before its postflight check.
+        markerWritten = true;
+        return response();
+      }
+
+      if (details.method === "GET" && details.url.searchParams.has("versions")) {
+        versionLists += 1;
+        return response(versionLists === 1
+          ? "<ListVersionsResult><Version><Key>" + userId + "%2F" + sourceId + ".txt</Key><VersionId>late-upload-v1</VersionId></Version><IsTruncated>false</IsTruncated></ListVersionsResult>"
+          : "<ListVersionsResult><IsTruncated>false</IsTruncated></ListVersionsResult>");
+      }
+
+      if (details.method === "DELETE") {
+        deleted.push(details.url.searchParams.get("versionId") ?? "missing-version");
+        return response(null, 204);
+      }
+      return response(null, 500);
+    };
+
+    const storage = createS3FileStorage({
+      bucket: "orbit-private-data",
+      region: "us-east-1",
+      fetchImpl,
+    });
+
+    await assert.rejects(
+      storage.putSource({
+        userId,
+        sourceId,
+        extension: "txt",
+        content: Buffer.from("late private source bytes"),
+      }),
+      (error: unknown) => Boolean(
+        error && typeof error === "object" && "code" in error && error.code === "io_error",
+      ),
+    );
+
+    assert.equal(markerChecks, 2, "the owner fence is checked before and after publishing");
+    assert.equal(versionLists, 2, "the racing object is purged and the empty prefix is verified");
+    assert.deepEqual(deleted, ["late-upload-v1"]);
+  });
+});
