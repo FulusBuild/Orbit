@@ -13,7 +13,7 @@ export const portableContextV1Schema = z.object({
   generatedAt: dateTimeSchema,
   memories: z.array(z.object({
     id: z.string().uuid(),
-    content: dateTimeSchema,
+    content: z.string().min(1),
     category: z.enum(MEMORY_CATEGORIES),
     origin: z.enum(["stated", "inferred", "user_written"]),
     reviewStatus: z.enum(["candidate", "confirmed", "rejected"]),
@@ -24,7 +24,7 @@ export const portableContextV1Schema = z.object({
     userEditedAt: dateTimeSchema.nullable(),
     sources: z.array(z.object({
       id: z.string().uuid(),
-      title: dateTimeSchema,
+      title: z.string().min(1),
       passageId: z.string().uuid(),
       locator: z.unknown(),
     }).strict()),
