@@ -162,6 +162,9 @@ jobs:
       - name: Test private storage adapter
         run: npm run test:storage
 
+      - name: Check S3 integration script syntax
+        run: node --check scripts/s3-compatible-storage-integration.mjs
+
       - name: Wait for local S3-compatible test service
         run: |
           ready=false

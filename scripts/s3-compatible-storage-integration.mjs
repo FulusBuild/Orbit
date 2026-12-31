@@ -62,60 +62,34 @@ async function createVersionedBucket(client) {
   }
 }
 async function removeBucket(client) {
-  try {
-    let keyMarker;
-    let versionIdMarker;
-    for (let page = 0; page < 100; page += 1) {
-      const query = [
-        ["versions", ""],
-        ["max-keys", "1000"],
-        ["encoding-type", "url"],
-      ];
-      if (keyMarker !== undefined) query.push(["key-marker", keyMarker]);
-      if (versionIdMarker !== undefined) query.push(["version-id-marker", versionIdMarker]);
-      const response = await client.send("GET", undefined, query);
-      expectOk(response, "CLEANUP_LIST_VERSIONS");
-      const xml = await response.text();
-      const blocks = new RegExp(
-        "<Version>([\\\\s\\\\S]*?)</Version>|<DeleteMarker>([\\\\s\\\\S]*?)</DeleteMarker>",
-        "g",
-      );
-      let deleted = 0;
-      for (const match of xml.matchAll(blocks)) {
-        const block = match[1] ?? match[2];
-        const keyValue = xmlValue(block, "Key");
-        const versionId = xmlValue(block, "VersionId");
-        if (keyValue === undefined || versionId === undefined) {
-          throw new Error("S3_INTEGRATION_CLEANUP_MALFORMED_VERSION");
-        }
-        const key = decodeURIComponent(keyValue);
-        expectOk(await client.send("DELETE", key, [["versionId", versionId]]), "CLEANUP_DELETE_VERSION");
-        deleted += 1;
-      }
-      if (xmlValue(xml, "IsTruncated") !== "true") {
-        const verify = await client.send("GET", undefined, [
-          ["versions", ""],
-          ["max-keys", "1000"],
-          ["encoding-type", "url"],
-        ]);
-        expectOk(verify, "CLEANUP_VERIFY_LIST_VERSIONS");
-        const remainingXml = await verify.text();
-        if (/<Version>|<DeleteMarker>/.test(remainingXml)) {
-          throw new Error("S3_INTEGRATION_CLEANUP_VERSIONS_REMAIN");
-        }
-        expectOk(await client.send("DELETE"), "CLEANUP_DELETE_BUCKET");
-        return;
-      }
-      keyMarker = xmlValue(xml, "NextKeyMarker");
-      versionIdMarker = xmlValue(xml, "NextVersionIdMarker");
-      if (!keyMarker) throw new Error("S3_INTEGRATION_CLEANUP_PAGINATION_MARKER_MISSING");
-      if (deleted === 0) throw new Error("S3_INTEGRATION_CLEANUP_PAGE_EMPTY");
+  // Always restart from the first page after deleting versions. Advancing an
+  // S3 marker while deleting its preceding entries can skip objects as the
+  // listing changes underneath the cleanup loop.
+  for (let pass = 0; pass < 100; pass += 1) {
+    const response = await client.send("GET", undefined, [
+      ["versions", ""],
+      ["max-keys", "1000"],
+      ["encoding-type", "url"],
+    ]);
+    expectOk(response, "CLEANUP_LIST_VERSIONS");
+    const xml = await response.text();
+    const versions = [...xml.matchAll(/<(Version|DeleteMarker)(?:\s[^>]*)?>([\s\S]*?)<\/\1>/g)];
+    if (versions.length === 0) {
+      expectOk(await client.send("DELETE"), "CLEANUP_DELETE_BUCKET");
+      return;
     }
-    throw new Error("S3_INTEGRATION_CLEANUP_PAGINATION_LIMIT");
-  } catch (error) {
-    process.stderr.write("Temporary S3 bucket cleanup warning: " +
-      (error instanceof Error ? error.message : "unknown error") + "\n");
+
+    for (const match of versions) {
+      const keyValue = xmlValue(match[2], "Key");
+      const versionId = xmlValue(match[2], "VersionId");
+      if (keyValue === undefined || versionId === undefined) {
+        throw new Error("S3_INTEGRATION_CLEANUP_MALFORMED_VERSION");
+      }
+      const key = decodeURIComponent(keyValue);
+      expectOk(await client.send("DELETE", key, [["versionId", versionId]]), "CLEANUP_DELETE_VERSION");
+    }
   }
+  throw new Error("S3_INTEGRATION_CLEANUP_PAGINATION_LIMIT");
 }
 async function expectStorageError(operation, code) {
   await assert.rejects(operation, (error) =>
