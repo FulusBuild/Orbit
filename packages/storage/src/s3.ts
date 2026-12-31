@@ -9,7 +9,7 @@ type AwsCredentials = {
   expiration?: number;
 };
 
-type S3FileStorageOptions = {
+export type S3FileStorageOptions = {
   bucket: string;
   region: string;
   endpoint?: string;
@@ -353,7 +353,7 @@ export function createS3FileStorage(options: S3FileStorageOptions): PrivateFileS
   }
 
   async function writeObject(key: string, content: Buffer): Promise<void> {
-    const headers: Record<string, string> = { "if-none-match": "*" };
+    const headers: Record<string, string> = { "if-none-match": "*", "x-amz-server-side-encryption": "aws:kms" };
     if (options.kmsKeyId) {
       headers["x-amz-server-side-encryption"] = "aws:kms";
       headers["x-amz-server-side-encryption-aws-kms-key-id"] = options.kmsKeyId;
