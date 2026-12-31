@@ -174,5 +174,20 @@ SELECT set_config('orbit.user_id','00000000-0000-4000-8000-00000000000a',true);
 DELETE FROM orbit.memories WHERE content = 'private preference';
 -- The entire test runs inside ROLLBACK; do not delete the root row as orbit_api.
 
+-- Account deletion must cascade its tombstones instead of trying to insert
+-- new tombstones after the owning user row has already been removed.
+RESET ROLE;
+SET ROLE orbit_worker;
+SELECT set_config('orbit.user_id','00000000-0000-4000-8000-00000000000a',true);
+DELETE FROM orbit.users WHERE id = orbit.current_user_id();
+DO $
+DECLARE n integer;
+BEGIN
+  SELECT count(*) INTO n
+  FROM orbit.memory_tombstones
+  WHERE user_id = '00000000-0000-4000-8000-00000000000a';
+  ASSERT n = 0, 'account deletion retained orphaned memory tombstones';
+END $;
+
 ROLLBACK;
 \echo RLS tests passed
