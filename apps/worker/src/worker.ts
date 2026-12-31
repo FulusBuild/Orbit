@@ -10,6 +10,7 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { createRequire } from "node:module";
 import { storage } from "./storage.js";
+import { deletionLedger } from "./deletion-ledger.js";
 import { workerPool } from "./database.js";
 import { aiConfigured, env } from "./env.js";
 import { handleExportJob, handleExportPurgeJob, recoverExportJobs } from "./exports.js";
@@ -1074,6 +1075,9 @@ async function handleAccountDeletionJob(rawData: unknown): Promise<void> {
 
       // Suppression tombstones must not be recreated during permanent deletion.
       await db.query("SELECT set_config('orbit.account_deleting', 'true', true)");
+      // If Better Auth did not finish its own hook after the external ledger
+      // append, this SECURITY DEFINER helper removes its identity and sessions.
+      await db.query("SELECT orbit.delete_auth_user_for_ledger($1::uuid)", [userId]);
       await db.query("DELETE FROM orbit.users WHERE id = orbit.current_user_id()");
       const completed = await db.query(
         "UPDATE orbit.account_deletion_jobs SET status = 'completed', error_code = NULL, " +
