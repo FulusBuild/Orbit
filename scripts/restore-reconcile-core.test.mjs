@@ -141,6 +141,26 @@ test("an unavailable or corrupt ledger fails before any destructive operation", 
   assert.equal(h.manifests.at(-1).status, "failed");
 });
 
+test("rejects malformed ledger events before fencing or purging an owner", async () => {
+  const h = harness([{ userId: userA, eventId: eventA, sequence: 0, digest: "x" }]);
+  let queueCalls = 0;
+  let databaseCalls = 0;
+
+  await assert.rejects(reconcileDeletionIntents({
+    backupId: "backup-local-invalid-event",
+    manifestPath: "ignored-by-test",
+    ledger: h.ledger,
+    storage: h.storage,
+    purgeQueueJobs: async () => { queueCalls += 1; return { active: 0, archived: 0 }; },
+    purgeDatabaseUser: async () => { databaseCalls += 1; },
+    persistManifest: h.persistManifest,
+  }), { message: "LEDGER_EVENT_INVALID" });
+
+  assert.deepEqual(h.actions, []);
+  assert.equal(queueCalls, 0);
+  assert.equal(databaseCalls, 0);
+});
+
 test("re-reads the ledger until the high-water mark is stable", async () => {
   const deletion = event(userA, eventA, 1, "a".repeat(64));
   const snapshots = [[], [deletion], [deletion], [deletion]];
