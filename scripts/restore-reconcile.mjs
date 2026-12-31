@@ -4,6 +4,7 @@ import { dirname, resolve } from "node:path";
 import { createHash, randomUUID } from "node:crypto";
 import { Pool } from "pg";
 import { createPrivateFileStorage, S3DeletionLedger } from "@orbit/storage";
+import { verifyDatabaseIdentity, verifyRestoreBucketIdentity } from "./restore-target-verification.mjs";
 
 loadDotEnv({ path: resolve(process.cwd(), ".env"), override: false });
 
@@ -16,25 +17,6 @@ function required(name) {
 function uuid(value) {
   if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(value)) {
     throw new Error("LEDGER_EVENT_INVALID_USER_ID");
-  }
-}
-
-async function verifyDatabaseIdentity(pool, label, expected) {
-  if (!expected.database || !expected.role.startsWith("orbit_restore_") ||
-      !expected.clusterName.startsWith("orbit-staging-")) {
-    throw new Error("RESTORE_EXPECTED_" + label + "_IDENTITY_INVALID");
-  }
-
-  const result = await pool.query(
-    "SELECT current_database() AS database_name, current_user AS role_name, " +
-    "current_setting('cluster_name', true) AS cluster_name",
-  );
-  const actual = result.rows[0];
-  if (!actual ||
-      actual.database_name !== expected.database ||
-      actual.role_name !== expected.role ||
-      actual.cluster_name !== expected.clusterName) {
-    throw new Error("RESTORE_DATABASE_IDENTITY_MISMATCH_" + label);
   }
 }
 
@@ -169,7 +151,7 @@ async function purgeDatabaseUser(pool, event) {
 async function main() {
   if (process.env.ORBIT_RESTORE_TARGET !== "staging" ||
       process.env.ORBIT_RESTORE_FENCED !== "true") {
-    throw new Error("RESTORE_REFUSED_UNLESS_TARGET_STAGING_AND_TRAFFIC_FENCED");
+    throw new Error("RESTORE_REFUSED_UNLESS_STAGING_OPERATOR_FENCE_ATTESTED");
   }
   if (process.env.ORBIT_STORAGE_DRIVER !== "s3") {
     throw new Error("RESTORE_REQUIRES_PRIVATE_S3_STORAGE");
@@ -204,10 +186,12 @@ async function main() {
     ledgerKmsKeyId: required("ORBIT_DELETION_LEDGER_KMS_KEY_ID"),
     ledgerHmacKey: required("ORBIT_DELETION_LEDGER_HMAC_KEY"),
   };
-  if (restoreBucket !== config.expectedDataBucket ||
-      ledgerBucket !== config.expectedLedgerBucket) {
-    throw new Error("RESTORE_BUCKET_IDENTITY_MISMATCH");
-  }
+  verifyRestoreBucketIdentity(
+    restoreBucket,
+    ledgerBucket,
+    config.expectedDataBucket,
+    config.expectedLedgerBucket,
+  );
   if (config.workerIdentity.role === config.queueIdentity.role) {
     throw new Error("RESTORE_DATABASE_ROLES_MUST_BE_DISTINCT");
   }
