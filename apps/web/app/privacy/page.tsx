@@ -64,7 +64,7 @@ export default function PrivacyPage() {
         <p>Do not import information that you are not comfortable processing through the configured provider.</p>
 
         <h2>Your control</h2>
-        <p>You can create and edit memories, review and confirm suggestions, reject suggestions you do not want, inspect their supporting source passages, and delete memories. You can delete an individual source or an entire import. Deletion cancels pending work and removes suggestions supported only by the deleted source; a memory with another independent source may remain.</p>
+        <p>You can create and edit memories, review and confirm suggestions, reject suggestions you do not want, inspect their supporting source passages, and delete memories. You can delete an import from your import history; this removes its source material and cancels pending work. Suggestions supported only by that import are removed, while a memory with another independent source may remain.</p>
         <p>You can also pause automatic AI processing in Settings. This withdraws processing consent and cancels pending work. It does not delete information already stored. The next time you import content for automatic organisation, ORBIT will ask for your consent again.</p>
         <p>Account deletion revokes the account's sign-in access and starts a background cleanup of its active application data and private files. File cleanup is retried if a storage operation fails, so it may not finish at the same moment you submit the request.</p>
 
