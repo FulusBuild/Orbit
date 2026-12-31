@@ -336,7 +336,7 @@ export class S3DeletionLedger {
     throw new StorageError("io_error");
   }
 
-  async listDeletionIntents(): Promise<DeletionIntent[]> {
+  async listDeletionIntents(afterSequence = 0): Promise<DeletionIntent[]> {
     const head = await this.readJson<LedgerHead>("head.json");
     if (!head) throw new StorageError("io_error");
     const validated = assertHead(head.value);
@@ -352,7 +352,7 @@ export class S3DeletionLedger {
         throw new StorageError("io_error");
       }
       previousDigest = event.digest;
-      events.push(event);
+      if (sequence > afterSequence) events.push(event);
     }
     if (previousDigest !== validated.lastDigest) throw new StorageError("io_error");
     return events;
