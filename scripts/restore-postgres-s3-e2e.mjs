@@ -9,6 +9,7 @@ import { PgBoss } from "pg-boss";
 import { createPrivateFileStorage, S3DeletionLedger } from "../packages/storage/dist/index.js";
 import { S3RestClient } from "../packages/storage/dist/s3.js";
 import { digestManifest } from "./restore-reconcile-core.mjs";
+import { resolveRestoreS3Mode } from "./restore-s3-configuration.mjs";
 
 function required(name) {
   const value = process.env[name];
@@ -245,11 +246,22 @@ async function verifyRestoredState({
 
 async function main() {
   const databaseUrl = required("DATABASE_URL");
-  if (new URL(databaseUrl).pathname.slice(1) !== "orbit") {
+  const database = new URL(databaseUrl);
+  if (database.pathname.slice(1) !== "orbit") {
     throw new Error("LOCAL_RESTORE_SOURCE_DATABASE_MUST_BE_ORBIT");
+  }
+  const databaseHost = database.hostname.replace(/^\[|\]$/g, "").toLowerCase();
+  if (!["localhost", "127.0.0.1", "::1"].includes(databaseHost)) {
+    throw new Error("LOCAL_RESTORE_DATABASE_MUST_BE_LOOPBACK");
   }
   const dataEndpoint = required("ORBIT_TEST_S3_ENDPOINT");
   const ledgerEndpoint = required("ORBIT_TEST_S3_LEDGER_ENDPOINT");
+  resolveRestoreS3Mode({
+    allowLocalS3: true,
+    nodeEnv: process.env.NODE_ENV,
+    dataEndpoint,
+    ledgerEndpoint,
+  });
   const accessKey = required("ORBIT_TEST_S3_ACCESS_KEY_ID");
   const secretKey = required("ORBIT_TEST_S3_SECRET_ACCESS_KEY");
   if (process.env.NODE_ENV === "production") throw new Error("LOCAL_RESTORE_E2E_FORBIDDEN_IN_PRODUCTION");
