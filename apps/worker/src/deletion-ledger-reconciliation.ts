@@ -38,3 +38,32 @@ export function assertDeletionLedgerJobMatchesIntent(
     throw new Error("DELETION_LEDGER_JOB_DIGEST_MISMATCH");
   }
 }
+
+
+export type DeletionLedgerCheckpointRow = {
+  sequence: string;
+  status: string;
+};
+
+/**
+ * Return only the contiguous prefix whose jobs are already dispatchable or
+ * complete. pending_auth_delete is not safe to checkpoint: the API may have
+ * crashed after writing the ledger receipt but before its afterDelete hook
+ * changed the job to queued. Reconciliation must revisit that event.
+ */
+export function contiguousDeletionLedgerCheckpoint(
+  rows: readonly DeletionLedgerCheckpointRow[],
+): number {
+  let afterSequence = 0;
+  for (const row of rows) {
+    const sequence = Number(row.sequence);
+    if (!Number.isSafeInteger(sequence) || sequence < 1 ||
+        sequence <= afterSequence) {
+      throw new Error("INVALID_DELETION_LEDGER_CHECKPOINT");
+    }
+    if (row.status === "pending_auth_delete") break;
+    if (sequence === afterSequence + 1) afterSequence = sequence;
+    else if (sequence > afterSequence + 1) break;
+  }
+  return afterSequence;
+}

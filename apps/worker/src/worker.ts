@@ -11,7 +11,7 @@ import { fileURLToPath } from "node:url";
 import { createRequire } from "node:module";
 import { storage } from "./storage.js";
 import { deletionLedger } from "./deletion-ledger.js";
-import { assertDeletionLedgerJobMatchesIntent } from "./deletion-ledger-reconciliation.js";
+import { assertDeletionLedgerJobMatchesIntent, contiguousDeletionLedgerCheckpoint } from "./deletion-ledger-reconciliation.js";
 import { workerPool } from "./database.js";
 import { aiConfigured, env } from "./env.js";
 import { handleExportJob, handleExportPurgeJob, recoverExportJobs } from "./exports.js";
@@ -1122,22 +1122,14 @@ async function reconcileDeletionLedgerJobs(): Promise<void> {
 
   // Complete an interrupted append reservation before reading the committed head.
   await deletionLedger.settlePendingAppend();
-  const checkpoint = await workerPool.query<{ sequence: string }>(
-    "SELECT ledger_sequence::text AS sequence FROM orbit.account_deletion_jobs " +
+  const checkpoint = await workerPool.query<{ sequence: string; status: string }>(
+    "SELECT ledger_sequence::text AS sequence, status FROM orbit.account_deletion_jobs " +
     "WHERE ledger_sequence IS NOT NULL ORDER BY ledger_sequence",
   );
-  // Do not checkpoint at MAX(sequence): an older event may have failed to
-  // materialize while a later API request already created its job. Reconcile
-  // from the first gap so a missing deletion intent can never be skipped.
-  let afterSequence = 0;
-  for (const row of checkpoint.rows) {
-    const sequence = Number(row.sequence);
-    if (!Number.isSafeInteger(sequence) || sequence < 1) {
-      throw new Error("INVALID_DELETION_LEDGER_CHECKPOINT");
-    }
-    if (sequence === afterSequence + 1) afterSequence = sequence;
-    else if (sequence > afterSequence + 1) break;
-  }
+  // Only advance through the contiguous prefix whose jobs can be dispatched
+  // or are already complete. A pending_auth_delete receipt means Better Auth's
+  // afterDelete hook may have been interrupted, so replay that ledger event.
+  const afterSequence = contiguousDeletionLedgerCheckpoint(checkpoint.rows);
 
   // This verifies the full digest/signature chain through a stable ledger head.
   const events = await deletionLedger.listDeletionIntents(afterSequence);
