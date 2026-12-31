@@ -47,8 +47,8 @@ Before any account-wide purge, the worker writes an immutable owner fence at `_o
 
 Use distinct workload roles, not one shared long-lived user key:
 
-- **API role:** object `GetObject`/`PutObject`, `DeleteObjectVersion` for failed-upload compensation, `ListBucketVersions` scoped to UUID owner prefixes, and `ListBucket` scoped only to `_orbit/deleting/*` for the marker check. It cannot enumerate arbitrary bucket keys or remove the account marker.
-- **Worker role:** object `GetObject`/`PutObject`, `DeleteObjectVersion`, `ListBucketVersions` for UUID owner prefixes and `_orbit/deleting/*`, and `ListBucket` scoped only to the deletion-marker prefix. It can create the permanent owner marker and recover/purge marked owners. It must not change bucket policy, versioning, public access, default encryption or KMS key policy.
+- **API role:** `GetObject`, `PutObject` and `DeleteObjectVersion` only under UUID owner prefixes, `ListBucketVersions` scoped to UUID owner prefixes, and `ListBucket` scoped only to `_orbit/deleting/*` for the marker check. It cannot enumerate arbitrary bucket keys or alter the account marker.
+- **Worker role:** `GetObject`, `PutObject` and `DeleteObjectVersion` only under UUID owner prefixes; separate `PutObject` permission only for `_orbit/deleting/*); `ListBucketVersions` for UUID owner prefixes and `_orbit/deleting/*`; and `ListBucket` scoped only to the deletion-marker prefix. It can create the permanent owner marker and recover/purge marked owners. It must not change bucket policy, versioning, public access, default encryption or KMS key policy.
 - **Ledger API/worker roles:** the API appends deletion intents. The worker also needs narrowly scoped ledger `GetObject`/`PutObject` because it must finish a previously reserved append after an API interruption; neither role may delete ledger objects or alter retention.
 - **Restore operator role:** a dedicated role in the application account. It receives object purge permissions only on a separately provisioned, versioned staging restore bucket, plus read-only access to ledger objects and ledger KMS decryption in the security/backup account. It is not granted access to the live private-data bucket and cannot write/delete ledger records.
 - **KMS roles:** grant only the required encrypt/decrypt/data-key actions to API and worker roles. Do not grant KMS administration to application roles.
@@ -106,8 +106,9 @@ The restore runbook must also account for new deletion intents arriving while re
 
 - [ ] Approve database and object backup frequency, retention, RPO/RTO, encryption, regions, legal-hold handling and secure expiry.
 - [ ] Approve `maximum_restorable_backup_age_days` and set `deletion_ledger_retention_days` to at least that value; Terraform now blocks a plan/apply when ledger retention is shorter. Document the irreversible setting and test it in a non-production AWS account first.
-- [ ] Provision the private data bucket, customer-managed KMS key, bucket policy and separate API/worker IAM roles.
-- [ ] Provision the deletion-ledger bucket in the separate security/backup account, Object Lock and reader/writer IAM roles.
+- [ ] Provision the live private-data bucket and customer-managed KMS key, with owner-prefix-only API/worker IAM roles.
+- [ ] Provision the isolated staging restore bucket and a distinct restore role. The role may purge only this bucket and read, but never write, the independent ledger.
+- [ ] Provision the deletion-ledger bucket in the separate security/backup account, its customer-managed KMS key, Object Lock and separate API/worker writer plus restore-reader permissions.
 - [ ] Deploy API and worker with their separate task roles and set `ORBIT_STORAGE_DRIVER=s3`, `ORBIT_S3_BUCKET`, `ORBIT_S3_REGION` and `ORBIT_S3_KMS_KEY_ID`.
 - [x] Add automated S3 adapter tests for conditional create, same-key retry, content read, exact-key all-version delete, delete-marker removal, paginated owner-prefix purge and KMS request signing.
 - [ ] Verify the adapter against a disposable versioned S3 bucket and confirm effective KMS encryption, owner-only IAM access and policy enforcement.
