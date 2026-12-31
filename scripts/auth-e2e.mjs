@@ -1879,13 +1879,26 @@ try {
   const deletionStoragePath = join(storageRoot, ...deletionStorageKey.split("/"));
   await mkdir(join(storageRoot, deletionUserId), { recursive: true });
   await writeFile(deletionStoragePath, "Private file that must be purged during account deletion.");
-  execFileSync("psql", [
-    databaseUrl,
-    "-v", "ON_ERROR_STOP=1",
-    "-c",
-    `INSERT INTO orbit.file_purges (user_id, storage_key, reason)
-     VALUES (${sqlLiteral(deletionUserId)}::uuid, ${sqlLiteral(deletionStorageKey)}, 'account_deleted')`,
-  ], { stdio: "pipe", timeout: REQUEST_TIMEOUT_MS });
+
+  // Many small purge keys keep the successful retry active long enough for two
+  // independent workers to receive duplicate messages for the same deletion.
+  const deletionRetryFixtureKeys = Array.from(
+    { length: 128 },
+    () => `${deletionUserId}/${randomUUID()}.txt`,
+  );
+  await Promise.all(deletionRetryFixtureKeys.map(async (key) => {
+    const filePath = join(storageRoot, ...key.split("/"));
+    await writeFile(filePath, "Account-deletion retry concurrency fixture.");
+  }));
+  const deletionPurgeValues = [
+    [deletionStorageKey, "account_deleted"],
+    ...deletionRetryFixtureKeys.map((key) => [key, "account_deleted"]),
+  ].map(([key, reason]) =>
+    `(${sqlLiteral(deletionUserId)}::uuid, ${sqlLiteral(key)}, ${sqlLiteral(reason)})`,
+  ).join(", ");
+  runPsql(
+    `INSERT INTO orbit.file_purges (user_id, storage_key, reason) VALUES ${deletionPurgeValues}`,
+  );
 
   const hostileAccountDelete = await apiRequest("/api/auth/delete-user", {
     body: { password: oldPassword },
@@ -1901,7 +1914,8 @@ try {
   assert.equal(sessionAfterHostileDelete.status, 200, "A rejected cross-origin delete request affected the current session.");
 
   // The account must be deleted safely even while its hosted-provider request
-  // is still pending. The worker should cancel the request before user data is purged.
+  // is still pending. Its first file-purge attempt is deliberately forced to fail
+  // so we can prove identity retention, durable retry and concurrent-worker fencing.
   const deletionPendingMarker = `ORBIT E2E in-flight account deletion ${id}: this text must never become a saved candidate.`;
   const deletionPendingImport = await apiRequest("/v1/imports/text", {
     body: { title: "In-flight account deletion", text: deletionPendingMarker, confirmAiProcessing: true },
@@ -1916,6 +1930,14 @@ try {
   );
   assert.ok(deletionPendingAttemptId, "In-flight account-deletion import did not create a processing attempt.");
   const deletionPendingProviderRequest = await aiProvider.waitForPassage(deletionPendingMarker);
+
+  // A directory at a file key causes the filesystem adapter's non-recursive
+  // delete to fail safely. Its sentinel proves the failed attempt did not erase
+  // unrelated data or cascade-delete the user's application record.
+  await rm(deletionStoragePath, { force: true });
+  await mkdir(deletionStoragePath, { recursive: true, mode: 0o700 });
+  const deletionFailureSentinel = join(deletionStoragePath, "keep-until-retry.txt");
+  await writeFile(deletionFailureSentinel, "Retain until the purge failure is repaired.");
 
   const accountDelete = await apiRequest("/api/auth/delete-user", {
     body: { password: oldPassword },
@@ -1933,27 +1955,122 @@ try {
   const deletedSession = await apiRequest("/v1/me", { cookie: deletionLogin.cookie });
   assert.equal(deletedSession.status, 401, "Account deletion left the previous session usable.");
 
+  const deletionJobId = runPsql(
+    `SELECT id FROM orbit.account_deletion_jobs
+     WHERE user_id = ${sqlLiteral(deletionUserId)}::uuid
+     ORDER BY created_at DESC LIMIT 1`,
+  );
+  assert.ok(deletionJobId, "Account deletion did not retain its durable deletion job.");
+
+  // Wait for the first worker to record a permanent-storage failure. Better Auth
+  // identity deletion is immediate, but application data and the durable job
+  // must remain until every private object has been removed successfully.
+  const firstFailureDeadline = Date.now() + 20_000;
+  let firstFailureState = "";
+  while (Date.now() < firstFailureDeadline) {
+    if (worker.exitCode !== null) {
+      throw new Error(`ORBIT worker exited during the expected purge failure. Output:\\n${workerOutput.slice(-5000)}`);
+    }
+    firstFailureState = runPsql(
+      `SELECT status || ':' || attempt_count::text || ':' || coalesce(error_code, '') || ':' || coalesce(claim_token::text, '')
+       FROM orbit.account_deletion_jobs WHERE id = ${sqlLiteral(deletionJobId)}::uuid`,
+    );
+    if (firstFailureState.startsWith("failed:1:ACCOUNT_PURGE_FAILED:")) break;
+    await delay(100);
+  }
+  assert.match(firstFailureState, /^failed:1:ACCOUNT_PURGE_FAILED:$/u,
+    "The first account-deletion storage failure was not durably recorded or fenced.");
+
+  const appUserAfterPurgeFailure = Number(runPsql(
+    `SELECT count(*) FROM orbit.users WHERE id = ${sqlLiteral(deletionUserId)}::uuid`,
+  ));
+  const authUserAfterPurgeFailure = Number(runPsql(
+    `SELECT count(*) FROM authn."user" WHERE id = ${sqlLiteral(deletionUserId)}`,
+  ));
+  assert.equal(appUserAfterPurgeFailure, 1, "A failed private-file purge deleted the application user record.");
+  assert.equal(authUserAfterPurgeFailure, 0, "Password-confirmed account deletion did not revoke the authentication identity.");
+  assert.equal(
+    await readFile(deletionFailureSentinel, "utf8"),
+    "Retain until the purge failure is repaired.",
+    "A failed purge removed the directory that caused the storage error.",
+  );
+
+  // Repair the object, then submit duplicate durable deletion messages while two
+  // independent workers are online. Only one worker may claim this failed job.
+  await rm(deletionStoragePath, { recursive: true, force: true });
+  assert.equal(worker2, null, "The second worker fixture was not stopped before account-deletion concurrency testing.");
+  worker2 = spawn(process.execPath, ["apps/worker/dist/worker.js"], {
+    cwd: process.cwd(),
+    env: {
+      ...process.env,
+      NODE_ENV: "test",
+      ORBIT_STORAGE_DIR: storageRoot,
+      ...aiProviderEnv,
+      ...parserSandboxEnv,
+    },
+    stdio: ["ignore", "pipe", "pipe"],
+  });
+  worker2.stdout.setEncoding("utf8").on("data", (chunk) => { worker2Output += chunk; });
+  worker2.stderr.setEncoding("utf8").on("data", (chunk) => { worker2Output += chunk; });
+  await waitForWorker(worker2, () => worker2Output);
+
+  assert.ok(process.env.QUEUE_DATABASE_URL, "QUEUE_DATABASE_URL is required for account-deletion retry E2E.");
+  const deletionRetryPublisher = new PgBoss({
+    connectionString: process.env.QUEUE_DATABASE_URL,
+    schema: "pgboss",
+    migrate: false,
+    supervise: false,
+    schedule: false,
+  });
+  await deletionRetryPublisher.start();
+  try {
+    const retryJobIds = await Promise.all([
+      deletionRetryPublisher.send("orbit-delete-account", { deletionId: deletionJobId, userId: deletionUserId }),
+      deletionRetryPublisher.send("orbit-delete-account", { deletionId: deletionJobId, userId: deletionUserId }),
+    ]);
+    assert.ok(retryJobIds.every((jobId) => typeof jobId === "string" && jobId.length > 0),
+      "Duplicate account-deletion retry messages were not accepted by pg-boss.");
+  } finally {
+    await deletionRetryPublisher.stop();
+  }
+
   let accountDeletionCompleted = false;
-  const accountDeletionDeadline = Date.now() + 30_000;
+  let observedConcurrentRetry = false;
+  const accountDeletionDeadline = Date.now() + 45_000;
   while (Date.now() < accountDeletionDeadline) {
     if (worker.exitCode !== null) {
-      throw new Error(`ORBIT worker exited during account deletion. Output:\\n${workerOutput.slice(-5000)}`);
+      throw new Error(`ORBIT worker exited during account-deletion retry. Output:\\n${workerOutput.slice(-5000)}`);
     }
-    const status = runPsql(
-      `SELECT status FROM orbit.account_deletion_jobs
-       WHERE user_id = ${sqlLiteral(deletionUserId)}::uuid
-       ORDER BY created_at DESC LIMIT 1`,
+    if (worker2.exitCode !== null) {
+      throw new Error(`ORBIT worker two exited during account-deletion retry. Output:\\n${worker2Output.slice(-5000)}`);
+    }
+    const state = runPsql(
+      `SELECT status || ':' || attempt_count::text
+       FROM orbit.account_deletion_jobs WHERE id = ${sqlLiteral(deletionJobId)}::uuid`,
     );
-    if (status === "completed") {
+    if (state === "running:2") observedConcurrentRetry = true;
+    if (state === "completed:2") {
       accountDeletionCompleted = true;
       break;
     }
-    if (status === "failed") {
-      throw new Error("The account deletion worker recorded a purge failure.");
+    if (state === "failed:2") {
+      throw new Error("The repaired account-deletion retry failed again.");
     }
-    await delay(100);
+    await delay(50);
   }
-  assert.equal(accountDeletionCompleted, true, "The worker did not complete account deletion.");
+  assert.equal(accountDeletionCompleted, true, "A worker did not complete account deletion after storage was repaired.");
+  assert.equal(observedConcurrentRetry, true,
+    "The duplicate-delivery retry did not expose a running claimed execution to the concurrent worker window.");
+
+  await delay(500);
+  const finalDeletionState = runPsql(
+    `SELECT status || ':' || attempt_count::text || ':' || coalesce(error_code, '') || ':' || coalesce(claim_token::text, '')
+     FROM orbit.account_deletion_jobs WHERE id = ${sqlLiteral(deletionJobId)}::uuid`,
+  );
+  assert.equal(finalDeletionState, "completed:2::",
+    "Overlapping duplicate messages caused more than one retry claim or changed the completed deletion record.");
+  await stopChild(worker2);
+  worker2 = null;
 
   const remainingAccountData = runPsql(
     `SELECT
