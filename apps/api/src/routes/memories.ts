@@ -97,11 +97,11 @@ export async function registerMemoryRoutes(app: FastifyInstance): Promise<void> 
                 ), '[]'::json) AS sources,
                 CASE WHEN m.status = 'candidate' THEN COALESCE((
                   SELECT json_agg(json_build_object(
-                    'id', similar.id,
-                    'content', similar.content,
-                    'status', similar.status,
-                    'similarity', round(similar.score::numeric, 3)
-                  ) ORDER BY similar.score DESC, similar.created_at DESC)
+                    'id', near_match.id,
+                    'content', near_match.content,
+                    'status', near_match.status,
+                    'similarity', round(near_match.score::numeric, 3)
+                  ) ORDER BY near_match.score DESC, near_match.created_at DESC)
                   FROM (
                     SELECT related.id, related.content, related.status, related.created_at,
                            similarity(related.content, m.content) AS score
@@ -113,7 +113,7 @@ export async function registerMemoryRoutes(app: FastifyInstance): Promise<void> 
                       AND similarity(related.content, m.content) >= 0.45
                     ORDER BY score DESC, related.created_at DESC
                     LIMIT 3
-                  ) similar
+                  ) near_match
                 ), '[]'::json) ELSE '[]'::json END AS similar_memories
          FROM orbit.memories m
          WHERE m.status <> 'deleted'
