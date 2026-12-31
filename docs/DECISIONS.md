@@ -27,7 +27,7 @@
 
 - Memory deletion removes the active memory and source links, excludes it from search/export, and writes a suppression tombstone so exact re-extraction cannot recreate it. Reworded semantic equivalents are not guaranteed to be detected in V1; near-duplicate review remains available.
 - Rejection is distinct from deletion. Rejected memories remain as review decisions but are not searchable/exportable and must be suppressed during reprocessing.
-- Source deletion removes its original file, parsed text, passages/excerpts, metadata and source links. Unreviewed, unedited extracted memories supported only by that source are removed. Confirmed or user-edited extracted context and user-written memories remain, but their source links are removed when the source is purged.
+- Source deletion removes its original file, parsed text, passages/excerpts, metadata and source links. Unreviewed, unedited candidate memories supported only by that source are removed. Rejected decisions, confirmed memories, user-edited extracted context and user-written memories remain, but their source links are removed when the source is purged.
 - Import deletion removes its associated source material and pending processing work.
 - Export deletion revokes download access and purges the generated file.
 - Account deletion revokes sessions, blocks new work, purges active user data and files, and invalidates pending jobs.
