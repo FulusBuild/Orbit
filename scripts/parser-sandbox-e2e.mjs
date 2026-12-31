@@ -26,6 +26,39 @@ async function waitReady() {
     }
     await new Promise((resolve) => setTimeout(resolve, 200));
   }
+  const inspect = (() => {
+    try {
+      return execFileSync("docker", [
+        "inspect", "--format",
+        "{{.State.Status}} exit={{.State.ExitCode}} oom={{.State.OOMKilled}}",
+        containerName,
+      ], { encoding: "utf8", timeout: 5_000 }).trim();
+    } catch {
+      return "container-inspect-unavailable";
+    }
+  })();
+  const logs = (() => {
+    try {
+      return execFileSync("docker", ["logs", containerName], {
+        encoding: "utf8",
+        timeout: 5_000,
+        maxBuffer: 64 * 1024,
+      }).trim();
+    } catch {
+      return "container-logs-unavailable";
+    }
+  })();
+  const localProbe = (() => {
+    try {
+      return execFileSync("docker", [
+        "exec", containerName, "node", "--input-type=module", "-e",
+        "try { const r = await fetch('http://127.0.0.1:8080/healthz', { signal: AbortSignal.timeout(1500) }); process.stdout.write('HTTP_' + r.status); } catch { process.stdout.write('LOCAL_UNREACHABLE'); }",
+      ], { encoding: "utf8", timeout: 4_000 }).trim();
+    } catch {
+      return "local-probe-unavailable";
+    }
+  })();
+  process.stderr.write(`Parser sandbox startup diagnostics: state=${inspect}; localProbe=${localProbe}; logs=${logs}\n`);
   throw new Error("PARSER_SANDBOX_NOT_READY");
 }
 
