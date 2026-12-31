@@ -76,8 +76,10 @@ BEGIN
     'API must not alter purge execution status';
   ASSERT NOT has_table_privilege('orbit_worker','orbit.file_purges','INSERT'),
     'worker must not forge file purge jobs';
-  ASSERT has_table_privilege('orbit_api','orbit.account_deletion_jobs','INSERT'),
-    'API must create durable account deletion jobs';
+  ASSERT has_column_privilege('orbit_api','orbit.account_deletion_jobs','user_id','INSERT'),
+    'API must insert the owner ID when creating its durable account deletion job';
+  ASSERT has_column_privilege('orbit_api','orbit.account_deletion_jobs','status','INSERT'),
+    'API must insert the initial account deletion state';
   ASSERT has_column_privilege('orbit_api','orbit.account_deletion_jobs','id','SELECT'),
     'API must read only the deletion job ID returned by its own lifecycle operation';
   ASSERT has_column_privilege('orbit_api','orbit.account_deletion_jobs','user_id','SELECT'),
