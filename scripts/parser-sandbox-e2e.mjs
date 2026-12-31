@@ -104,18 +104,27 @@ try {
     env: { NODE_ENV: "production", PATH: process.env.PATH ?? "/usr/local/bin:/usr/bin:/bin" },
     stdio: ["ignore", "pipe", "pipe"],
   });
-  const safeDiagnostic = /ORBIT_PARSER_CHILD_SYSTEM_ERROR errno=(-?[0-9]+|UNKNOWN) syscall=([A-Za-z0-9_]+|UNKNOWN)/u.exec(result.stderr ?? "");
-  const safeCode = (result.stderr ?? "").split(/\\r?\\n/u).find((line) => /^[A-Z][A-Z0-9_]{0,79}$/u.test(line)) ?? "NONE";
+  const stderr = result.stderr ?? "";
+  const safeDiagnostic = /ORBIT_PARSER_CHILD_SYSTEM_ERROR errno=(-?[0-9]+|UNKNOWN) syscall=([A-Za-z0-9_]+|UNKNOWN)/u.exec(stderr);
+  const safeCode = stderr.split(/\\r?\\n/u).find((line) => /^[A-Z][A-Z0-9_]{0,79}$/u.test(line)) ?? "NONE";
+  const nodeCode = /\\bcode:\\s*["']([A-Z0-9_]{1,48})["']/u.exec(stderr)?.[1] ?? "NONE";
+  const nodeErrno = /\\berrno:\\s*(-?[0-9]+)/u.exec(stderr)?.[1] ?? "NONE";
+  const nodeSyscall = /\\bsyscall:\\s*["']([A-Za-z0-9_]+)/u.exec(stderr)?.[1] ?? "NONE";
+  const errorType = /\\n([A-Za-z]+Error):/u.exec(stderr)?.[1] ?? "UNKNOWN";
   process.stdout.write(JSON.stringify({
     status: result.status,
     signal: result.signal,
     spawnErrorCode: result.error?.code ?? "NONE",
     spawnErrno: typeof result.error?.errno === "number" ? result.error.errno : "NONE",
-    spawnSyscall: result.error?.syscall ?? "NONE",
+    spawnSyscall: result.error?.syscall ? String(result.error.syscall).split(/\\s+/u)[0] : "NONE",
     parserErrorCode: safeCode,
     parserErrno: safeDiagnostic?.[1] ?? "NONE",
     parserSyscall: safeDiagnostic?.[2] ?? "NONE",
-    stderrHasNodeInternalStack: /node:internal\\//u.test(result.stderr ?? ""),
+    nodeErrorType: errorType,
+    nodeErrorCode: nodeCode,
+    nodeErrno,
+    nodeSyscall,
+    stderrHasNodeInternalStack: /node:internal\\//u.test(stderr),
   }));
 } finally {
   await rm(directory, { recursive: true, force: true });
