@@ -117,7 +117,10 @@ async function waitForMessage(predicate, description, timeoutMs = 12_000) {
 }
 
 function tokenFromMessage(message, label) {
-  const normalized = message.replace(/=\r?\n/g, "").replaceAll("&amp;", "&");
+  const normalized = message
+    .replace(/=\\r?\\n/g, "")
+    .replace(/=([0-9A-F]{2})/gi, (_match, hex) => String.fromCharCode(Number.parseInt(hex, 16)))
+    .replaceAll("&amp;", "&");", "&");
   const match = normalized.match(/[?&]token=([^&\s<>"']+)/);
   if (!match) throw new Error(`The ${label} email did not contain a readable token URL.`);
   return decodeURIComponent(match[1]);
