@@ -32,7 +32,7 @@ BEGIN
     ON CONFLICT DO NOTHING;
   END IF;
   RETURN NEW;
-END $;
+END $$;
 
 -- The preceding migrations created this function under the privileged migration
 -- connection. Restore ownership to the application schema owner before rebinding.
