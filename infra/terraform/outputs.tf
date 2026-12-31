@@ -22,7 +22,6 @@ output "restore_data_kms_key_arn" {
   value = module.restore_data.kms_key_arn
 }
 
-
 output "private_data_api_policy_arn" {
   value = module.private_data.api_policy_arn
 }
