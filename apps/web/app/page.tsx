@@ -764,12 +764,35 @@ export default function HomePage() {
               <button className="quiet-action danger-action" disabled={selectedCandidateIds.length === 0} onClick={() => void reviewCandidates("reject")}>Reject selected</button>
             </div>
           </div>}
+          {memories.filter((item) => item.status === "candidate" || item.status === "confirmed").length > 1 && <div className="conflict-select-toolbar">
+            <div>
+              <strong>{selectedConflictIds.length} of 2</strong><span> memories selected for comparison</span>
+              <small>Select two memories to record a possible conflict or duplicate. ORBIT will not choose a winner or merge them.</small>
+            </div>
+            <div className="memory-actions">
+              <button className="quiet-action" disabled={selectedConflictIds.length === 0} onClick={() => setSelectedConflictIds([])}>Clear</button>
+              <button disabled={selectedConflictIds.length !== 2} onClick={() => void createMemoryConflict("conflict")}>Mark conflicting</button>
+              <button className="quiet-action" disabled={selectedConflictIds.length !== 2} onClick={() => void createMemoryConflict("duplicate")}>Mark possible duplicate</button>
+            </div>
+          </div>}
           {activeExportStatus && <div className="import-status" role="status">
             <strong>{activeExportStatus === "completed" ? "Export ready" : activeExportStatus === "failed" ? "Export needs attention" : "Preparing your export"}</strong>
             <span>{activeExportStatus === "completed" ? "Your confirmed memories are ready." : activeExportStatus === "failed" ? "This export could not be prepared. You can try again." : "You can continue using ORBIT while it is prepared."}</span>
             {activeExportStatus === "completed" && activeExportId && <button className="primary-button" onClick={() => void downloadExport(activeExportId, activeExportFormat)}>Download export</button>}
           </div>}
-          {loadingMemories ? <p className="empty-state">Loading your memories...</p> : memories.length > 0 ? <MemoryList memories={memories} onEdit={(memory) => { setEditingId(memory.id); setEditingContent(memory.content); }} onUpdate={updateMemory} onDelete={removeMemory} onCancelEdit={() => setEditingId(null)} editingId={editingId} editingContent={editingContent} setEditingContent={setEditingContent} selectable selectedIds={selectedMemoryIds} onToggleSelection={toggleMemorySelection} reviewSelectable selectedReviewIds={selectedCandidateIds} onToggleReviewSelection={toggleCandidateSelection} onViewSource={viewSource}/> : <p className="empty-state">Nothing here yet. Add your first memory or bring in some information.</p>}
+          {loadingMemories ? <p className="empty-state">Loading your memories...</p> : memories.length > 0 ? <MemoryList memories={memories} onEdit={(memory) => { setEditingId(memory.id); setEditingContent(memory.content); }} onUpdate={updateMemory} onDelete={removeMemory} onCancelEdit={() => setEditingId(null)} editingId={editingId} editingContent={editingContent} setEditingContent={setEditingContent} selectable selectedIds={selectedMemoryIds} onToggleSelection={toggleMemorySelection} reviewSelectable selectedReviewIds={selectedCandidateIds} onToggleReviewSelection={toggleCandidateSelection} conflictSelectable selectedConflictIds={selectedConflictIds} onToggleConflictSelection={toggleConflictSelection} onViewSource={viewSource}/> : <p className="empty-state">Nothing here yet. Add your first memory or bring in some information.</p>}
+          {conflicts.length > 0 && <section className="conflict-review-panel">
+            <div className="section-heading"><div><p className="eyebrow">YOUR REVIEW</p><h2>Memories to compare</h2></div></div>
+            <p>These pairs were linked by you. ORBIT will not decide which fact is correct or combine the memories.</p>
+            {conflicts.map((conflict) => <article className="conflict-review-row" key={conflict.memory_a + ":" + conflict.memory_b}>
+              <div className="conflict-review-kind">{conflict.kind === "conflict" ? "Possible conflict" : "Possible duplicate"}</div>
+              <div className="conflict-memory-pair">
+                <div><span className={"status-pill status-" + conflict.memory_a_status}>{conflict.memory_a_status === "confirmed" ? "Saved" : conflict.memory_a_status === "candidate" ? "To review" : "Rejected"}</span><p>{conflict.memory_a_content}</p></div>
+                <div><span className={"status-pill status-" + conflict.memory_b_status}>{conflict.memory_b_status === "confirmed" ? "Saved" : conflict.memory_b_status === "candidate" ? "To review" : "Rejected"}</span><p>{conflict.memory_b_content}</p></div>
+              </div>
+              <button className="secondary-button" onClick={() => void markConflictReviewed(conflict)}>Mark reviewed</button>
+            </article>)}
+          </section>}
           <section className="export-history">
             <div className="section-heading"><div><p className="eyebrow">TAKE IT WITH YOU</p><h2>Recent exports</h2></div></div>
             {exports.length === 0 ? <p className="empty-state">Your export history will appear here.</p> : exports.map((item) => <div className="export-history-row" key={item.id}>
@@ -880,6 +903,9 @@ function MemoryList(props: {
   reviewSelectable?: boolean;
   selectedReviewIds?: string[];
   onToggleReviewSelection?: (id: string) => void;
+  conflictSelectable?: boolean;
+  selectedConflictIds?: string[];
+  onToggleConflictSelection?: (id: string) => void;
   onViewSource?: (source: MemorySource) => void;
 }) {
   if (props.memories.length === 0) return <div className="empty-state">No memories found.</div>;
@@ -890,6 +916,7 @@ function MemoryList(props: {
           <div className="memory-category-wrap">
             {props.selectable && memory.status === "confirmed" && <input type="checkbox" className="memory-select" checked={props.selectedIds?.includes(memory.id) ?? false} onChange={() => props.onToggleSelection?.(memory.id)} aria-label={"Select memory: " + memory.content.slice(0, 80)}/>}
             {props.reviewSelectable && memory.status === "candidate" && <input type="checkbox" className="memory-select" checked={props.selectedReviewIds?.includes(memory.id) ?? false} onChange={() => props.onToggleReviewSelection?.(memory.id)} aria-label={"Select suggestion: " + memory.content.slice(0, 80)}/>}
+            {props.conflictSelectable && (memory.status === "candidate" || memory.status === "confirmed") && <input type="checkbox" className="memory-select" checked={props.selectedConflictIds?.includes(memory.id) ?? false} onChange={() => props.onToggleConflictSelection?.(memory.id)} aria-label={"Select memory for comparison: " + memory.content.slice(0, 80)}/>}
             <span className="memory-category">{memory.category}</span>
           </div>
           <div className="memory-copy">
