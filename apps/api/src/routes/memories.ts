@@ -28,6 +28,12 @@ const updateSchema = z.object({
   category: z.enum(categories).optional(),
   status: z.enum(["confirmed", "rejected"]).optional(),
 }).refine((value) => Object.keys(value).length > 0, "Provide at least one field");
+const memoryPairSchema = z.object({
+  memoryIds: z.array(z.string().uuid()).length(2).refine((ids) => ids[0] !== ids[1]),
+});
+const createMemoryConflictSchema = memoryPairSchema.extend({
+  kind: z.enum(["duplicate", "conflict"]),
+});
 
 type MemoryQuery = { q?: string; status?: (typeof statuses)[number]; limit?: string };
 type MemoryParams = { id: string };
@@ -251,6 +257,106 @@ export async function registerMemoryRoutes(app: FastifyInstance): Promise<void> 
       ),
     );
     return reply.send({ updatedCount: result.rowCount, action: parsed.data.action });
+  });
+
+  app.get("/v1/memory-conflicts", async (request, reply) => {
+    const session = await requireSession(request, reply);
+    if (!session) return;
+
+    const result = await withUser(appPool, session.user.id, async (db) =>
+      db.query(
+        `SELECT c.memory_a::text AS memory_a,
+                c.memory_b::text AS memory_b,
+                c.kind,
+                ma.content AS memory_a_content,
+                ma.status AS memory_a_status,
+                mb.content AS memory_b_content,
+                mb.status AS memory_b_status
+         FROM orbit.memory_conflicts c
+         JOIN orbit.memories ma
+           ON ma.id = c.memory_a AND ma.user_id = c.user_id
+         JOIN orbit.memories mb
+           ON mb.id = c.memory_b AND mb.user_id = c.user_id
+         WHERE c.user_id = orbit.current_user_id()
+           AND c.resolved_at IS NULL
+         ORDER BY c.memory_a, c.memory_b`,
+      ),
+    );
+    return reply.send({ conflicts: result.rows });
+  });
+
+  app.post<{ Body: unknown }>("/v1/memory-conflicts", async (request, reply) => {
+    if (!requireTrustedOrigin(request, reply)) return;
+    const session = await requireSession(request, reply);
+    if (!session) return;
+
+    const parsed = createMemoryConflictSchema.safeParse(request.body);
+    if (!parsed.success) {
+      return reply.code(400).send({ error: "Choose two different memories and a relationship." });
+    }
+    const [memoryA, memoryB] = [...parsed.data.memoryIds].sort();
+
+    const conflict = await withUser(appPool, session.user.id, async (db) => {
+      const memories = await db.query(
+        `SELECT id FROM orbit.memories
+         WHERE id = ANY($1::uuid[]) AND status IN ('candidate','confirmed')`,
+        [[memoryA, memoryB]],
+      );
+      if (memories.rowCount !== 2) return null;
+
+      await db.query(
+        `INSERT INTO orbit.memory_conflicts (user_id, memory_a, memory_b, kind)
+         VALUES (orbit.current_user_id(), $1::uuid, $2::uuid, $3)
+         ON CONFLICT (memory_a, memory_b)
+         DO UPDATE SET kind = EXCLUDED.kind, resolved_at = NULL`,
+        [memoryA, memoryB, parsed.data.kind],
+      );
+
+      const result = await db.query(
+        `SELECT c.memory_a::text AS memory_a,
+                c.memory_b::text AS memory_b,
+                c.kind,
+                ma.content AS memory_a_content,
+                ma.status AS memory_a_status,
+                mb.content AS memory_b_content,
+                mb.status AS memory_b_status
+         FROM orbit.memory_conflicts c
+         JOIN orbit.memories ma
+           ON ma.id = c.memory_a AND ma.user_id = c.user_id
+         JOIN orbit.memories mb
+           ON mb.id = c.memory_b AND mb.user_id = c.user_id
+         WHERE c.user_id = orbit.current_user_id()
+           AND c.memory_a = $1::uuid AND c.memory_b = $2::uuid`,
+        [memoryA, memoryB],
+      );
+      return result.rows[0] ?? null;
+    });
+
+    if (!conflict) return reply.code(404).send({ error: "Choose two memories that still exist and belong to you." });
+    return reply.code(201).send({ conflict });
+  });
+
+  app.post<{ Body: unknown }>("/v1/memory-conflicts/resolve", async (request, reply) => {
+    if (!requireTrustedOrigin(request, reply)) return;
+    const session = await requireSession(request, reply);
+    if (!session) return;
+
+    const parsed = memoryPairSchema.safeParse(request.body);
+    if (!parsed.success) return reply.code(400).send({ error: "Choose two different memories to mark reviewed." });
+    const [memoryA, memoryB] = [...parsed.data.memoryIds].sort();
+
+    const result = await withUser(appPool, session.user.id, async (db) =>
+      db.query(
+        `UPDATE orbit.memory_conflicts
+         SET resolved_at = COALESCE(resolved_at, now())
+         WHERE user_id = orbit.current_user_id()
+           AND memory_a = $1::uuid AND memory_b = $2::uuid
+         RETURNING memory_a`,
+        [memoryA, memoryB],
+      ),
+    );
+    if (result.rowCount !== 1) return reply.code(404).send({ error: "This conflict is no longer available." });
+    return reply.send({ reviewed: true });
   });
 
 }
