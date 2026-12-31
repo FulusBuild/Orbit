@@ -15,11 +15,30 @@ fi
 : "${QUEUE_MIGRATION_URL:?Set QUEUE_MIGRATION_URL in the shell or root .env file}"
 : "${DATABASE_URL:?Set DATABASE_URL to the database administrator connection}"
 
+revoke_database_create() {
+  psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -c "REVOKE CREATE ON DATABASE orbit FROM orbit_migrator"
+}
+
+cleanup() {
+  status=$?
+  trap - EXIT
+  if ! revoke_database_create; then
+    echo "Failed to revoke temporary database CREATE privilege from orbit_migrator." >&2
+    status=1
+  fi
+  exit "$status"
+}
+
+# pg-boss needs database-level CREATE while it creates its dedicated schema.
+# Always revoke this temporary privilege, including when migration fails.
 psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -c "GRANT CREATE ON DATABASE orbit TO orbit_migrator"
+trap cleanup EXIT
+
 npx --no-install pg-boss migrate --connection-string "$QUEUE_MIGRATION_URL"
 
-# Revoke database-level schema creation after pg-boss has created/updated its
-# dedicated schema. Runtime instances never receive database CREATE privileges.
-psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -c "REVOKE CREATE ON DATABASE orbit FROM orbit_migrator"
+# Revoke before applying the narrower runtime grants. The EXIT cleanup retries
+# the revoke if this first attempt fails.
+revoke_database_create
+trap - EXIT
 
 psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f scripts/queue-runtime-grants.sql
