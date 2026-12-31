@@ -1,6 +1,6 @@
 # ORBIT V1 Architecture
 
-**Status:** Architecture baseline, 30 December 2026. This describes intended design, not an implemented or security-certified system. Product behavior is defined in `PRODUCT.md`; binding choices are in `DECISIONS.md`.
+**Status:** Current V1 architecture baseline, reconciled 31 December 2026. This document records the intended architecture and trust boundaries; it is not a security certification or a claim that production infrastructure has been deployed. Implementation evidence and outstanding release gates are tracked in `TASKS.md`, `DATABASE_SECURITY_INVENTORY.md` and `PARSER_SANDBOX.md`. Product behavior is defined in `PRODUCT.md`; binding choices are in `DECISIONS.md`.
 
 ## 1. System shape
 
@@ -43,7 +43,7 @@ V1 accepts pasted text, TXT, Markdown, text-based PDF, DOCX and JSON conversatio
 Processing stages:
 1. Validate type, size and limits.
 2. Store original file and content hash.
-3. Parse text in a sandboxed child process with CPU, memory and wall-clock limits, restricted filesystem/network access and no database credentials.
+3. Send supported document bytes to the separate non-root parser sandbox service. It runs the parser child with CPU, memory and wall-clock limits, restricted filesystem/network access and no database credentials.
 4. Split parsed text into deterministic chunks and source passages with stable locators.
 5. Call the configured hosted AI provider through the server-side extraction adapter with only the necessary passage text and a versioned prompt/schema.
 6. Validate structured output, provenance, confidence and source passage references.
