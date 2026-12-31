@@ -28,7 +28,10 @@ const messages = [];
 let apiOutput = "";
 
 function startSmtpSink() {
+  const sockets = new Set();
   const server = net.createServer((socket) => {
+    sockets.add(socket);
+    socket.once("close", () => sockets.delete(socket));
     socket.setEncoding("utf8");
     socket.write("220 orbit-e2e.local ESMTP ready\r\n");
 
@@ -104,12 +107,40 @@ function startSmtpSink() {
 
   return new Promise((resolve, reject) => {
     server.once("error", reject);
-    server.listen(smtpPort, smtpHost, () => resolve(server));
+    server.listen(smtpPort, smtpHost, () => resolve({
+      close: async () => {
+        // SMTP is raw TCP: destroy every remaining client before awaiting close.
+        const closed = new Promise((done) => server.close(() => done()));
+        for (const socket of sockets) socket.destroy();
+        await closed;
+      },
+    }));
   });
 }
 
 function delay(ms) {
   return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+async function closeHttpServer(server) {
+  await new Promise((resolve, reject) => {
+    let settled = false;
+    const finish = (error) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(fallback);
+      if (error && error.code !== "ERR_SERVER_NOT_RUNNING") reject(error);
+      else resolve();
+    };
+    const fallback = setTimeout(() => {
+      // Never let an idle/keep-alive mock connection hold CI open after all
+      // worker and API children have been stopped.
+      server.closeAllConnections?.();
+      finish();
+    }, 3_000);
+    server.close(finish);
+    server.closeAllConnections?.();
+  });
 }
 
 async function startAiProviderStub(apiKey) {
@@ -244,7 +275,7 @@ async function startAiProviderStub(apiKey) {
         item.response.writeHead(503).end();
       }
     }
-    await new Promise((resolve) => server.close(() => resolve()));
+    await closeHttpServer(server);
   }
 
   return {
@@ -346,7 +377,7 @@ async function startParserSandboxStub(authToken) {
         item.response.writeHead(503).end();
       }
     }
-    await new Promise((resolve) => server.close(() => resolve()));
+    await closeHttpServer(server);
   }
 
   return {
@@ -3578,6 +3609,6 @@ try {
   await stopChild(api);
   await parserSandbox.close();
   await aiProvider.close();
-  await new Promise((resolve) => smtp.close(() => resolve()));
+  await smtp.close();
   await rm(storageRoot, { recursive: true, force: true });
 }
