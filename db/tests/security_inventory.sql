@@ -80,7 +80,7 @@ JOIN pg_namespace namespace ON namespace.oid = relation.relnamespace
 CROSS JOIN LATERAL aclexplode(
   COALESCE(
     relation.relacl,
-    acldefault(CASE WHEN relation.relkind = 'S' THEN 's' ELSE 'r' END, relation.relowner)
+    CASE WHEN relation.relkind = 'S' THEN acldefault('s', relation.relowner) ELSE acldefault('r', relation.relowner) END
   )
 ) privilege
 LEFT JOIN pg_roles grantee ON grantee.oid = privilege.grantee
