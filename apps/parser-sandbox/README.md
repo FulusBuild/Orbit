@@ -1,6 +1,6 @@
 # ORBIT parser sandbox
 
-This service parses one untrusted document at a time in a dedicated container. It has no database, queue, AI-provider or application credentials. It accepts only a base64 document plus a supported extension and returns bounded extracted text.
+This service parses untrusted documents in a dedicated container. It has no database, queue, AI-provider or application credentials. It accepts only a base64 document plus a supported extension and returns bounded extracted text.
 
 ## Build
 
@@ -10,18 +10,23 @@ From the repository root:
 docker build -f apps/parser-sandbox/Dockerfile -t orbit-parser-sandbox .
 ```
 
-The build stage compiles the existing parser child. The runtime image contains only the parser executable, its document parsing dependencies and the small HTTP adapter.
+The build stage compiles the worker parser child and the worker's typed HTTP client. The runtime image contains the parser, its document dependencies, a small HTTP service and a small client used by the isolated-network smoke test.
+
+## Network boundary
+
+The parser must not share the API's database/queue network and must not have public egress. The worker connects to it only over a dedicated private network or an authenticated private service channel. In a container deployment, attach the worker and parser to a dedicated internal-only network. Do not attach PostgreSQL, AI provider gateways or unrelated services to that network.
+
+For a container-to-container deployment, use a private service URL such as `http://orbit-parser:8080` on that internal network. Production environments must use HTTPS/mTLS at the service boundary and configure the worker with an HTTPS URL. The parser port must not be published publicly or to the host. Do not use host networking, host PID/IPC, privileged mode, Docker socket mounts or host filesystem mounts.
 
 ## Run with Docker
 
-Create a dedicated internal network and run the container with resource and privilege boundaries. Use a randomly generated token of at least 32 characters; the example below is for a local development environment only.
+Use a random token of at least 32 characters. This local example creates the service on an internal network and deliberately does not publish its port to the host.
 
 ```sh
 docker network create --internal orbit-parser
 PARSER_SANDBOX_AUTH_TOKEN="$(openssl rand -hex 32)"
 docker run -d --name orbit-parser \
   --network orbit-parser \
-  -p 127.0.0.1:8787:8080 \
   --read-only \
   --tmpfs /tmp:rw,noexec,nosuid,nodev,size=32m \
   --memory=384m --memory-swap=384m --cpus=1 --pids-limit=32 \
@@ -32,9 +37,7 @@ docker run -d --name orbit-parser \
   orbit-parser-sandbox
 ```
 
-The host port example is bound to loopback only for local verification. In a production deployment, do not publish a public port. Attach the API worker and parser to a private network or private service channel, require HTTPS/mTLS at the service boundary, and provide the worker with the parser URL and token through server-side secret configuration. Do not put the parser token in job payloads, logs or browser-visible configuration. The parser URL must be HTTPS when `NODE_ENV=production`.
-
-The read-only root filesystem, request-scoped `/tmp`, non-root user, no capabilities, no-new-privileges and container memory/CPU/PID limits are required runtime controls. Never use privileged mode, host networking/PID/IPC, a Docker socket mount or application/storage/secret host mounts. The internal network must not be attached to public egress or unrelated services.
+For host-based local development, use a separate development-only proxy or run the worker in a container attached to `orbit-parser`. Do not weaken or publish the production parser network to make it reachable from the developer host.
 
 ## Worker configuration
 
@@ -46,15 +49,19 @@ PARSER_SANDBOX_AUTH_TOKEN=<random-secret>
 PARSER_SANDBOX_TIMEOUT_MS=45000
 ```
 
-Production worker startup refuses to run without both URL and token, and refuses a non-HTTPS URL. When configured, the worker sends the document bytes directly to the parser over the private authenticated channel; it does not write a copy into its own temp directory or fall back to the local child. Development and tests may omit the service and use the existing local parser child.
+Production worker startup refuses to run without both URL and token, and refuses a non-HTTPS URL. When configured, the worker sends document bytes directly to the parser over the authenticated private channel; it does not write a copy into its own temp directory or fall back to the local child. Development and unit tests may omit the service and use the existing local parser child.
 
-## Endpoint
+Keep the parser token in server-side secret configuration only. Never put it in job payloads, logs or browser-visible configuration.
+
+## Endpoint and limits
 
 - `GET /healthz`: minimal readiness response.
 - `POST /v1/parse`: bearer-authenticated JSON containing `extension` and `fileBase64`; maximum input is 10 MiB. Output is schema-validated text and optional PDF page count.
+- One active parse per container; concurrent work receives a busy response.
+- Per-request temp directory, wall-clock timeout, bounded stdout and generic parse errors. No source text or parser stderr is logged.
 
-The parser accepts one active request and returns a busy response for concurrent requests. It uses a per-request temporary directory, a wall-clock timeout, bounded stdout and generic parse errors. No source content or parser stderr is logged.
+## Verification boundary
 
-## What this does and does not prove
+CI builds the real image, starts it on an internal-only network without a published port, and runs the compiled worker HTTP client from a separate unprivileged client container attached to that network. CI also inspects the real service container for non-root execution, read-only root, no host mounts, no added capabilities, no-new-privileges, cgroup CPU/memory/PID limits, bounded tmpfs and absence of application credentials. It verifies public egress is blocked for both parser and client containers.
 
-The Docker runtime establishes a separate OS/container boundary when started with the required runtime options. A production deployment must preserve and inspect those controls and the network policy. The CI integration test inspects the actual container configuration, checks that it has no host mounts, verifies the internal network and tests the egress boundary. Container-level resource limits apply to the whole parser container, including its service process and parse child. They are not per-document cgroup limits.
+Container-level cgroup resource limits apply to the whole parser service container, including its parse child. They are not per-document cgroup limits. The task remains open until additional parser CPU/memory/PID pressure, filesystem/read isolation, cancellation and worker-restart cleanup tests are added.
