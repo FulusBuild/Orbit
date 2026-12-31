@@ -44,7 +44,23 @@ END $$;
 -- The preceding migrations created this function under the privileged migration
 -- connection. Restore ownership to the application schema owner before rebinding.
 ALTER FUNCTION orbit.suppress_memory_reprocessing() OWNER TO orbit_owner;
+
+-- Mark all root account deletions before PostgreSQL starts cascading to memories.
+-- This protects every caller, not only the worker implementation.
+CREATE OR REPLACE FUNCTION orbit.mark_account_deletion_context() RETURNS trigger
+LANGUAGE plpgsql AS $$
+BEGIN
+  PERFORM set_config('orbit.account_deleting', 'true', true);
+  RETURN OLD;
+END $$;
+ALTER FUNCTION orbit.mark_account_deletion_context() OWNER TO orbit_owner;
+
 SET ROLE orbit_owner;
+
+DROP TRIGGER IF EXISTS users_mark_account_deletion_context ON orbit.users;
+CREATE TRIGGER users_mark_account_deletion_context
+  BEFORE DELETE ON orbit.users
+  FOR EACH ROW EXECUTE FUNCTION orbit.mark_account_deletion_context();
 
 -- The original trigger from 001_init.sql still called orbit.tombstone().
 -- Rebind both lifecycle events to the context-aware function.
