@@ -317,12 +317,14 @@ const readOomKills = async () => {
   return events.oom_kill ?? 0;
 };
 const before = await readOomKills();
-const childSource = `const retained = [];
-for (;;) {
-  const page = Buffer.allocUnsafe(4 * 1024 * 1024);
-  page.fill(0x5a);
-  retained.push(page);
-}`;
+const childSource = [
+  "const retained = [];",
+  "for (;;) {",
+  "  const page = Buffer.allocUnsafe(4 * 1024 * 1024);",
+  "  page.fill(0x5a);",
+  "  retained.push(page);",
+  "}",
+].join(String.fromCharCode(10));
 const child = spawn(process.execPath, ["--max-old-space-size=512", "-e", childSource], {
   stdio: ["ignore", "ignore", "ignore"],
   windowsHide: true,
