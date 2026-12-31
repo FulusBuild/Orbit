@@ -1765,12 +1765,26 @@ try {
     "Search did not find the confirmed first-use memory.",
   );
 
+  const firstUseSecondMemoryContent = `ORBIT first-use second context ${id}: I organise projects by clear milestones.`;
+  const firstUseSecondMemory = await apiRequest("/v1/memories", {
+    body: { content: firstUseSecondMemoryContent, category: "Projects" },
+    cookie: firstUseLogin.cookie,
+  });
+  assert.equal(firstUseSecondMemory.status, 201, "The first-use participant could not create a second context item.");
+  const firstUseSecondMemoryId = firstUseSecondMemory.json?.memory?.id;
+  assert.ok(typeof firstUseSecondMemoryId === "string", "The second first-use context item returned no ID.");
+  const firstUseRelationship = await apiRequest("/v1/memory-conflicts", {
+    body: { memoryIds: [firstUseCandidate.id, firstUseSecondMemoryId], kind: "conflict" },
+    cookie: firstUseLogin.cookie,
+  });
+  assert.equal(firstUseRelationship.status, 201, "The first-use participant could not relate two context items.");
+
   const firstUseExport = await apiRequest("/v1/exports", {
-    body: { format: "json", memoryIds: [firstUseCandidate.id] },
+    body: { format: "json", memoryIds: [firstUseCandidate.id, firstUseSecondMemoryId] },
     cookie: firstUseLogin.cookie,
     headers: { "Idempotency-Key": `orbit-first-use-export-${id}` },
   });
-  assert.equal(firstUseExport.status, 202, "The first-use participant could not export their confirmed memory.");
+  assert.equal(firstUseExport.status, 202, "The first-use participant could not export their confirmed memories.");
   const firstUseExportId = firstUseExport.json?.export?.id;
   assert.ok(typeof firstUseExportId === "string", "The first-use export returned no ID.");
 
@@ -1798,15 +1812,41 @@ try {
   );
   assert.equal(firstUseDownload.status, 200, "The first-use participant could not download their export.");
   const firstUseExportDocument = JSON.parse(firstUseDownload.text);
-  assert.ok(
-    firstUseExportDocument.memories?.some((memory) =>
-      memory.id === firstUseCandidate.id && memory.content === firstUseCandidateContent,
-    ),
-    "The first-use export did not contain the confirmed memory.",
+  assert.equal(firstUseExportDocument.format, "application/vnd.orbit.context+json", "The JSON export did not identify the portable context format.");
+  assert.equal(firstUseExportDocument.schemaVersion, 1, "The JSON export omitted its portable schema version.");
+  assert.equal(firstUseExportDocument.product, "ORBIT", "The JSON export omitted its product identity.");
+  assert.ok(Number.isFinite(Date.parse(firstUseExportDocument.generatedAt)), "The portable export has no valid generation timestamp.");
+  const exportedFirstMemory = firstUseExportDocument.memories?.find((memory) => memory.id === firstUseCandidate.id);
+  assert.ok(exportedFirstMemory, "The first-use export did not contain the confirmed memory.");
+  assert.equal(exportedFirstMemory.content, firstUseCandidateContent, "The portable export changed memory content.");
+  assert.equal(exportedFirstMemory.category, "Preferences", "The portable export changed the canonical category.");
+  assert.equal(exportedFirstMemory.origin, "stated", "The portable export lost original extraction provenance.");
+  assert.equal(exportedFirstMemory.reviewStatus, "confirmed", "The portable export lost the memory review state.");
+  assert.ok(Number.isFinite(Date.parse(exportedFirstMemory.createdAt)), "The portable memory omitted its creation timestamp.");
+  assert.ok(Number.isFinite(Date.parse(exportedFirstMemory.updatedAt)), "The portable memory omitted its update timestamp.");
+  assert.ok(Number.isFinite(Date.parse(exportedFirstMemory.lastVerifiedAt)), "The portable memory omitted its explicit verification timestamp.");
+  assert.equal(exportedFirstMemory.userEditedAt, null, "An unedited extracted memory was incorrectly marked as user-edited.");
+  assert.equal(exportedFirstMemory.sources?.length, 1, "The portable export omitted source provenance.");
+  assert.equal(exportedFirstMemory.sources?.[0]?.passageId, firstUseSource.passageId, "The portable export lost the supporting passage identifier.");
+  const exportedSecondMemory = firstUseExportDocument.memories?.find((memory) => memory.id === firstUseSecondMemoryId);
+  assert.ok(exportedSecondMemory, "The portable export omitted the second selected memory.");
+  assert.equal(exportedSecondMemory.origin, "user_written", "The portable export lost user-written origin.");
+  assert.equal(exportedSecondMemory.reviewStatus, "confirmed", "The portable export lost the second memory review state.");
+  assert.equal(firstUseExportDocument.memories?.length, 2, "The selected portable export included records outside the selection.");
+  assert.equal(firstUseExportDocument.relationships?.length, 1, "The portable export omitted the relationship between selected memories.");
+  assert.deepEqual(
+    firstUseExportDocument.relationships[0],
+    {
+      memoryIds: [firstUseCandidate.id, firstUseSecondMemoryId].sort(),
+      kind: "conflict",
+      status: "open",
+      resolvedAt: null,
+    },
+    "The portable export changed the meaning or references of a memory relationship.",
   );
   assert.ok(
-    !firstUseExportDocument.memories?.some((memory) => memory.status === "candidate"),
-    "The first-use export contained unreviewed suggestions.",
+    !firstUseExportDocument.memories?.some((memory) => memory.reviewStatus !== "confirmed"),
+    "The first-use export contained unconfirmed context.",
   );
 
   const firstUseExportStorageKey = runPsql(
@@ -1860,10 +1900,10 @@ try {
     { cookie: firstUseLogin.cookie },
   );
   assert.equal(firstUseAfterSourceDelete.status, 200, "The first-use participant could not refresh their memories after deletion.");
-  assert.ok(
-    !firstUseAfterSourceDelete.json?.memories?.some((memory) => memory.id === firstUseCandidate.id),
-    "Deleting the only supporting source left an unsupported first-use memory behind.",
-  );
+  const retainedFirstUseMemory = firstUseAfterSourceDelete.json?.memories?.find((memory) => memory.id === firstUseCandidate.id);
+  assert.ok(retainedFirstUseMemory, "Deleting the original source erased context the user had explicitly confirmed.");
+  assert.equal(retainedFirstUseMemory.status, "confirmed", "Source deletion changed the retained memory review state.");
+  assert.equal(retainedFirstUseMemory.sources?.length, 0, "Source deletion left a stale source association on curated context.");
   const firstUseImportDeleted = await apiRequest(`/v1/imports/${firstUseImportId}`, {
     method: "DELETE",
     cookie: firstUseLogin.cookie,
@@ -1873,6 +1913,14 @@ try {
     (await apiRequest(`/v1/imports/${firstUseImportId}`, { cookie: firstUseLogin.cookie })).status,
     404,
     "The deleted first-use import remained visible.",
+  );
+  const firstUseAfterImportDelete = await apiRequest(
+    `/v1/memories?q=${encodeURIComponent(firstUseCandidateContent)}`,
+    { cookie: firstUseLogin.cookie },
+  );
+  assert.ok(
+    firstUseAfterImportDelete.json?.memories?.some((memory) => memory.id === firstUseCandidate.id && memory.status === "confirmed"),
+    "Deleting import history erased context that the user had explicitly confirmed.",
   );
 
   // Exercise the real worker process against the actual isolated parser container.
