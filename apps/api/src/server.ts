@@ -9,6 +9,7 @@ import { aiDisclosure, env } from "./env.js";
 import { registerMemoryRoutes } from "./routes/memories.js";
 import { registerImportRoutes } from "./routes/imports.js";
 import { registerExportRoutes } from "./routes/exports.js";
+import { isTrustedOrigin } from "./origin.js";
 import { startQueue, stopQueue } from "./queue.js";
 
 const app = Fastify({
@@ -57,6 +58,13 @@ app.route({
   method: ["GET", "POST"],
   url: "/api/auth/*",
   async handler(request, reply) {
+    // Better Auth's trustedOrigins setting is not a substitute for an
+    // explicit origin gate at this Node/Fastify adapter boundary. Every
+    // browser mutation to the cookie-authenticated auth API must be same-origin.
+    if (request.method === "POST" && !isTrustedOrigin(request.headers.origin, env.WEB_ORIGIN)) {
+      return reply.code(403).send({ error: "This request origin is not allowed." });
+    }
+
     try {
       const url = new URL(request.url, env.AUTH_BASE_URL);
       const headers = fromNodeHeaders(request.headers);
