@@ -368,6 +368,6 @@ export function createParserServer(options = {}) {
 const server = createParserServer();
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   server.listen(PORT, HOST, () => {
-    process.stdout.write("ORBIT parser sandbox ready.\\n");
+    process.stdout.write("ORBIT parser sandbox ready.\n");
   });
 }

@@ -80,6 +80,20 @@ assert.ok(token.length >= 32, "Parser container did not receive a sufficiently l
 const [network] = dockerJson(["network", "inspect", networkName]);
 assert.equal(network.Internal, true, "Parser network is not configured as internal.");
 
+const cgroupProbe = `import { readFile } from "node:fs/promises";
+const names = ["memory.max", "memory.swap.max", "cpu.max", "pids.max", "pids.current"];
+const values = {};
+for (const name of names) values[name] = (await readFile("/sys/fs/cgroup/" + name, "utf8")).trim();
+process.stdout.write(JSON.stringify(values));`;
+const cgroup = JSON.parse(docker([
+  "exec", containerName, "node", "--input-type=module", "-e", cgroupProbe,
+], { timeout: 5_000 }));
+assert.equal(cgroup["memory.max"], String(container.HostConfig.Memory), "The live parser cgroup memory limit differs from Docker's configured limit.");
+assert.equal(cgroup["memory.swap.max"], "0", "The live parser cgroup unexpectedly permits swap beyond its memory limit.");
+assert.equal(cgroup["cpu.max"], "100000 100000", "The live parser cgroup CPU quota is not one CPU.");
+assert.equal(cgroup["pids.max"], String(container.HostConfig.PidsLimit), "The live parser cgroup PID limit differs from Docker's configured limit.");
+assert.ok(Number(cgroup["pids.current"]) < Number(cgroup["pids.max"]), "The parser service is already at its PID limit.");
+
 // Probe the exact child-process execution path inside the service container.
 // This keeps the failure diagnostic separate from the HTTP wrapper and emits
 // only exit/error metadata and parser-owned safe error codes, never document text.
@@ -206,4 +220,141 @@ const readonlyProbe = "import { writeFile } from 'node:fs/promises'; try { await
 const readonly = docker(["exec", containerName, "node", "--input-type=module", "-e", readonlyProbe], { timeout: 5_000 });
 assert.equal(readonly, "READ_ONLY", "Parser could write into its read-only application filesystem.");
 
+const pressureContainerOptions = [
+  "--network", networkName,
+  "--read-only",
+  "--tmpfs", "/tmp:rw,noexec,nosuid,nodev,size=8m",
+  "--cap-drop=ALL",
+  "--security-opt=no-new-privileges:true",
+  "--user", "65532:65532",
+];
+
+const cpuPressureProbe = `import { readFile } from "node:fs/promises";
+const readStats = async () => {
+  const rows = (await readFile("/sys/fs/cgroup/cpu.stat", "utf8")).trim().split(String.fromCharCode(10));
+  return Object.fromEntries(rows.map((line) => {
+    const [key, value] = line.trim().split(" ");
+    return [key, Number(value)];
+  }));
+};
+const cpuMax = (await readFile("/sys/fs/cgroup/cpu.max", "utf8")).trim();
+const before = await readStats();
+const deadline = performance.now() + 2_000;
+let accumulator = 1;
+while (performance.now() < deadline) accumulator = Math.imul(accumulator + 1, 1664525) >>> 0;
+const after = await readStats();
+const result = {
+  cpuMax,
+  throttledBefore: before.nr_throttled,
+  throttledAfter: after.nr_throttled,
+  throttledDelta: after.nr_throttled - before.nr_throttled,
+  accumulator,
+};
+process.stdout.write(JSON.stringify(result));
+if (cpuMax !== "10000 100000" || result.throttledDelta < 1) process.exitCode = 3;`;
+const cpuPressure = JSON.parse(docker([
+  "run", "--rm", ...pressureContainerOptions,
+  "--memory=384m", "--memory-swap=384m", "--cpus=0.1", "--pids-limit=32",
+  "orbit-parser-sandbox-ci", "node", "--input-type=module", "-e", cpuPressureProbe,
+], { timeout: 15_000 }));
+assert.equal(cpuPressure.cpuMax, "10000 100000", "The constrained CPU probe did not receive the expected cgroup quota.");
+assert.ok(cpuPressure.throttledDelta > 0, "CPU-bound work was not throttled by the cgroup quota.");
+
+const pidPressureProbe = `import { spawn } from "node:child_process";
+import { readFile } from "node:fs/promises";
+const max = (await readFile("/sys/fs/cgroup/pids.max", "utf8")).trim();
+const children = [];
+let blockedByLimit = false;
+let failureCode = "NONE";
+const launch = () => new Promise((resolve) => {
+  const child = spawn(process.execPath, ["--v8-pool-size=1", "-e", "setInterval(() => {}, 1000)"], {
+    stdio: "ignore",
+    windowsHide: true,
+  });
+  child.once("spawn", () => resolve({ child, code: "SPAWNED" }));
+  child.once("error", (error) => resolve({ child, code: error.code ?? "UNKNOWN" }));
+});
+try {
+  for (let index = 0; index < 64; index += 1) {
+    const result = await launch();
+    if (result.code === "SPAWNED") {
+      children.push(result.child);
+      continue;
+    }
+    failureCode = result.code;
+    blockedByLimit = failureCode === "EAGAIN";
+    break;
+  }
+  if (!blockedByLimit) throw new Error("PID_LIMIT_NOT_ENFORCED");
+} finally {
+  await Promise.all(children.map((child) => new Promise((resolve) => {
+    if (child.exitCode !== null || child.signalCode !== null) return resolve();
+    child.once("close", resolve);
+    child.kill("SIGKILL");
+  })));
+}
+const current = Number((await readFile("/sys/fs/cgroup/pids.current", "utf8")).trim());
+const result = { max, current, spawnedChildren: children.length, blockedByLimit, failureCode };
+process.stdout.write(JSON.stringify(result));
+if (max !== "32" || current >= Number(max) || !blockedByLimit || children.length < 1) process.exitCode = 4;`;
+const pidPressure = JSON.parse(docker([
+  "run", "--rm", ...pressureContainerOptions,
+  "--memory=384m", "--memory-swap=384m", "--cpus=1", "--pids-limit=32",
+  "orbit-parser-sandbox-ci", "node", "--input-type=module", "-e", pidPressureProbe,
+], { timeout: 20_000 }));
+assert.equal(pidPressure.max, "32", "The constrained PID probe did not receive its configured cgroup limit.");
+assert.equal(pidPressure.blockedByLimit, true, "PID pressure did not fail closed with EAGAIN.");
+assert.ok(pidPressure.spawnedChildren > 0 && pidPressure.spawnedChildren < 64, "PID pressure probe did not reach its process limit.");
+assert.ok(pidPressure.current < Number(pidPressure.max), "PID pressure probe did not release child processes.");
+
+const memoryContainerName = "orbit-parser-memory-pressure";
+const memoryPressureProbe = `const retained = [];
+for (;;) {
+  const page = Buffer.alloc(4 * 1024 * 1024, 0x5a);
+  retained.push(page);
+}`;
+let memoryState;
+try {
+  docker([
+    "run", "-d", "--name", memoryContainerName,
+    ...pressureContainerOptions,
+    "--memory=96m", "--memory-swap=96m", "--cpus=0.25", "--pids-limit=16",
+    "orbit-parser-sandbox-ci", "node", "--input-type=module", "-e", memoryPressureProbe,
+  ], { timeout: 15_000 });
+  const deadline = Date.now() + 20_000;
+  while (Date.now() < deadline) {
+    const [inspection] = dockerJson(["inspect", memoryContainerName]);
+    memoryState = inspection.State;
+    if (memoryState.Status === "exited") break;
+    await new Promise((resolve) => setTimeout(resolve, 100));
+  }
+  assert.equal(memoryState?.Status, "exited", "The disposable memory-pressure container did not stop within its bound.");
+  assert.equal(memoryState?.OOMKilled, true, "The disposable memory-pressure container was not stopped by its memory cgroup.");
+} finally {
+  try { docker(["rm", "-f", memoryContainerName], { timeout: 5_000 }); } catch { /* Already exited and/or removed. */ }
+}
+
+const healthAfterPressure = docker([
+  "exec", containerName, "node", "--input-type=module", "-e",
+  "const response = await fetch('http://127.0.0.1:8080/healthz', { signal: AbortSignal.timeout(2000) }); if (!response.ok) process.exitCode = 2; else process.stdout.write('HTTP_' + response.status);",
+], { timeout: 5_000 });
+assert.equal(healthAfterPressure, "HTTP_200", "The actual parser service was unhealthy after isolated resource-pressure tests.");
+
+const recoveredWorkerClient = docker([
+  "run", "--rm",
+  "--network", networkName,
+  "--read-only",
+  "--tmpfs", "/tmp:rw,noexec,nosuid,nodev,size=8m",
+  "--memory=128m", "--memory-swap=128m", "--cpus=0.5", "--pids-limit=16",
+  "--cap-drop=ALL", "--security-opt=no-new-privileges:true",
+  "--user", "65532:65532",
+  "--env", `PARSER_SANDBOX_AUTH_TOKEN=${token}`,
+  "orbit-parser-sandbox-ci", "node", "ci-client.mjs",
+], { timeout: 60_000, maxBuffer: 128 * 1024 });
+assert.ok(recoveredWorkerClient.includes("parser client checks passed"), "The worker-side parser client did not recover after isolated resource-pressure scenarios.");
+
+console.log("ORBIT parser resource-pressure checks passed: live cgroup values match Docker limits; constrained CPU work is throttled; PID exhaustion returns EAGAIN and child processes are cleaned up; an isolated memory-pressure container is OOM-killed; the actual parser service and worker-side client remain healthy afterwards.");
+
+
+console.log("ORBIT parser sandbox E2E passed: isolated network access, parser client, input boundaries, sanitized errors, non-root/read-only service, effective cgroup limits and pressure checks, no host mounts/port publishing, blocked egress, filesystem boundary and request-temp cleanup.");
 console.log("ORBIT parser sandbox E2E passed: isolated network access, parser client, input boundaries, sanitized errors, non-root/read-only service, cgroup limits, no host mounts/port publishing, blocked egress, filesystem boundary and request-temp cleanup.");
