@@ -142,6 +142,7 @@ jobs:
         run: npm run build:worker
 
       - name: Build isolated parser sandbox image
+        timeout-minutes: 10
         run: docker build -f apps/parser-sandbox/Dockerfile -t orbit-parser-sandbox-ci .
 
       - name: Start restricted parser sandbox
