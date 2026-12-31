@@ -49,7 +49,7 @@ Keep the primary navigation to four destinations:
 - **Home:** a clear search entry point, recent activity and items waiting for review.
 - **Memories:** confirmed and reviewable information, with simple category filters.
 - **Import:** upload, paste or create information.
-- **Settings:** account, privacy, security, exports and data controls.
+- **Settings:** account details, AI-processing consent, sign-out and account deletion. Privacy information is available from the dedicated privacy page; export and data-management actions are available in Memories.
 
 Navigation must work well on small phone screens. Avoid dashboard clutter, technical jargon and nested menus.
 

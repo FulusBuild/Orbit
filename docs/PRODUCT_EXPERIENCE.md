@@ -71,7 +71,7 @@ Four destinations:
 - **Home:** search entry point, recent activity and review queue.
 - **Memories:** saved information and simple category filters.
 - **Import:** upload, paste or create.
-- **Settings:** account, privacy, security, exports and data controls.
+- **Settings:** account details, AI-processing consent, sign-out and account deletion. Keep privacy information on the dedicated privacy page, and expose export and source/import data controls in Memories.
 
 On narrow screens use a compact, persistent navigation pattern with labels. Do not hide essential actions behind a drawer.
 
