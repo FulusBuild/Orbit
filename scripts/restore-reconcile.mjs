@@ -88,29 +88,47 @@ async function purgeDatabaseUser(pool, event) {
     await client.query("DELETE FROM orbit.users WHERE id = orbit.current_user_id()");
 
     const existing = await client.query(
-      "SELECT id FROM orbit.account_deletion_jobs WHERE user_id = $1::uuid " +
+      "SELECT id, ledger_sequence::text AS ledger_sequence, ledger_digest " +
+      "FROM orbit.account_deletion_jobs WHERE user_id = $1::uuid " +
       "ORDER BY CASE WHEN ledger_sequence = $2::bigint THEN 0 " +
       "WHEN status <> 'completed' THEN 1 ELSE 2 END, created_at DESC LIMIT 1 FOR UPDATE",
       [event.userId, event.sequence],
     );
 
     if (existing.rowCount) {
+      const job = existing.rows[0];
+      if ((job.ledger_sequence === null) !== (job.ledger_digest === null)) {
+        throw new Error("RESTORE_DELETION_JOB_MAPPING_INCOMPLETE");
+      }
+      if (job.ledger_sequence !== null &&
+          (Number(job.ledger_sequence) !== event.sequence || job.ledger_digest !== event.digest)) {
+        throw new Error("RESTORE_DELETION_JOB_MAPPING_MISMATCH");
+      }
       await client.query(
         "UPDATE orbit.account_deletion_jobs SET status = 'completed', error_code = NULL, " +
         "claim_token = NULL, ledger_sequence = $2::bigint, ledger_digest = $3, updated_at = now() " +
         "WHERE id = $1::uuid",
-        [existing.rows[0].id, event.sequence, event.digest],
+        [job.id, event.sequence, event.digest],
       );
     } else {
-      await client.query(
+      const inserted = await client.query(
         "INSERT INTO orbit.account_deletion_jobs " +
         "(id, user_id, status, ledger_sequence, ledger_digest) " +
         "VALUES ($1::uuid, $2::uuid, 'completed', $3::bigint, $4) " +
         "ON CONFLICT (id) DO UPDATE SET status = 'completed', error_code = NULL, " +
         "claim_token = NULL, ledger_sequence = EXCLUDED.ledger_sequence, " +
-        "ledger_digest = EXCLUDED.ledger_digest, updated_at = now()",
+        "ledger_digest = EXCLUDED.ledger_digest, updated_at = now() " +
+        "WHERE orbit.account_deletion_jobs.user_id = EXCLUDED.user_id " +
+        "AND (orbit.account_deletion_jobs.ledger_sequence IS NULL OR " +
+        "orbit.account_deletion_jobs.ledger_sequence = EXCLUDED.ledger_sequence) " +
+        "AND (orbit.account_deletion_jobs.ledger_digest IS NULL OR " +
+        "orbit.account_deletion_jobs.ledger_digest = EXCLUDED.ledger_digest) " +
+        "RETURNING id",
         [event.eventId, event.userId, event.sequence, event.digest],
       );
+      if (inserted.rowCount !== 1) {
+        throw new Error("RESTORE_DELETION_JOB_MAPPING_CONFLICT");
+      }
     }
 
     const remaining = await client.query(

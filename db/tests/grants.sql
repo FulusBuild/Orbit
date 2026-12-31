@@ -118,6 +118,13 @@ BEGIN
     'worker must complete or retry account deletion jobs';
   ASSERT has_column_privilege('orbit_worker','orbit.account_deletion_jobs','claim_token','UPDATE'),
     'worker must claim and fence account deletion executions';
+  ASSERT EXISTS (
+    SELECT 1 FROM pg_constraint
+    WHERE conrelid = 'orbit.account_deletion_jobs'::regclass
+      AND conname = 'account_deletion_jobs_ledger_pair_ck'
+      AND contype = 'c'
+      AND convalidated
+  ), 'account deletion ledger sequence and digest must be stored together';
   ASSERT has_function_privilege('orbit_worker','orbit.delete_auth_user_for_ledger(uuid)','EXECUTE'),
     'worker must execute the ledger-authorized auth identity cleanup function';
   ASSERT NOT has_function_privilege('orbit_api','orbit.delete_auth_user_for_ledger(uuid)','EXECUTE'),

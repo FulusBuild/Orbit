@@ -11,6 +11,7 @@ import { fileURLToPath } from "node:url";
 import { createRequire } from "node:module";
 import { storage } from "./storage.js";
 import { deletionLedger } from "./deletion-ledger.js";
+import { assertDeletionLedgerJobMatchesIntent } from "./deletion-ledger-reconciliation.js";
 import { workerPool } from "./database.js";
 import { aiConfigured, env } from "./env.js";
 import { handleExportJob, handleExportPurgeJob, recoverExportJobs } from "./exports.js";
@@ -1141,8 +1142,15 @@ async function reconcileDeletionLedgerJobs(): Promise<void> {
   // This verifies the full digest/signature chain through a stable ledger head.
   const events = await deletionLedger.listDeletionIntents(afterSequence);
   for (const event of events) {
-    const existing = await workerPool.query<{ id: string; status: string }>(
-      "SELECT id, status FROM orbit.account_deletion_jobs " +
+    const existing = await workerPool.query<{
+      id: string;
+      status: string;
+      user_id: string;
+      ledger_sequence: string | null;
+      ledger_digest: string | null;
+    }>(
+      "SELECT id, status, user_id, ledger_sequence::text AS ledger_sequence, ledger_digest " +
+      "FROM orbit.account_deletion_jobs " +
       "WHERE ledger_sequence = $1::bigint OR user_id = $2::uuid " +
       "ORDER BY CASE WHEN ledger_sequence = $1::bigint THEN 0 ELSE 1 END, created_at DESC " +
       "LIMIT 1",
@@ -1151,6 +1159,11 @@ async function reconcileDeletionLedgerJobs(): Promise<void> {
 
     if (existing.rowCount === 1) {
       const job = existing.rows[0];
+      assertDeletionLedgerJobMatchesIntent({
+        userId: job.user_id,
+        ledgerSequence: job.ledger_sequence,
+        ledgerDigest: job.ledger_digest,
+      }, event);
       if (job.status === "completed") {
         // Keep a minimal receipt mapping after orbit.users and personal data are gone.
         await workerPool.query(
@@ -1172,7 +1185,7 @@ async function reconcileDeletionLedgerJobs(): Promise<void> {
 
     // New jobs use the deterministic external event UUID as their primary key.
     // The partial unique user index makes this safe against an API insert racing us.
-    await workerPool.query(
+    const reconciled = await workerPool.query(
       "INSERT INTO orbit.account_deletion_jobs " +
       "(id, user_id, status, ledger_sequence, ledger_digest) " +
       "VALUES ($1::uuid, $2::uuid, 'queued', $3::bigint, $4) " +
@@ -1180,9 +1193,17 @@ async function reconcileDeletionLedgerJobs(): Promise<void> {
       "DO UPDATE SET ledger_sequence = EXCLUDED.ledger_sequence, " +
       "ledger_digest = EXCLUDED.ledger_digest, " +
       "status = CASE WHEN orbit.account_deletion_jobs.status IN ('pending_auth_delete','failed') " +
-      "THEN 'queued' ELSE orbit.account_deletion_jobs.status END, updated_at = now()",
+      "THEN 'queued' ELSE orbit.account_deletion_jobs.status END, updated_at = now() " +
+      "WHERE (orbit.account_deletion_jobs.ledger_sequence IS NULL OR " +
+      "orbit.account_deletion_jobs.ledger_sequence = EXCLUDED.ledger_sequence) " +
+      "AND (orbit.account_deletion_jobs.ledger_digest IS NULL OR " +
+      "orbit.account_deletion_jobs.ledger_digest = EXCLUDED.ledger_digest) " +
+      "RETURNING id",
       [event.eventId, event.userId, event.sequence, event.digest],
     );
+    if (reconciled.rowCount !== 1) {
+      throw new Error("DELETION_LEDGER_JOB_MAPPING_CONFLICT");
+    }
   }
 }
 
