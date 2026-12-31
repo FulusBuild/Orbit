@@ -7,6 +7,7 @@ export type {
   ExtractionResult,
   MemoryCandidate,
   SourcePassageInput,
+  ExtractionOptions,
 } from "./provider.js";
 
 export { estimateTokenCostMicroUsd } from "./cost.js";
