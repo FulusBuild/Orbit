@@ -79,6 +79,7 @@ Do not use a production database for local setup or tests.
 4. [docs/PRODUCT_EXPERIENCE.md](docs/PRODUCT_EXPERIENCE.md): user journeys and interface principles.
 5. [docs/PORTABLE_CONTEXT_VISION.md](docs/PORTABLE_CONTEXT_VISION.md): long-term portability and interoperability vision.
 6. [docs/PORTABLE_CONTEXT_FORMAT.md](docs/PORTABLE_CONTEXT_FORMAT.md): versioned JSON exchange contract and compatibility rules.
-7. [docs/TASKS.md](docs/TASKS.md): delivery status, verification and remaining work.
-8. [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md): local setup and commands.
-9. [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md): V1 architecture and long-term portable-context constraints.
+7. [docs/CONNECT_PERMISSION_MODEL.md](docs/CONNECT_PERMISSION_MODEL.md): future connector permission and security design.
+8. [docs/TASKS.md](docs/TASKS.md): delivery status, verification and remaining work.
+9. [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md): local setup and commands.
+10. [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md): V1 architecture and long-term portable-context constraints.
