@@ -29,12 +29,18 @@ test(
         const result = await client.query<{
           backend_pid: number;
           current_user_id: string | null;
+          account_deleting: string | null;
         }>(
           "SELECT pg_backend_pid()::integer AS backend_pid, " +
-          "orbit.current_user_id()::text AS current_user_id",
+          "orbit.current_user_id()::text AS current_user_id, " +
+          "current_setting('orbit.account_deleting', true) AS account_deleting",
         );
         assert.equal(result.rows[0].backend_pid, expectedPid);
         assert.equal(result.rows[0].current_user_id, null);
+        assert.ok(
+          result.rows[0].account_deleting === null || result.rows[0].account_deleting === "",
+          "Account-deletion transaction context leaked through pooled connection reuse.",
+        );
       } finally {
         client.release();
       }
@@ -54,6 +60,10 @@ test(
           "VALUES (orbit.current_user_id(), $1, 'user_written', 'confirmed', $2)",
           [contentA, createMemoryDedupeKey(contentA)],
         );
+
+        // The root-delete trigger sets this same transaction-local flag.
+        // Prove it is automatically cleared before the pooled backend is reused.
+        await db.query("SELECT set_config('orbit.account_deleting', 'true', true)");
 
         const after = await db.query<{
           backend_pid: number;
