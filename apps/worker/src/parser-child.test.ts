@@ -8,6 +8,32 @@ import test from "node:test";
 
 const parserPath = fileURLToPath(new URL("./parser-child.ts", import.meta.url));
 
+function createTextPdf(text: string): Buffer {
+  const escaped = text.replaceAll("\\\\", "\\\\\\\\").replaceAll("(", "\\\\(").replaceAll(")", "\\\\)");
+  const stream = `BT /F1 18 Tf 72 720 Td (${escaped}) Tj ET`;
+  const objects = [
+    "1 0 obj\\n<< /Type /Catalog /Pages 2 0 R >>\\nendobj\\n",
+    "2 0 obj\\n<< /Type /Pages /Kids [3 0 R] /Count 1 >>\\nendobj\\n",
+    "3 0 obj\\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 4 0 R >> >> /Contents 5 0 R >>\\nendobj\\n",
+    "4 0 obj\\n<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>\\nendobj\\n",
+    `5 0 obj\\n<< /Length ${Buffer.byteLength(stream)} >>\\nstream\\n${stream}\\nendstream\\nendobj\\n`,
+  ];
+
+  let pdf = "%PDF-1.4\\n";
+  const offsets = [0];
+  for (const object of objects) {
+    offsets.push(Buffer.byteLength(pdf, "utf8"));
+    pdf += object;
+  }
+  const xrefOffset = Buffer.byteLength(pdf, "utf8");
+  pdf += `xref\\n0 ${objects.length + 1}\\n0000000000 65535 f \\n`;
+  for (const offset of offsets.slice(1)) {
+    pdf += `${String(offset).padStart(10, "0")} 00000 n \\n`;
+  }
+  pdf += `trailer\\n<< /Size ${objects.length + 1} /Root 1 0 R >>\\nstartxref\\n${xrefOffset}\\n%%EOF`;
+  return Buffer.from(pdf, "utf8");
+}
+
 async function runParser(extension: string, content: string | Buffer) {
   const directory = await mkdtemp(join(tmpdir(), "orbit-parser-test-"));
   try {
@@ -37,6 +63,14 @@ test("parser child extracts plain UTF-8 text", async () => {
   assert.equal(result.status, 0, result.stderr);
   const output = JSON.parse(result.stdout) as { text: string };
   assert.equal(output.text, "A private note about a long-term project.");
+});
+
+test("parser child extracts PDF text and reports its page count", async () => {
+  const result = await runParser("pdf", createTextPdf("ORBIT PDF fixture"));
+  assert.equal(result.status, 0, result.stderr);
+  const output = JSON.parse(result.stdout) as { text: string; pageCount?: number };
+  assert.match(output.text, /ORBIT PDF fixture/u);
+  assert.equal(output.pageCount, 1);
 });
 
 test("parser child reads Markdown without interpreting it as HTML", async () => {
