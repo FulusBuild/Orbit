@@ -1,0 +1,235 @@
+import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
+import { config as loadDotEnv } from "dotenv";
+import { createPrivateFileStorage, S3DeletionLedger, StorageError } from "../packages/storage/dist/index.js";
+import { S3RestClient } from "../packages/storage/dist/s3.js";
+
+loadDotEnv({ path: new URL("../.env", import.meta.url), override: false });
+
+function required(name) {
+  const value = process.env[name];
+  if (!value) throw new Error("S3_INTEGRATION_CONFIG_MISSING_" + name);
+  return value;
+}
+
+function localEndpoint(value) {
+  let endpoint;
+  try {
+    endpoint = new URL(value);
+  } catch {
+    throw new Error("S3_INTEGRATION_ENDPOINT_INVALID");
+  }
+  const host = endpoint.hostname.replace(/^\[|\]$/g, "");
+  if (endpoint.protocol !== "http:" ||
+      !["127.0.0.1", "localhost", "::1"].includes(host) ||
+      endpoint.username || endpoint.password || endpoint.search || endpoint.hash ||
+      endpoint.pathname !== "/" && endpoint.pathname !== "") {
+    throw new Error("S3_INTEGRATION_ENDPOINT_MUST_BE_LOOPBACK_HTTP");
+  }
+  return endpoint.origin;
+}
+
+function expectOk(response, operation) {
+  if (!response.ok) throw new Error("S3_INTEGRATION_" + operation + "_HTTP_" + response.status);
+}
+
+function xmlValue(block, name) {
+  const match = block.match(new RegExp("<" + name + "(?:\\s[^>]*)?>([\\s\\S]*?)</" + name + ">"));
+  if (!match) return undefined;
+  return match[1]
+    .replace(/&lt;/g, "<")
+    .replace(/&gt;/g, ">")
+    .replace(/&quot;/g, '"')
+    .replace(/&apos;/g, "'")
+    .replace(/&amp;/g, "&");
+}
+
+async function createVersionedBucket(client) {
+  expectOk(await client.send("PUT"), "CREATE_BUCKET");
+  const body = Buffer.from(
+    '<?xml version="1.0" encoding="UTF-8"?>' +
+    '<VersioningConfiguration xmlns="http://s3.amazonaws.com/doc/2006-03-01/">' +
+    "<Status>Enabled</Status></VersioningConfiguration>",
+    "utf8",
+  );
+  expectOk(await client.send("PUT", undefined, [["versioning", ""]], body, {
+    "content-type": "application/xml",
+  }), "ENABLE_VERSIONING");
+}
+
+async function removeBucket(client) {
+  try {
+    const response = await client.send("GET", undefined, [
+      ["versions", ""],
+      ["max-keys", "1000"],
+      ["encoding-type", "url"],
+    ]);
+    expectOk(response, "CLEANUP_LIST_VERSIONS");
+    const xml = await response.text();
+    if (xmlValue(xml, "IsTruncated") === "true") {
+      throw new Error("S3_INTEGRATION_CLEANUP_REQUIRES_PAGINATION");
+    }
+    for (const match of xml.matchAll(/<(Version|DeleteMarker)(?:\\s[^>]*)?>([\\s\\S]*?)<\\/\\1>/g)) {
+      const keyValue = xmlValue(match[2], "Key");
+      const versionId = xmlValue(match[2], "VersionId");
+      if (keyValue === undefined || versionId === undefined) {
+        throw new Error("S3_INTEGRATION_CLEANUP_MALFORMED_VERSION");
+      }
+      const key = decodeURIComponent(keyValue);
+      expectOk(await client.send("DELETE", key, [["versionId", versionId]]), "CLEANUP_DELETE_VERSION");
+    }
+    expectOk(await client.send("DELETE"), "CLEANUP_DELETE_BUCKET");
+  } catch (error) {
+    process.stderr.write("Temporary S3 bucket cleanup warning: " +
+      (error instanceof Error ? error.message : "unknown error") + "\n");
+  }
+}
+
+async function expectStorageError(operation, code) {
+  await assert.rejects(operation, (error) =>
+    error instanceof StorageError && error.code === code,
+  );
+}
+
+async function main() {
+  const endpoint = localEndpoint(required("ORBIT_TEST_S3_ENDPOINT"));
+  const accessKey = required("ORBIT_TEST_S3_ACCESS_KEY_ID");
+  const secretKey = required("ORBIT_TEST_S3_SECRET_ACCESS_KEY");
+  if (accessKey.length < 3 || secretKey.length < 8) {
+    throw new Error("S3_INTEGRATION_TEST_CREDENTIALS_INVALID");
+  }
+  process.env.AWS_ACCESS_KEY_ID = accessKey;
+  process.env.AWS_SECRET_ACCESS_KEY = secretKey;
+  delete process.env.AWS_SESSION_TOKEN;
+
+  const region = "us-east-1";
+  const suffix = randomUUID().replaceAll("-", "");
+  const dataBucket = "orbit-it-data-" + suffix;
+  const ledgerBucket = "orbit-it-ledger-" + suffix;
+  const options = (bucket) => ({
+    bucket,
+    region,
+    endpoint,
+    forcePathStyle: true,
+  });
+  const dataClient = new S3RestClient(options(dataBucket));
+  const ledgerClient = new S3RestClient(options(ledgerBucket));
+
+  let dataCreated = false;
+  let ledgerCreated = false;
+  try {
+    await createVersionedBucket(dataClient);
+    dataCreated = true;
+    await createVersionedBucket(ledgerClient);
+    ledgerCreated = true;
+
+    const storage = createPrivateFileStorage({ driver: "s3", ...options(dataBucket) });
+    const ownerId = randomUUID();
+    const otherOwnerId = randomUUID();
+    const sourceId = randomUUID();
+    const otherSourceId = randomUUID();
+    const key = ownerId + "/" + sourceId + ".txt";
+    const otherKey = otherOwnerId + "/" + otherSourceId + ".txt";
+    const firstBytes = Buffer.from("initial private source");
+    const secondBytes = Buffer.from("second object version");
+
+    assert.equal(await storage.putSource({
+      userId: ownerId, sourceId, extension: "txt", content: firstBytes,
+    }), key);
+    // A same-byte retry is idempotent; different bytes must not replace a committed key.
+    assert.equal(await storage.putSource({
+      userId: ownerId, sourceId, extension: "txt", content: firstBytes,
+    }), key);
+    await expectStorageError(storage.putSource({
+      userId: ownerId, sourceId, extension: "txt", content: Buffer.from("conflicting retry"),
+    }), "io_error");
+
+    // Simulate historical versions and an S3 delete marker left by an older writer.
+    expectOk(await dataClient.send("PUT", key, [], secondBytes), "CREATE_SECOND_VERSION");
+    expectOk(await dataClient.send("DELETE", key), "CREATE_DELETE_MARKER");
+    assert.equal((await storage.get(otherKey).catch(() => Buffer.alloc(0))).length, 0);
+    assert.equal(await storage.putSource({
+      userId: otherOwnerId, sourceId: otherSourceId, extension: "txt",
+      content: Buffer.from("keep this other owner's object"),
+    }), otherKey);
+
+    await storage.markUserDeleting(ownerId);
+    await storage.markUserDeleting(ownerId);
+    await expectStorageError(storage.putSource({
+      userId: ownerId, sourceId: randomUUID(), extension: "txt",
+      content: Buffer.from("must remain fenced"),
+    }), "io_error");
+
+    await storage.deleteUserObjects(ownerId);
+    await storage.deleteUserObjects(ownerId);
+    await expectStorageError(storage.get(key), "not_found");
+    assert.equal(
+      (await storage.get(otherKey)).toString("utf8"),
+      "keep this other owner's object",
+    );
+
+    const integrityKey = Buffer.from(randomUUID() + randomUUID(), "utf8");
+    const namespace = "orbit-local-integration-" + suffix;
+    const ledger = new S3DeletionLedger({
+      ...options(ledgerBucket),
+      integrityKey,
+      namespace,
+    });
+    const ledgerOwnerA = randomUUID();
+    const ledgerOwnerB = randomUUID();
+    const [first, retry] = await Promise.all([
+      ledger.appendDeletionIntent(ledgerOwnerA),
+      ledger.appendDeletionIntent(ledgerOwnerA),
+    ]);
+    assert.equal(first.eventId, retry.eventId);
+    assert.equal(first.sequence, retry.sequence);
+    const second = await ledger.appendDeletionIntent(ledgerOwnerB);
+    assert.equal(second.sequence, first.sequence + 1);
+
+    const fullChain = await ledger.listDeletionIntents();
+    assert.equal(fullChain.length, 2);
+    assert.deepEqual(
+      (await ledger.listDeletionIntents(first.sequence, first.digest)).map((event) => event.eventId),
+      [second.eventId],
+    );
+
+    // Corrupt a committed event at the object-store boundary: restore must fail closed.
+    const eventKey = "ledger/events/" + String(second.sequence).padStart(16, "0") + ".json";
+    const original = await ledgerClient.send("GET", eventKey);
+    expectOk(original, "READ_EVENT_FOR_TAMPER_TEST");
+    const originalBytes = Buffer.from(await original.arrayBuffer());
+    const corrupted = JSON.parse(originalBytes.toString("utf8"));
+    corrupted.signature = "0".repeat(64);
+    expectOk(await ledgerClient.send("PUT", eventKey, [], Buffer.from(JSON.stringify(corrupted)), {
+      "content-type": "application/json",
+    }), "CORRUPT_EVENT_FOR_TEST");
+    await assert.rejects(ledger.listDeletionIntents());
+
+    // Restore the original event so cleanup and the remaining bucket state are valid.
+    expectOk(await ledgerClient.send("PUT", eventKey, [], originalBytes, {
+      "content-type": "application/json",
+    }), "RESTORE_EVENT_AFTER_TAMPER_TEST");
+    assert.equal((await ledger.listDeletionIntents()).length, 2);
+
+    process.stdout.write(JSON.stringify({
+      ok: true,
+      objectVersionAndDeleteMarkerPurge: true,
+      ownerIsolation: true,
+      ownerWriteFence: true,
+      concurrentIdempotentLedgerAppend: true,
+      fullChainAndCheckpointVerification: true,
+      corruptedEventFailsClosed: true,
+      dataBucket,
+      ledgerBucket,
+    }, null, 2) + "\n");
+  } finally {
+    if (ledgerCreated) await removeBucket(ledgerClient);
+    if (dataCreated) await removeBucket(dataClient);
+  }
+}
+
+main().catch((error) => {
+  process.stderr.write("ORBIT S3-compatible integration failed: " +
+    (error instanceof Error ? error.stack ?? error.message : "unknown error") + "\n");
+  process.exitCode = 1;
+});

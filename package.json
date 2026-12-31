@@ -26,7 +26,8 @@
     "test:worker": "npm run build --workspace @orbit/context && npm run test --workspace @orbit/worker",
     "test:api": "npm run build --workspace @orbit/context && npm run test --workspace @orbit/api",
     "build:context": "npm run build --workspace @orbit/context",
-    "test:context": "npm run test --workspace @orbit/context"
+    "test:context": "npm run test --workspace @orbit/context",
+    "test:storage:s3": "npm run build:storage && node scripts/s3-compatible-storage-integration.mjs"
   },
   "engines": {
     "node": ">=22.16.0",

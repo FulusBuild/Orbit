@@ -97,7 +97,23 @@ Configure the root `.env` with local PostgreSQL URLs, restricted local runtime r
 
 **Local verification boundary:** filesystem tests cover private local writes/reads, create-only retries, owner write fencing and deletion of orphaned files. They do not prove S3 version listing, delete-marker removal, AWS IAM/account separation, KMS encryption, Object Lock retention or S3 consistency behavior. The local filesystem adapter is not versioned.
 
-**Restore is not yet locally executable end-to-end.** `scripts/restore-reconcile.mjs` currently requires S3 storage and an S3 deletion ledger. Do not claim that a filesystem purge test is equivalent to replaying an independent deletion ledger. The next engineering step is a local S3-compatible test environment plus a durable, independently isolated local ledger implementation and restore tests.
+For real S3 API protocol tests without AWS, start the optional local SeaweedFS service and run the integration test:
+
+```sh
+docker compose --profile s3-test up -d seaweedfs
+```
+
+Set these values in the root `.env` (or export them in the shell):
+
+```sh
+ORBIT_TEST_S3_ENDPOINT=http://127.0.0.1:8333
+ORBIT_TEST_S3_ACCESS_KEY_ID=orbit-local-access
+ORBIT_TEST_S3_SECRET_ACCESS_KEY=orbit-local-secret
+```
+
+Then run `npm run test:storage:s3`. The test creates uniquely named, versioned temporary buckets, exercises the actual SigV4 S3 adapter and deletion ledger against SeaweedFS, and removes the temporary buckets. It refuses non-loopback endpoints. The service is optional and does not replace the filesystem default.
+
+**Restore is not yet locally executable end-to-end.** `scripts/restore-reconcile.mjs` currently requires S3 storage and an S3 deletion ledger. Do not claim that a filesystem purge test is equivalent to replaying an independent deletion ledger. The remaining restore step is to make the restore reconciler testable against the same local S3-compatible service and an isolated local ledger bucket, with staging database identities, failure injection and safe retries.
 
 No paid AWS service is needed for the development work described here. AWS-specific release gates remain separate and can wait until funding is available.
 

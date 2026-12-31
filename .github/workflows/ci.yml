@@ -31,6 +31,14 @@ jobs:
           --health-interval 5s
           --health-timeout 5s
           --health-retries 20
+      seaweedfs:
+        image: chrislusf/seaweedfs:4.60
+        env:
+          AWS_ACCESS_KEY_ID: orbit-local-access
+          AWS_SECRET_ACCESS_KEY: orbit-local-secret
+          S3_BUCKET: orbit-local-bootstrap
+        ports:
+          - 8333:8333
 
     env:
       DATABASE_URL: postgresql://postgres:postgres@localhost:5432/orbit
@@ -153,6 +161,26 @@ jobs:
 
       - name: Test private storage adapter
         run: npm run test:storage
+
+      - name: Wait for local S3-compatible test service
+        run: |
+          ready=false
+          for attempt in $(seq 1 90); do
+            status="$(curl -sS -o /dev/null -w '%{http_code}' http://127.0.0.1:8333/ || true)"
+            if [ "$status" != "000" ]; then
+              ready=true
+              break
+            fi
+            sleep 1
+          done
+          test "$ready" = true
+
+      - name: Test S3 storage and deletion ledger against SeaweedFS
+        env:
+          ORBIT_TEST_S3_ENDPOINT: http://127.0.0.1:8333
+          ORBIT_TEST_S3_ACCESS_KEY_ID: orbit-local-access
+          ORBIT_TEST_S3_SECRET_ACCESS_KEY: orbit-local-secret
+        run: npm run test:storage:s3
 
       - name: Build private storage adapter
         run: npm run build:storage
