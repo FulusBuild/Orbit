@@ -126,6 +126,7 @@ Memories:
 Imports and sources:
 - `POST /v1/imports/text`: paste text; explicit external-AI consent and idempotency key required.
 - `POST /v1/imports/file`: upload one supported document; explicit consent and idempotency key required; 10 MiB maximum.
+- `POST /v1/imports/text`: paste up to 50,000 characters per import. The API, worker and parser enforce the same extracted/import text ceiling; keep `AI_MAX_IMPORT_CHARACTERS` at or below 50,000 and `IMPORT_MAX_FILE_BYTES` at or below 10 MiB. The application rejects higher environment overrides rather than accepting imports that downstream parser processes cannot handle.
 - `GET /v1/imports` and `GET /v1/imports/:id`: import history and processing status.
 - `DELETE /v1/imports/:id`: delete an import and its associated source material/work.
 - `GET /v1/sources/:id/passages/:passageId`: inspect a source passage.

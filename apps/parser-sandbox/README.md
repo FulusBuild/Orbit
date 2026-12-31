@@ -56,7 +56,7 @@ Keep the parser token in server-side secret configuration only. Never put it in 
 ## Endpoint and limits
 
 - `GET /healthz`: minimal readiness response.
-- `POST /v1/parse`: bearer-authenticated JSON containing `extension` and `fileBase64`; maximum input is 10 MiB. Output is schema-validated text and optional PDF page count.
+- `POST /v1/parse`: bearer-authenticated JSON containing `extension` and `fileBase64`; maximum input is 10 MiB. Extracted output is capped at 50,000 characters and schema-validated, with an optional PDF page count. API and worker configuration validation caps must not exceed these parser limits.
 - One active parse per container; concurrent work receives a busy response.
 - Per-request temp directory, wall-clock timeout, bounded stdout and generic parse errors. No source text or parser stderr is logged.
 
