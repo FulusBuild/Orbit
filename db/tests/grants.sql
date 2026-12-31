@@ -42,6 +42,10 @@ BEGIN
 
   ASSERT has_column_privilege('orbit_api','orbit.processing_attempts','status','UPDATE'),
     'API must be able to cancel queued work after source deletion or consent revocation';
+  ASSERT NOT has_column_privilege('orbit_api','orbit.processing_attempts','claim_token','UPDATE'),
+    'API must not be able to replace or clear worker execution claims';
+  ASSERT has_column_privilege('orbit_worker','orbit.processing_attempts','claim_token','UPDATE'),
+    'worker must be able to claim and fence its own processing attempt executions';
   ASSERT NOT has_table_privilege('orbit_worker','orbit.processing_attempts','INSERT'),
     'worker must not create or forge processing attempts';
   ASSERT has_table_privilege('orbit_worker','orbit.processing_attempts','UPDATE'),
