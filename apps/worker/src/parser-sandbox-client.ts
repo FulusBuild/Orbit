@@ -65,8 +65,18 @@ export async function parseFileThroughSandbox(
         throw new Error("UNSUPPORTED_FILE_TYPE");
       case 429:
         throw new Error("PARSER_SANDBOX_BUSY");
-      case 422:
-        throw new Error("DOCUMENT_PARSE_FAILED");
+      case 422: {
+        let safeCode = "DOCUMENT_PARSE_FAILED";
+        try {
+          const payload = JSON.parse(responseText) as { error?: unknown };
+          if (typeof payload.error === "string" && /^[A-Z][A-Z0-9_]{0,79}$/u.test(payload.error)) {
+            safeCode = payload.error;
+          }
+        } catch {
+          // Never expose an unstructured parser response.
+        }
+        throw new Error(safeCode);
+      }
       default:
         throw new Error("PARSER_SANDBOX_UNAVAILABLE");
     }
