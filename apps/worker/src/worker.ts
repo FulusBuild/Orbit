@@ -1101,6 +1101,21 @@ async function handleAccountDeletionJob(rawData: unknown): Promise<void> {
 }
 
 
+async function recoverStorageDeletionFences(): Promise<void> {
+  const userIds = await storage.listDeletingUsers();
+  let failed = false;
+  for (const userId of userIds) {
+    try {
+      await storage.deleteUserObjects(userId);
+    } catch {
+      // Keep the owner marker and retry on the next recovery interval. Do not
+      // log the owner UUID or any object key.
+      failed = true;
+    }
+  }
+  if (failed) throw new Error("STORAGE_DELETION_FENCE_PURGE_FAILED");
+}
+
 async function reconcileDeletionLedgerJobs(): Promise<void> {
   if (!deletionLedger) return;
 
@@ -1312,13 +1327,16 @@ async function main(): Promise<void> {
     await handleAccountDeletionJob(job.data);
   });
 
+  await recoverStorageDeletionFences().catch(() => {
+    process.stderr.write("ORBIT retained private-file deletion fences for retry.\n");
+  });
   await recoverQueuedAttempts();
   await recoverExportJobs(boss);
   await recoverSourcePurgeJobs();
   await reconcileDeletionLedgerJobs();
   await recoverAccountDeletionJobs();
   const recoveryTimer = setInterval(() => {
-    void Promise.all([reconcileDeletionLedgerJobs(), recoverQueuedAttempts(), recoverExportJobs(boss), recoverSourcePurgeJobs(), recoverAccountDeletionJobs()]).catch(() => {
+    void Promise.all([recoverStorageDeletionFences(), reconcileDeletionLedgerJobs(), recoverQueuedAttempts(), recoverExportJobs(boss), recoverSourcePurgeJobs(), recoverAccountDeletionJobs()]).catch(() => {
       process.stderr.write("ORBIT could not recover pending background tasks.\n");
     });
   }, 30_000);
