@@ -1,0 +1,148 @@
+import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
+import test from "node:test";
+import { S3DeletionLedger } from "./deletion-ledger.js";
+
+const userA = "10000000-0000-4000-8000-000000000001";
+const userB = "10000000-0000-4000-8000-000000000002";
+const integrityKey = Buffer.from("test-only-integrity-secret-with-at-least-thirty-two-bytes", "utf8");
+
+function makeStore(options: { failNextEventPut?: boolean } = {}) {
+  const objects = new Map<string, { body: Buffer; etag: string }>();
+  let failNextEventPut = options.failNextEventPut ?? false;
+  let eventPutFailed = false;
+
+  const fetchImpl: typeof fetch = async (input, init) => {
+    const url = input instanceof URL ? input : new URL(typeof input === "string" ? input : input.url);
+    const method = init?.method ?? "GET";
+    const key = decodeURIComponent(url.pathname.replace(/^\/[^/]+\//, ""));
+    const current = objects.get(key);
+
+    if (method === "GET") {
+      if (!current) return new Response(null, { status: 404 });
+      return new Response(current.body, { status: 200, headers: { etag: current.etag } });
+    }
+
+    if (method !== "PUT") return new Response(null, { status: 405 });
+    const headers = new Headers(init?.headers);
+    if (failNextEventPut && key.includes("/events/") && !eventPutFailed) {
+      eventPutFailed = true;
+      throw new Error("simulated connection loss while writing immutable event");
+    }
+    if (headers.get("if-none-match") === "*" && current) {
+      return new Response(null, { status: 412 });
+    }
+    if (headers.has("if-match") && (!current || headers.get("if-match") !== current.etag)) {
+      return new Response(null, { status: 412 });
+    }
+
+    const body = Buffer.from(init?.body as Uint8Array);
+    const etag = '"' + createHash("md5").update(body).digest("hex") + '"';
+    objects.set(key, { body, etag });
+    return new Response(null, { status: 200, headers: { etag } });
+  };
+
+  return {
+    fetchImpl,
+    objects,
+    setFailNextEventPut(value: boolean) {
+      failNextEventPut = value;
+      eventPutFailed = false;
+    },
+  };
+}
+
+function createLedger(fetchImpl: typeof fetch): S3DeletionLedger {
+  return new S3DeletionLedger({
+    bucket: "orbit-ledger-test",
+    region: "us-east-1",
+    endpoint: "https://s3.mock.invalid",
+    integrityKey,
+    fetchImpl,
+    nowProvider: () => new Date("2026-12-31T12:00:00.000Z"),
+  });
+}
+
+test("deletion ledger appends a verifiable chain and is idempotent per user", async () => {
+  const store = makeStore();
+  const ledger = createLedger(store.fetchImpl);
+
+  const first = await ledger.appendDeletionIntent(userA);
+  const retry = await ledger.appendDeletionIntent(userA);
+  const second = await ledger.appendDeletionIntent(userB);
+
+  assert.equal(first.eventId, retry.eventId);
+  assert.equal(first.digest, retry.digest);
+  assert.equal(first.sequence, 1);
+  assert.equal(second.sequence, 2);
+  assert.equal(second.previousDigest, first.digest);
+
+  const events = await ledger.listDeletionIntents();
+  assert.equal(events.length, 2);
+  assert.equal(events[0].userId, userA);
+  assert.equal(events[1].userId, userB);
+});
+
+test("deletion ledger recovers a pending append after the event write is interrupted", async () => {
+  const store = makeStore({ failNextEventPut: true });
+  const ledger = createLedger(store.fetchImpl);
+
+  await assert.rejects(ledger.appendDeletionIntent(userA));
+  const headBytes = store.objects.get("ledger/head.json")?.body;
+  assert.ok(headBytes);
+  const head = JSON.parse(headBytes.toString("utf8")) as { pending?: unknown };
+  assert.ok(head.pending);
+
+  store.setFailNextEventPut(false);
+  await ledger.settlePendingAppend();
+  const events = await ledger.listDeletionIntents();
+  assert.equal(events.length, 1);
+  assert.equal(events[0].userId, userA);
+
+  const retry = await ledger.appendDeletionIntent(userA);
+  assert.equal(retry.eventId, events[0].eventId);
+  assert.equal(retry.digest, events[0].digest);
+});
+
+test("deletion ledger serializes concurrent appends without losing either intent", async () => {
+  const store = makeStore();
+  const ledger = createLedger(store.fetchImpl);
+
+  const [first, second] = await Promise.all([
+    ledger.appendDeletionIntent(userA),
+    ledger.appendDeletionIntent(userB),
+  ]);
+
+  assert.notEqual(first.sequence, second.sequence);
+  const events = await ledger.listDeletionIntents();
+  assert.equal(events.length, 2);
+  assert.deepEqual(events.map((event) => event.sequence), [1, 2]);
+});
+
+test("deletion ledger rejects tampered event content and a wrong integrity key", async () => {
+  const store = makeStore();
+  const ledger = createLedger(store.fetchImpl);
+  await ledger.appendDeletionIntent(userA);
+
+  const eventKey = "ledger/events/0000000000000001.json";
+  const stored = store.objects.get(eventKey);
+  assert.ok(stored);
+  const tampered = JSON.parse(stored.body.toString("utf8")) as { userId: string };
+  tampered.userId = userB;
+  const tamperedBody = Buffer.from(JSON.stringify(tampered));
+  store.objects.set(eventKey, {
+    body: tamperedBody,
+    etag: '"' + createHash("md5").update(tamperedBody).digest("hex") + '"',
+  });
+
+  await assert.rejects(ledger.listDeletionIntents());
+  const wrongKeyLedger = new S3DeletionLedger({
+    bucket: "orbit-ledger-test",
+    region: "us-east-1",
+    endpoint: "https://s3.mock.invalid",
+    integrityKey: Buffer.from("a-different-integrity-key-of-at-least-32-bytes", "utf8"),
+    fetchImpl: store.fetchImpl,
+    nowProvider: () => new Date("2026-12-31T12:00:00.000Z"),
+  });
+  await assert.rejects(wrongKeyLedger.listDeletionIntents());
+});
