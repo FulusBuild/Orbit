@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { FormEvent, useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
-import { authClient } from "../lib/auth-client";
+import { authClient } from "../../lib/auth-client";
 
 export default function ResetPasswordPage() {
   const router = useRouter();
