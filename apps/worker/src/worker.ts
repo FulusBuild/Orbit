@@ -433,9 +433,9 @@ async function prepareAttempt(input: ProcessInput): Promise<
       usage.rows[0].input_tokens + estimatedInputTokens > env.AI_MAX_DAILY_INPUT_TOKENS
     ) {
       await db.query(
-        "INSERT INTO orbit.ai_usage
+        `INSERT INTO orbit.ai_usage
            (user_id, processing_attempt_id, provider_key, model_key, outcome, input_tokens, output_tokens)
-         VALUES (orbit.current_user_id(), $2::uuid, 'openai_compatible', $1, 'limited', 0, 0)",
+         VALUES (orbit.current_user_id(), $2::uuid, 'openai_compatible', $1, 'limited', 0, 0)`,
         [env.AI_MODEL ?? "unconfigured", input.attemptId],
       );
       await db.query(
@@ -507,10 +507,10 @@ async function prepareAttempt(input: ProcessInput): Promise<
     );
 
     const reservation = await db.query<{ id: string }>(
-      "INSERT INTO orbit.ai_usage
+      `INSERT INTO orbit.ai_usage
          (user_id, processing_attempt_id, provider_key, model_key, input_tokens, output_tokens, estimated_cost_microusd, outcome)
        VALUES (orbit.current_user_id(), $1::uuid, 'openai_compatible', $2, $3, 0, $4::bigint, 'reserved')
-       RETURNING id",
+       RETURNING id`,
       [input.attemptId, env.AI_MODEL ?? "unconfigured", estimatedInputTokens, estimatedCostMicroUsd.toString()],
     );
 
