@@ -368,7 +368,7 @@ export function createS3FileStorage(options: S3FileStorageOptions): PrivateFileS
   }
 
   async function writeObject(key: string, content: Buffer): Promise<void> {
-    const headers: Record<string, string> = { "if-none-match": "*", "x-amz-server-side-encryption": "aws:kms" };
+    const headers: Record<string, string> = { "if-none-match": "*" };
     if (options.kmsKeyId) {
       headers["x-amz-server-side-encryption"] = "aws:kms";
       headers["x-amz-server-side-encryption-aws-kms-key-id"] = options.kmsKeyId;
@@ -398,7 +398,7 @@ export function createS3FileStorage(options: S3FileStorageOptions): PrivateFileS
       if (await userIsDeleting(userId)) throw new StorageError("io_error");
       await writeObject(key, content);
       if (await userIsDeleting(userId)) {
-        await removeAllVersions(key, key).catch(() => undefined);
+        await removeAllVersions(key, key);
         throw new StorageError("io_error");
       }
       return key;
@@ -446,6 +446,34 @@ export function createS3FileStorage(options: S3FileStorageOptions): PrivateFileS
       assertUuid(userId);
       if (!await userIsDeleting(userId)) throw new StorageError("io_error");
       await removeAllVersions(`${userId}/`);
+    },
+
+    async listDeletingUsers() {
+      const prefix = "_orbit/deleting/";
+      let keyMarker: string | undefined;
+      let versionIdMarker: string | undefined;
+      const seenMarkers = new Set<string>();
+      const users = new Set<string>();
+
+      for (let pageCount = 0; pageCount < 10_000; pageCount += 1) {
+        const page = await listVersionPage(prefix, keyMarker, versionIdMarker);
+        for (const version of page.versions) {
+          if (!version.key.startsWith(prefix)) throw new StorageError("io_error");
+          const userId = version.key.slice(prefix.length);
+          if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(userId)) {
+            throw new StorageError("io_error");
+          }
+          users.add(userId);
+        }
+        if (!page.truncated) return [...users].sort();
+        if (page.nextKeyMarker === undefined) throw new StorageError("io_error");
+        const marker = page.nextKeyMarker + String.fromCharCode(0) + (page.nextVersionIdMarker ?? "");
+        if (seenMarkers.has(marker)) throw new StorageError("io_error");
+        seenMarkers.add(marker);
+        keyMarker = page.nextKeyMarker;
+        versionIdMarker = page.nextVersionIdMarker;
+      }
+      throw new StorageError("io_error");
     },
   };
 }
