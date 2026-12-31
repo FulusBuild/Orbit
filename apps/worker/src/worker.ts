@@ -11,7 +11,7 @@ import { fileURLToPath } from "node:url";
 import { createRequire } from "node:module";
 import { storage } from "./storage.js";
 import { deletionLedger } from "./deletion-ledger.js";
-import { assertDeletionLedgerJobMatchesIntent } from "./deletion-ledger-reconciliation.js";
+import { assertDeletionLedgerCheckpointProgress, assertDeletionLedgerJobMatchesIntent } from "./deletion-ledger-reconciliation.js";
 import { workerPool } from "./database.js";
 import { aiConfigured, env } from "./env.js";
 import { handleExportJob, handleExportPurgeJob, recoverExportJobs } from "./exports.js";
@@ -1127,23 +1127,16 @@ async function reconcileDeletionLedgerEvent(event: LedgerEvent): Promise<void> {
     if (checkpoint.rowCount !== 1) throw new Error("DELETION_LEDGER_CHECKPOINT_MISSING");
     const committedSequence = Number(checkpoint.rows[0].committed_sequence);
     const lastDigest = checkpoint.rows[0].last_digest;
-    if (!Number.isSafeInteger(committedSequence) || committedSequence < 0 ||
-        !/^[a-f0-9]{64}$/u.test(lastDigest)) {
-      throw new Error("DELETION_LEDGER_CHECKPOINT_INVALID");
-    }
-
     // Another worker may already have committed this event while this instance
     // was reading S3. The cursor only advances after its job receipt commits.
-    if (committedSequence >= event.sequence) {
-      if (committedSequence === event.sequence && lastDigest !== event.digest) {
-        throw new Error("DELETION_LEDGER_CHECKPOINT_MISMATCH");
-      }
+    const progress = assertDeletionLedgerCheckpointProgress(
+      { sequence: committedSequence, digest: lastDigest },
+      event,
+    );
+    if (progress === "already_committed") {
       await client.query("COMMIT");
       transactionStarted = false;
       return;
-    }
-    if (committedSequence !== event.sequence - 1 || lastDigest !== event.previousDigest) {
-      throw new Error("DELETION_LEDGER_CHECKPOINT_GAP");
     }
 
     const existing = await client.query<{

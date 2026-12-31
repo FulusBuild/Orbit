@@ -156,6 +156,13 @@ BEGIN
   ASSERT NOT has_table_privilege('orbit_api','orbit.memory_tombstones','DELETE'),
     'API must not delete suppression tombstones';
 
+  ASSERT (
+    SELECT count(*) = 1
+    FROM orbit.deletion_ledger_checkpoint
+    WHERE singleton = true
+      AND committed_sequence = 0
+      AND last_digest = repeat('0', 64)
+  ), 'online deletion-ledger checkpoint must start at the genesis sequence and digest';
   ASSERT has_table_privilege('orbit_worker','orbit.deletion_ledger_checkpoint','SELECT'),
     'worker must read the global online deletion-ledger checkpoint';
   ASSERT has_column_privilege('orbit_worker','orbit.deletion_ledger_checkpoint','committed_sequence','UPDATE'),
