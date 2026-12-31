@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { createS3FileStorage } from "./s3.js";
+import { createS3FileStorage, S3RestClient } from "./s3.js";
 
 const userId = "10000000-0000-4000-8000-000000000001";
 const sourceId = "30000000-0000-4000-8000-000000000001";
@@ -199,6 +199,30 @@ test("S3 account purge fails closed until its deletion marker exists", async () 
     await assert.rejects(
       storage.deleteUserObjects(userId),
       (error: unknown) => Boolean(error && typeof error === "object" && "code" in error && error.code === "io_error"),
+    );
+  });
+});
+
+test("SigV4 matches the published AWS S3 canonical-signature example", async () => {
+  await withAwsCredentials(async () => {
+    process.env.AWS_ACCESS_KEY_ID = "AKIAIOSFODNN7EXAMPLE";
+    process.env.AWS_SECRET_ACCESS_KEY = "wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY";
+    let authorization = "";
+    const client = new S3RestClient({
+      bucket: "examplebucket",
+      region: "us-east-1",
+      endpoint: "https://s3.amazonaws.com",
+      forcePathStyle: false,
+      nowProvider: () => new Date("2013-05-24T00:00:00.000Z"),
+      fetchImpl: async (_input, init) => {
+        authorization = new Headers(init?.headers).get("authorization") ?? "";
+        return response(null, 200);
+      },
+    });
+    await client.send("GET", undefined, [["lifecycle", ""]]);
+    assert.equal(
+      authorization,
+      "AWS4-HMAC-SHA256 Credential=AKIAIOSFODNN7EXAMPLE/20130524/us-east-1/s3/aws4_request, SignedHeaders=host;x-amz-content-sha256;x-amz-date, Signature=fea454ca298b7da1c68078a5d1bdbfbbe0d65c699e0f91ac7a200a0136783543",
     );
   });
 });
