@@ -75,6 +75,33 @@ function createLedger(fetchImpl: typeof fetch): S3DeletionLedger {
   });
 }
 
+test("ledger writes request its configured customer-managed KMS key", async () => {
+  const store = makeStore();
+  const puts: Headers[] = [];
+  const kmsKeyArn = "arn:aws:kms:us-east-1:111122223333:key/ledger-test-key";
+  const fetchImpl: typeof fetch = async (input, init) => {
+    if ((init?.method ?? "GET") === "PUT") puts.push(new Headers(init?.headers));
+    return store.fetchImpl(input, init);
+  };
+  const ledger = new S3DeletionLedger({
+    bucket: "orbit-ledger-test",
+    region: "us-east-1",
+    endpoint: "https://s3.mock.invalid",
+    integrityKey,
+    kmsKeyId: kmsKeyArn,
+    fetchImpl,
+    nowProvider: () => new Date("2026-12-31T12:00:00.000Z"),
+  });
+
+  await ledger.appendDeletionIntent(userA);
+
+  assert.ok(puts.length >= 3);
+  for (const headers of puts) {
+    assert.equal(headers.get("x-amz-server-side-encryption"), "aws:kms");
+    assert.equal(headers.get("x-amz-server-side-encryption-aws-kms-key-id"), kmsKeyArn);
+  }
+});
+
 test("deletion ledger appends a verifiable chain and is idempotent per user", async () => {
   const store = makeStore();
   const ledger = createLedger(store.fetchImpl);
