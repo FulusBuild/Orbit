@@ -165,10 +165,10 @@ async function runParser(sourcePath, extension, response) {
         const parserCode = stderr.split(/\r?\n/u)
           .find((line) => /^[A-Z][A-Z0-9_]{0,79}$/u.test(line));
         const exitCode = code === null
-          ? \`SIGNAL_\${String(signal ?? "UNKNOWN").replace(/[^A-Z0-9_]/gu, "_")}\`
-          : \`EXIT_\${code}\`;
+          ? `SIGNAL_${String(signal ?? "UNKNOWN").replace(/[^A-Z0-9_]/gu, "_")}`
+          : `EXIT_${code}`;
         const safeCode = errorCode ?? parserCode ?? exitCode;
-        writeSync(2, \`ORBIT parser child exited with \${safeCode}; stderrBytes=\${Buffer.byteLength(stderr)}.\\n\`);
+        writeSync(2, `ORBIT parser child exited with ${safeCode}; stderrBytes=${Buffer.byteLength(stderr)}.\\n`);
         return reject(new Error(safeCode));
       }
       let value;
