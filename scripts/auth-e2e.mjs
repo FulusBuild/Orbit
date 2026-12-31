@@ -521,7 +521,27 @@ function startRealSandboxWorker(options) {
     throw new Error("Real parser worker E2E requires WORKER_DATABASE_URL and QUEUE_DATABASE_URL.");
   }
 
-  const aiBaseUrl = hostGatewayUrl(options.aiBaseUrl);
+  const providerTargetUrl = hostGatewayUrl(options.aiBaseUrl);
+  const aiRelayPort = 18_765;
+  const aiBaseUrl = `http://127.0.0.1:${aiRelayPort}/v1/`;
+  const aiRelaySource = `import { createServer, request } from "node:http";
+const target = new URL(${JSON.stringify(providerTargetUrl)});
+const server = createServer((incoming, outgoing) => {
+  const upstream = request(new URL(incoming.url ?? "/", target), {
+    method: incoming.method,
+    headers: { ...incoming.headers, host: target.host },
+  }, (response) => {
+    outgoing.writeHead(response.statusCode ?? 502, response.headers);
+    response.pipe(outgoing);
+  });
+  upstream.on("error", () => {
+    if (!outgoing.headersSent) outgoing.writeHead(502);
+    outgoing.end();
+  });
+  incoming.pipe(upstream);
+});
+server.listen(${aiRelayPort}, "127.0.0.1");
+`;
   const values = {
     NODE_ENV: "test",
     WORKER_DATABASE_URL: hostGatewayUrl(process.env.WORKER_DATABASE_URL),
@@ -557,7 +577,13 @@ function startRealSandboxWorker(options) {
   for (const [key, value] of Object.entries(values)) {
     if (typeof value === "string" && value.length > 0) createArgs.push("--env", `${key}=${value}`);
   }
-  createArgs.push("node:22-bookworm-slim", "node", "apps/worker/dist/worker.js");
+  const encodedRelay = Buffer.from(aiRelaySource, "utf8").toString("base64");
+  createArgs.push(
+    "node:22-bookworm-slim",
+    "sh",
+    "-c",
+    `node -e "eval(Buffer.from('${encodedRelay}', 'base64').toString())" & exec node apps/worker/dist/worker.js`,
+  );
 
   dockerCall(createArgs, 30_000);
   dockerCall(["network", "connect", options.parserNetwork, options.containerName], 15_000);
