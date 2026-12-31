@@ -176,6 +176,8 @@ END $$;
 -- Multiple workers and overlapping recovery timers may observe the same
 -- queued attempt. The recovery claim uses the observed status + timestamp
 -- as a compare-and-set lease so only one worker can enqueue that row version.
+-- Worker updates to user-owned attempt rows still require the owner's RLS context.
+SELECT set_config('orbit.user_id','00000000-0000-4000-8000-00000000000a',true);
 DO $recovery_claim_assert$
 DECLARE
   observed_status text;
@@ -207,7 +209,7 @@ BEGIN
   ASSERT duplicate_claim = 0, 'a second recovery process claimed the same observed attempt version';
 END $recovery_claim_assert$;
 
-SELECT set_config('orbit.user_id','00000000-0000-4000-8000-00000000000a',true);
+SELECT set_config('orbit.user_id','',true);
 DO $$
 DECLARE n integer;
 BEGIN
