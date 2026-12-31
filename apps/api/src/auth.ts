@@ -70,9 +70,9 @@ export const auth = betterAuth({
             "VALUES (COALESCE($1::uuid, gen_random_uuid()), orbit.current_user_id(), " +
             "'pending_auth_delete', $2::bigint, $3::text) " +
             "ON CONFLICT (user_id) WHERE status <> 'completed' " +
-            "DO UPDATE SET id = COALESCE(EXCLUDED.id, orbit.account_deletion_jobs.id), " +
-            "ledger_sequence = COALESCE(EXCLUDED.ledger_sequence, orbit.account_deletion_jobs.ledger_sequence), " +
-            "ledger_digest = COALESCE(EXCLUDED.ledger_digest, orbit.account_deletion_jobs.ledger_digest), " +
+            "DO UPDATE SET id = EXCLUDED.id, " +
+            "ledger_sequence = EXCLUDED.ledger_sequence, " +
+            "ledger_digest = EXCLUDED.ledger_digest, " +
             "status = 'pending_auth_delete', error_code = NULL, updated_at = now()",
             [intent?.eventId ?? null, intent?.sequence ?? null, intent?.digest ?? null],
           );
