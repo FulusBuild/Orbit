@@ -76,13 +76,19 @@ export const auth = betterAuth({
     minPasswordLength: 12,
     maxPasswordLength: 128,
     revokeSessionsOnPasswordReset: true,
-    sendResetPassword: async ({ user, url }) => {
+    sendResetPassword: async ({ user, token }) => {
+      // Send users directly to ORBIT's reset form. The form reads the
+      // token query parameter and submits it to Better Auth.
+      const resetUrl = new URL("/reset-password", env.WEB_ORIGIN);
+      resetUrl.searchParams.set("token", token);
+      const link = resetUrl.toString();
+
       // Do not let mail delivery timing reveal whether an account exists.
       void sendAuthEmail({
         to: user.email,
         subject: "Reset your ORBIT password",
-        text: `Use this link to reset your password: ${url}\n\nIf you did not request this, you can ignore this email.`,
-        html: `<p>Use this link to reset your ORBIT password:</p><p><a href="${escapeHtml(url)}">Reset password</a></p><p>If you did not request this, you can ignore this email.</p>`,
+        text: `Use this link to reset your password: ${link}\n\nIf you did not request this, you can ignore this email.`,
+        html: `<p>Use this link to reset your ORBIT password:</p><p><a href="${escapeHtml(link)}">Reset password</a></p><p>If you did not request this, you can ignore this email.</p>`,
       }).catch(() => process.stderr.write("ORBIT password-reset email delivery failed.\n"));
     },
   },
