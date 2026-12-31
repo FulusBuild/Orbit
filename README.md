@@ -35,9 +35,9 @@ The app is a modular monolith, not a collection of microservices.
 
 ## Development status
 
-ORBIT is actively under development. Authentication and the core memory routes now have end-to-end CI coverage, including two-user ownership checks. Import/upload lifecycle, queue recovery, export and account-deletion verification remain incomplete. The parser child is not yet protected by a complete OS/container sandbox. A hosted AI provider has not been selected or configured.
+ORBIT is actively under development. The full disposable-CI suite now covers authentication, two-user memory ownership, import/upload validation and idempotency, source-purge recovery after worker restart, user-managed conflict reviews, confirmed-only exports and the core account-deletion path. The parser still runs as a restricted child process, not a full OS/container security boundary. Worker retry/provider/cancellation races, backup-restore deletion reconciliation, production object storage and first-use usability research remain open. A hosted AI provider has not been selected or configured.
 
-The latest recorded successful full CI run is ORBIT CI #284 on 31 December 2026. See [the task and verification record](docs/TASKS.md) and [development setup](docs/DEVELOPMENT.md) for exact coverage and remaining release gates. Do not treat this branch as production-ready.
+The latest confirmed successful full CI run is ORBIT CI #353 on 31 December 2026 at commit `2ad4f5007a2e2656feb08b30b8bacabcb077064e`. It validates a disposable PostgreSQL 17 CI database only, not a separately deployed environment. See [the task and verification record](docs/TASKS.md) and [development setup](docs/DEVELOPMENT.md) for exact coverage and remaining release gates. Do not treat this branch as production-ready.
 
 ## Getting started
 

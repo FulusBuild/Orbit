@@ -159,17 +159,18 @@ Database tests require migrations and restricted role grants to have been applie
 
 ## 10. Verification status and release gates
 
-The latest recorded successful full GitHub Actions run is **ORBIT CI #284**, completed on 31 December 2026 for commit `479bd2a01128b386769974191cd94abfde529346`. The run passed against its disposable PostgreSQL 17 service. It covered migrations, RLS/grants and the database catalog inventory, pooled-connection RLS isolation, Better Auth schema verification, authentication journeys, two-user memory-route isolation, queue provisioning/permissions, database/AI/storage/worker tests, parser-child tests and API/worker/web builds.
+The latest successful full GitHub Actions run is **ORBIT CI #353**, completed on 31 December 2026 for commit `2ad4f5007a2e2656feb08b30b8bacabcb077064e`. See [the run](https://github.com/FulusBuild/Orbit/actions/runs/52907195548). Against a fresh disposable PostgreSQL 17 service, it passed migrations, RLS and grants, the database role/ownership/ACL inventory, pooled tenant-context isolation including account-deletion context reset, Better Auth schema verification, pg-boss migration/provisioning/permissions, shared database/AI/storage tests, upload validation, the expanded authentication and two-user memory/import/upload/source-purge/conflict/export/account-deletion E2E suite, parser-child tests, and API/worker/web builds.
 
-That CI run does not prove that a separately deployed database has identical role memberships, ownership, grants, RLS policies or login attributes. Run the read-only inventory against each real deployment before accepting user data or enabling hosted AI.
+The E2E harness now applies 15-second request/database bounds and a 2-second health-check bound, with a 10-minute GitHub Actions step timeout. Those controls prevent a blocked request or database query from keeping CI alive indefinitely. They do not replace the separate worker retry and race tests below.
+
+CI validates its disposable PostgreSQL database only. It does not prove that a separately deployed database has identical role memberships, ownership, grants, RLS policies or login attributes. Run the read-only security inventory against each real deployment before accepting user data or enabling hosted AI.
 
 Still outstanding:
-- Integration coverage for import, upload, source deletion and export routes, including their idempotency and origin/CSRF boundaries.
-- Upload magic/type/size/idempotency/failure-cleanup tests and source-purge recovery after restart.
-- OS/container-enforced parser filesystem/network isolation and hard CPU/memory limits. The current child-process controls are not a complete sandbox.
-- Worker retry/backoff, duplicate delivery, restart recovery, cancellation and deletion races.
-- Service-level export eligibility, idempotency, private download and purge-recovery tests.
-- End-to-end account deletion, backup/restore deletion reconciliation and a published backup-retention policy before beta.
-- Full first-use acceptance tests and usability evaluation with people unfamiliar with ORBIT.
+- **Parser isolation:** the current parser child has a V8 heap cap, bounded input/output and a wall-clock timeout, but no OS/container filesystem or network boundary and no hard cgroup CPU/memory limit. See [the parser sandbox contract](PARSER_SANDBOX.md).
+- **Worker lifecycle:** retry/backoff, duplicate delivery, worker restart recovery, cancellation races and deletion while provider calls are in flight.
+- **Deletion/backup safety:** queued-job invalidation, overlapping worker races, deliberate failure/retry recovery, backup-restore reconciliation against a durable deletion ledger, and a defined/published backup-retention policy before beta.
+- **Production storage:** replace the development local-file adapter with private production object storage and verify owner-only access and deletion lifecycle.
+- **First-use validation:** full first-use acceptance tests and usability evaluation with people unfamiliar with ORBIT, including mobile and low-bandwidth behavior, extraction quality, latency and cost.
+- **Hosted AI operations:** select a provider and verify its current privacy, retention and pricing terms; configure the provider endpoint, identity, token prices and global daily spend cap before enabling hosted processing.
 
-The branch is not merged into `main`, deployed or connected to production data. Do not describe ORBIT as production-ready. See `docs/TASKS.md` for the ordered task register and current release gates.
+The branch is not merged into `main`, deployed or connected to production data. Do not describe ORBIT as production-ready.
