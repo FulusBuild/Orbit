@@ -766,14 +766,20 @@ async function persistCandidates(
   }, { ensureOwner: false });
 }
 
-async function processingAttemptAllowed(input: ProcessInput): Promise<boolean> {
+async function processingAttemptAllowed(
+  input: ProcessInput,
+  includeGlobalCircuit = true,
+): Promise<boolean> {
+  const globalCircuitClause = includeGlobalCircuit
+    ? "AND NOT EXISTS (SELECT 1 FROM orbit.ai_global_usage WHERE singleton = true AND circuit_open = true) "
+    : "";
   const result = await withUser(workerPool, input.userId, async (db) =>
     db.query(
       "SELECT 1 FROM orbit.processing_attempts a " +
       "JOIN orbit.ai_processing_consents c ON c.user_id = a.user_id " +
       "AND c.consent_version = 'ai-processing-v1' " +
       "WHERE a.id = $1::uuid AND a.status = 'running' AND a.claim_token = $2::uuid AND c.revoked_at IS NULL " +
-      "AND NOT EXISTS (SELECT 1 FROM orbit.ai_global_usage WHERE singleton = true AND circuit_open = true) " +
+      globalCircuitClause +
       "LIMIT 1",
       [input.attemptId, input.claimToken],
     ),
@@ -784,6 +790,7 @@ async function processingAttemptAllowed(input: ProcessInput): Promise<boolean> {
 function monitorProcessingAttempt(
   input: ProcessInput,
   controller: AbortController,
+  includeGlobalCircuit = true,
 ): { readonly verificationFailed: boolean; stop: () => Promise<void> } {
   let stopped = false;
   let verificationFailed = false;
@@ -792,7 +799,7 @@ function monitorProcessingAttempt(
       await new Promise<void>((resolve) => setTimeout(resolve, 500));
       if (stopped || controller.signal.aborted) return;
       try {
-        if (!(await processingAttemptAllowed(input))) {
+        if (!(await processingAttemptAllowed(input, includeGlobalCircuit))) {
           controller.abort();
           return;
         }
@@ -832,7 +839,7 @@ async function handleJob(rawData: unknown): Promise<void> {
 
   let preparedInput: ProcessInput | null;
   const parserAbort = new AbortController();
-  const parserMonitor = monitorProcessingAttempt(input, parserAbort);
+  const parserMonitor = monitorProcessingAttempt(input, parserAbort, false);
   try {
     try {
       preparedInput = await ensurePassages(input, parserAbort.signal);
