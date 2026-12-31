@@ -122,7 +122,13 @@ function tokenFromMessage(message, label) {
     .replace(/=([0-9A-F]{2})/gi, (_match, hex) => String.fromCharCode(Number.parseInt(hex, 16)))
     .replaceAll("&amp;", "&");
   const match = normalized.match(/[?&]token=([^&\s<>"']+)/);
-  if (!match) throw new Error(`The ${label} email did not contain a readable token URL.`);
+  if (!match) {
+    const diagnostic = normalized
+      .slice(-2_000)
+      .replace(/orbit-e2e-[^@\\s<>]+@example\\.test/gi, "[TEST_EMAIL]")
+      .replace(/[A-Za-z0-9_-]{20,}/g, "[LONG_VALUE]");
+    throw new Error(`The ${label} email did not contain a readable token URL. Sanitized message tail: ${diagnostic}`);
+  }
   return decodeURIComponent(match[1]);
 }
 
