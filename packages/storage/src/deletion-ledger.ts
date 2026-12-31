@@ -90,7 +90,7 @@ function makeIntent(unsigned: UnsignedIntent, key: Buffer): DeletionIntent {
   return { ...unsigned, digest, signature };
 }
 
-function verifyIntent(value: unknown, key: Buffer): DeletionIntent {
+function verifyIntent(value: unknown, key: Buffer, namespace: string): DeletionIntent {
   if (!value || typeof value !== "object") throw new StorageError("io_error");
   const candidate = value as Record<string, unknown>;
   if (
@@ -108,6 +108,9 @@ function verifyIntent(value: unknown, key: Buffer): DeletionIntent {
   }
   assertUuid(candidate.eventId);
   assertUuid(candidate.userId);
+  if (candidate.eventId !== deterministicEventId(candidate.userId, namespace)) {
+    throw new StorageError("io_error");
+  }
   const unsigned: UnsignedIntent = {
     schemaVersion: 1,
     sequence: Number(candidate.sequence),
@@ -245,7 +248,7 @@ export class S3DeletionLedger {
   private async commitPending(head: StoredJson<LedgerHead>): Promise<boolean> {
     const pending = head.value.pending;
     if (!pending) return true;
-    const verified = verifyIntent(pending, this.integrityKey);
+    const verified = verifyIntent(pending, this.integrityKey, this.namespace);
     if (
       verified.sequence !== head.value.committedSequence + 1 ||
       verified.previousDigest !== head.value.lastDigest
@@ -290,7 +293,7 @@ export class S3DeletionLedger {
         ) throw new StorageError("io_error");
         const stored = await this.readJson<DeletionIntent>(eventKey(value.sequence));
         if (!stored) throw new StorageError("io_error");
-        const event = verifyIntent(stored.value, this.integrityKey);
+        const event = verifyIntent(stored.value, this.integrityKey, this.namespace);
         if (event.userId !== userId || event.eventId !== eventId || event.digest !== value.digest) {
           throw new StorageError("io_error");
         }
@@ -369,14 +372,23 @@ export class S3DeletionLedger {
     }
 
     const events: DeletionIntent[] = [];
+    const seenUserIds = new Set<string>();
+    const seenEventIds = new Set<string>();
     let previousDigest = "0".repeat(64);
     for (let sequence = 1; sequence <= validated.committedSequence; sequence += 1) {
       const stored = await this.readJson<DeletionIntent>(eventKey(sequence));
       if (!stored) throw new StorageError("io_error");
-      const event = verifyIntent(stored.value, this.integrityKey);
-      if (event.sequence !== sequence || event.previousDigest !== previousDigest) {
+      const event = verifyIntent(stored.value, this.integrityKey, this.namespace);
+      if (
+        event.sequence !== sequence ||
+        event.previousDigest !== previousDigest ||
+        seenUserIds.has(event.userId) ||
+        seenEventIds.has(event.eventId)
+      ) {
         throw new StorageError("io_error");
       }
+      seenUserIds.add(event.userId);
+      seenEventIds.add(event.eventId);
       previousDigest = event.digest;
       if (sequence > afterSequence) events.push(event);
     }

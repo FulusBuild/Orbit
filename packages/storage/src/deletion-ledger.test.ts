@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { createHash } from "node:crypto";
+import { createHash, createHmac } from "node:crypto";
 import test from "node:test";
 import { S3DeletionLedger } from "./deletion-ledger.js";
 
@@ -215,4 +215,85 @@ test("ledger rejects checkpoints ahead of the committed head and invalid cursors
       ),
     );
   }
+});
+
+test("ledger rejects a signed event ID that is not deterministic for its owner", async () => {
+  const store = makeStore();
+  const ledger = createLedger(store.fetchImpl);
+  const first = await ledger.appendDeletionIntent(userA);
+  const forgedUnsigned = {
+    schemaVersion: 1 as const,
+    sequence: first.sequence,
+    eventId: "90000000-0000-4000-8000-000000000001",
+    userId: first.userId,
+    eventType: "account_deletion_intent" as const,
+    createdAt: first.createdAt,
+    previousDigest: first.previousDigest,
+  };
+  const canonical = JSON.stringify(forgedUnsigned);
+  const digest = createHash("sha256").update(canonical, "utf8").digest("hex");
+  const signature = createHmac("sha256", integrityKey).update(digest).digest("hex");
+  const forged = { ...forgedUnsigned, digest, signature };
+  const eventBody = Buffer.from(JSON.stringify(forged));
+  store.objects.set("ledger/events/0000000000000001.json", {
+    body: eventBody,
+    etag: '"' + createHash("md5").update(eventBody).digest("hex") + '"',
+  });
+
+  const headStored = store.objects.get("ledger/head.json");
+  assert.ok(headStored);
+  const head = JSON.parse(headStored.body.toString("utf8")) as {
+    schemaVersion: number;
+    committedSequence: number;
+    lastDigest: string;
+  };
+  head.lastDigest = digest;
+  const headBody = Buffer.from(JSON.stringify(head));
+  store.objects.set("ledger/head.json", {
+    body: headBody,
+    etag: '"' + createHash("md5").update(headBody).digest("hex") + '"',
+  });
+
+  await assert.rejects(ledger.listDeletionIntents());
+});
+
+test("ledger rejects duplicate signed deletion intents for the same user", async () => {
+  const store = makeStore();
+  const ledger = createLedger(store.fetchImpl);
+  const first = await ledger.appendDeletionIntent(userA);
+  const duplicateUnsigned = {
+    schemaVersion: 1 as const,
+    sequence: 2,
+    eventId: first.eventId,
+    userId: first.userId,
+    eventType: "account_deletion_intent" as const,
+    createdAt: "2026-12-31T12:01:00.000Z",
+    previousDigest: first.digest,
+  };
+  const canonical = JSON.stringify(duplicateUnsigned);
+  const digest = createHash("sha256").update(canonical, "utf8").digest("hex");
+  const signature = createHmac("sha256", integrityKey).update(digest).digest("hex");
+  const duplicate = { ...duplicateUnsigned, digest, signature };
+  const eventBody = Buffer.from(JSON.stringify(duplicate));
+  store.objects.set("ledger/events/0000000000000002.json", {
+    body: eventBody,
+    etag: '"' + createHash("md5").update(eventBody).digest("hex") + '"',
+  });
+
+  const headStored = store.objects.get("ledger/head.json");
+  assert.ok(headStored);
+  const head = JSON.parse(headStored.body.toString("utf8")) as {
+    schemaVersion: number;
+    committedSequence: number;
+    lastDigest: string;
+  };
+  head.committedSequence = 2;
+  head.lastDigest = digest;
+  const headBody = Buffer.from(JSON.stringify(head));
+  store.objects.set("ledger/head.json", {
+    body: headBody,
+    etag: '"' + createHash("md5").update(headBody).digest("hex") + '"',
+  });
+
+  await assert.rejects(ledger.listDeletionIntents());
 });
