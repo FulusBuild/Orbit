@@ -62,7 +62,7 @@ function signingKey(secret: string, date: string, region: string): Buffer {
 
 function xmlText(block: string, name: string): string | undefined {
   const escapedName = name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-  const match = block.match(new RegExp(`<${escapedName}(?:\s[^>]*)?>([\s\S]*?)</${escapedName}>`));
+  const match = block.match(new RegExp(`<${escapedName}(?:\\s[^>]*)?>([\\s\\S]*?)</${escapedName}>`));
   if (!match) return undefined;
   return match[1]
     .replace(/&lt;/g, "<")
