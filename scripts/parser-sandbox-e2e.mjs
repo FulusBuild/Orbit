@@ -66,7 +66,7 @@ assert.equal(container.HostConfig.MemorySwap, container.HostConfig.Memory, "Pars
 assert.ok(container.HostConfig.NanoCpus >= 1_000_000_000, "Parser container CPU cgroup limit is missing.");
 assert.deepEqual(container.HostConfig.CapAdd ?? [], [], "Parser container unexpectedly adds capabilities.");
 assert.deepEqual(container.Mounts ?? [], [], "Parser container unexpectedly has host mounts.");
-assert.ok(container.HostConfig.Tmpfs?.["/tmp"]?.includes("size=32m"), "Parser request temp filesystem is not bounded.");
+assert.ok(container.HostConfig.Tmpfs?.["/tmp"]?.includes("size=32m,mode=1777"), "Parser request temp filesystem is not bounded.");
 assert.deepEqual(container.HostConfig.PortBindings ?? {}, {}, "Parser service port must not be published to the host.");
 assert.ok(
   !container.Config.Env.some((item) => /DATABASE_URL|AI_API_KEY|AUTH_SECRET|QUEUE_DATABASE_URL|WORKER_DATABASE_URL/u.test(item)),

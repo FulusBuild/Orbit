@@ -28,7 +28,7 @@ PARSER_SANDBOX_AUTH_TOKEN="$(openssl rand -hex 32)"
 docker run -d --name orbit-parser \
   --network orbit-parser \
   --read-only \
-  --tmpfs /tmp:rw,noexec,nosuid,nodev,size=32m \
+  --tmpfs /tmp:rw,noexec,nosuid,nodev,size=32m,mode=1777 \
   --memory=384m --memory-swap=384m --cpus=1 --pids-limit=32 \
   --cap-drop=ALL --security-opt=no-new-privileges:true \
   --user 65532:65532 \
