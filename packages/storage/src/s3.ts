@@ -323,7 +323,7 @@ export function createS3FileStorage(options: S3FileStorageOptions): PrivateFileS
       }
       if (!page.truncated) return;
       if (page.nextKeyMarker === undefined) throw new StorageError("io_error");
-      const marker = `${page.nextKeyMarker}\u0000${page.nextVersionIdMarker ?? ""}`;
+      const marker = page.nextKeyMarker + String.fromCharCode(0) + (page.nextVersionIdMarker ?? "");
       if (seenMarkers.has(marker)) throw new StorageError("io_error");
       seenMarkers.add(marker);
       keyMarker = page.nextKeyMarker;
@@ -342,7 +342,7 @@ export function createS3FileStorage(options: S3FileStorageOptions): PrivateFileS
       if (page.versions.some((version) => version.key.startsWith(prefix))) return true;
       if (!page.truncated) return false;
       if (page.nextKeyMarker === undefined) throw new StorageError("io_error");
-      const marker = `${page.nextKeyMarker}\\u0000${page.nextVersionIdMarker ?? ""}`;
+      const marker = page.nextKeyMarker + String.fromCharCode(0) + (page.nextVersionIdMarker ?? "");
       if (seenMarkers.has(marker)) throw new StorageError("io_error");
       seenMarkers.add(marker);
       keyMarker = page.nextKeyMarker;
