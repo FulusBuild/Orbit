@@ -16,7 +16,10 @@ data "aws_iam_policy_document" "kms" {
   statement {
     sid    = "AllowApplicationDataEncryption"
     effect = "Allow"
-    actions = [
+    actions = var.restore_only ? [
+      "kms:GenerateDataKey",
+      "kms:DescribeKey",
+    ] : [
       "kms:Decrypt",
       "kms:Encrypt",
       "kms:GenerateDataKey",
