@@ -926,7 +926,10 @@ function MemoryList(props: {
           <div className="memory-category-wrap">
             {props.selectable && memory.status === "confirmed" && <input type="checkbox" className="memory-select" checked={props.selectedIds?.includes(memory.id) ?? false} onChange={() => props.onToggleSelection?.(memory.id)} aria-label={"Select memory: " + memory.content.slice(0, 80)}/>}
             {props.reviewSelectable && memory.status === "candidate" && <input type="checkbox" className="memory-select" checked={props.selectedReviewIds?.includes(memory.id) ?? false} onChange={() => props.onToggleReviewSelection?.(memory.id)} aria-label={"Select suggestion: " + memory.content.slice(0, 80)}/>}
-            {props.conflictSelectable && (memory.status === "candidate" || memory.status === "confirmed") && <input type="checkbox" className="memory-select" checked={props.selectedConflictIds?.includes(memory.id) ?? false} onChange={() => props.onToggleConflictSelection?.(memory.id)} aria-label={"Select memory for comparison: " + memory.content.slice(0, 80)}/>}
+            {props.conflictSelectable && (memory.status === "candidate" || memory.status === "confirmed") && <>
+              <input type="checkbox" className="memory-select" checked={props.selectedConflictIds?.includes(memory.id) ?? false} onChange={() => props.onToggleConflictSelection?.(memory.id)} aria-label={"Select memory for comparison: " + memory.content.slice(0, 80)}/>
+              <span className="memory-selection-label">Compare</span>
+            </>}
             <span className="memory-category">{memory.category}</span>
           </div>
           <div className="memory-copy">
