@@ -29,6 +29,12 @@ type Memory = {
   created_at: string;
   updated_at: string;
   sources?: MemorySource[];
+  similar_memories?: Array<{
+    id: string;
+    content: string;
+    status: "candidate" | "confirmed";
+    similarity: number;
+  }>;
 };
 
 const API_URL = process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:4000";
@@ -809,6 +815,16 @@ function MemoryList(props: {
               <p>{memory.content}</p>
               <small>{memory.origin === "user_written" ? "Written by you" : "Suggested from your information"} · {new Date(memory.created_at).toLocaleDateString()}</small>
               {memory.sources && memory.sources.length > 0 && <div className="memory-source-links"><span>From</span>{memory.sources.map((source) => <button key={source.passageId} onClick={() => props.onViewSource?.(source)}>{source.title}</button>)}</div>}
+              {memory.status === "candidate" && (memory.similar_memories?.length ?? 0) > 0 && <div className="memory-similar-note" role="note" aria-label="Possible similar memories">
+                <strong>May be similar to</strong>
+                <ul>
+                  {memory.similar_memories?.map((similar) => <li key={similar.id}>
+                    <span>{similar.content}</span>
+                    <span className={"memory-similar-status status-pill status-" + similar.status}>{similar.status === "confirmed" ? "Saved" : "To review"}</span>
+                  </li>)}
+                </ul>
+                <small>These memories stay separate. Review them before confirming this suggestion.</small>
+              </div>}
             </>}
           </div>
           <div className="memory-side">
