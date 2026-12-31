@@ -16,6 +16,10 @@ const schema = z.object({
   ORBIT_S3_ENDPOINT_URL: z.string().url().optional(),
   ORBIT_S3_FORCE_PATH_STYLE: z.enum(["true", "false"]).optional().transform((value) => value === undefined ? undefined : value === "true"),
   ORBIT_S3_KMS_KEY_ID: z.string().min(1).optional(),
+  ORBIT_DELETION_LEDGER_BUCKET: z.string().min(3).optional(),
+  ORBIT_DELETION_LEDGER_REGION: z.string().min(1).optional(),
+  ORBIT_DELETION_LEDGER_ENDPOINT_URL: z.string().url().optional(),
+  ORBIT_DELETION_LEDGER_HMAC_KEY: z.string().min(1).optional(),
   AWS_ACCESS_KEY_ID: z.string().min(1).optional(),
   AWS_SECRET_ACCESS_KEY: z.string().min(1).optional(),
   AWS_SESSION_TOKEN: z.string().min(1).optional(),
@@ -52,6 +56,38 @@ const schema = z.object({
   AI_OUTPUT_COST_MICROUSD_PER_MILLION_TOKENS: z.coerce.number().int().min(1).max(1_000_000_000).optional(),
   AI_GLOBAL_MAX_DAILY_COST_MICROUSD: z.coerce.number().int().min(1).max(1_000_000_000_000).optional(),
 }).superRefine((value, context) => {
+  if (value.NODE_ENV === "production" && (
+    !value.ORBIT_DELETION_LEDGER_BUCKET ||
+    !value.ORBIT_DELETION_LEDGER_REGION ||
+    !value.ORBIT_DELETION_LEDGER_HMAC_KEY
+  )) {
+    context.addIssue({
+      code: "custom",
+      path: ["ORBIT_DELETION_LEDGER_BUCKET"],
+      message: "Production requires a separately provisioned deletion-ledger bucket, region and integrity key.",
+    });
+  }
+  if (value.ORBIT_STORAGE_DRIVER === "s3" && value.ORBIT_S3_BUCKET && value.ORBIT_S3_BUCKET === value.ORBIT_DELETION_LEDGER_BUCKET) {
+    context.addIssue({
+      code: "custom",
+      path: ["ORBIT_DELETION_LEDGER_BUCKET"],
+      message: "The deletion ledger must use a separate bucket from user source/export files.",
+    });
+  }
+  if (value.ORBIT_DELETION_LEDGER_HMAC_KEY && Buffer.from(value.ORBIT_DELETION_LEDGER_HMAC_KEY, "base64").length < 32) {
+    context.addIssue({
+      code: "custom",
+      path: ["ORBIT_DELETION_LEDGER_HMAC_KEY"],
+      message: "The deletion-ledger integrity key must be base64 for at least 32 random bytes.",
+    });
+  }
+  if (value.NODE_ENV === "production" && value.ORBIT_DELETION_LEDGER_ENDPOINT_URL && new URL(value.ORBIT_DELETION_LEDGER_ENDPOINT_URL).protocol !== "https:") {
+    context.addIssue({
+      code: "custom",
+      path: ["ORBIT_DELETION_LEDGER_ENDPOINT_URL"],
+      message: "The production deletion-ledger endpoint must use HTTPS.",
+    });
+  }
   const hasStaticAwsCredentials = Boolean(value.AWS_ACCESS_KEY_ID && value.AWS_SECRET_ACCESS_KEY);
   if (Boolean(value.AWS_ACCESS_KEY_ID) !== Boolean(value.AWS_SECRET_ACCESS_KEY)) {
     context.addIssue({
