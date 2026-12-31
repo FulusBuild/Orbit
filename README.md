@@ -80,4 +80,4 @@ Do not use a production database for local setup or tests.
 5. [docs/PORTABLE_CONTEXT_VISION.md](docs/PORTABLE_CONTEXT_VISION.md): long-term portability and interoperability vision.
 6. [docs/TASKS.md](docs/TASKS.md): delivery status, verification and remaining work.
 7. [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md): local setup and commands.
-8. [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md): legacy architecture baseline; current decisions and product documents take precedence.
+8. [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md): V1 architecture and long-term portable-context constraints.
