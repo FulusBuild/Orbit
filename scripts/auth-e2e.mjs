@@ -1468,6 +1468,67 @@ try {
   ));
   assert.equal(cancelledCandidateCount, 0, "A candidate was saved after its source was deleted.");
 
+  // Revoking AI-processing consent during a provider request must abort the
+  // outbound request just like deleting its source does.
+  const consentCancellationMarker = `ORBIT E2E in-flight consent revocation ${id}: stop this request before saving suggestions.`;
+  const consentCancellationImport = await apiRequest("/v1/imports/text", {
+    body: { title: "In-flight consent revocation", text: consentCancellationMarker, confirmAiProcessing: true },
+    cookie: secondLogin.cookie,
+    headers: { "Idempotency-Key": `orbit-inflight-consent-${id}` },
+  });
+  assert.equal(consentCancellationImport.status, 202, "Could not create the in-flight consent-revocation import.");
+  const consentCancellationImportId = consentCancellationImport.json?.import?.id;
+  assert.ok(typeof consentCancellationImportId === "string", "Consent-revocation import returned no import ID.");
+  const consentCancellationAttemptId = runPsql(
+    `SELECT id FROM orbit.processing_attempts WHERE import_id = ${sqlLiteral(consentCancellationImportId)} LIMIT 1`,
+  );
+  assert.ok(consentCancellationAttemptId, "Consent-revocation import did not create a processing attempt.");
+
+  const pendingConsentRequest = await aiProvider.waitForPassage(consentCancellationMarker);
+  const revokeActiveConsent = await apiRequest("/v1/ai-processing-consent", {
+    method: "DELETE",
+    cookie: secondLogin.cookie,
+  });
+  assert.equal(revokeActiveConsent.status, 200, "Could not revoke consent during an active provider request.");
+  assert.equal(revokeActiveConsent.json?.revoked, true, "Active AI-processing consent was not revoked.");
+  await aiProvider.waitForAbort(pendingConsentRequest.request);
+
+  const consentCancelledCandidateContent = `ORBIT E2E cancelled consent result ${id}: this must not be saved after consent revocation.`;
+  assert.throws(
+    () => aiProvider.respond(pendingConsentRequest.request, consentCancelledCandidateContent),
+    /AI_STUB_RESPONSE_NOT_PENDING/u,
+    "The test provider unexpectedly accepted a late response after consent was revoked.",
+  );
+
+  const consentCancellationDeadline = Date.now() + 10_000;
+  let consentCancellationUsageOutcome = "";
+  while (Date.now() < consentCancellationDeadline) {
+    consentCancellationUsageOutcome = runPsql(
+      `SELECT count(*) FILTER (WHERE outcome = 'failed')::text || ':' ||
+              count(*) FILTER (WHERE outcome = 'reserved')::text
+       FROM orbit.ai_usage WHERE processing_attempt_id = ${sqlLiteral(consentCancellationAttemptId)}`,
+    );
+    if (consentCancellationUsageOutcome === "1:0") break;
+    await delay(50);
+  }
+  assert.equal(consentCancellationUsageOutcome, "1:0", "Consent revocation did not release the active AI usage reservation.");
+  const consentCancelledAttempt = runPsql(
+    `SELECT status FROM orbit.processing_attempts WHERE id = ${sqlLiteral(consentCancellationAttemptId)}`,
+  );
+  assert.equal(consentCancelledAttempt, "cancelled", "Consent revocation did not keep the active extraction cancelled.");
+  const consentCancelledCandidateCount = Number(runPsql(
+    `SELECT count(*) FROM orbit.memories
+     WHERE user_id = ${sqlLiteral(secondMe.json.user.id)}
+       AND content = ${sqlLiteral(consentCancelledCandidateContent)}
+       AND status = 'candidate'`,
+  ));
+  assert.equal(consentCancelledCandidateCount, 0, "A candidate was saved after AI-processing consent was revoked.");
+  const consentCancelledImportState = await apiRequest(
+    `/v1/imports/${consentCancellationImportId}`,
+    { cookie: secondLogin.cookie },
+  );
+  assert.equal(consentCancelledImportState.json?.import?.status, "failed", "The import remained active after AI-processing consent was revoked.");
+
   // Confirmed-only export generation, request idempotency, private downloads
   // and asynchronous file deletion are exercised with the real worker.
   const exportMemoryContent = `ORBIT E2E confirmed export ${id}`;
