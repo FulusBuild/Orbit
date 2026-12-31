@@ -37,6 +37,10 @@ resource "aws_kms_key" "private_data" {
   deletion_window_in_days = 30
   policy                  = data.aws_iam_policy_document.kms.json
 
+  lifecycle {
+    prevent_destroy = true
+  }
+
   tags = {
     Application = "ORBIT"
     DataClass   = "private-user-data"
@@ -51,6 +55,10 @@ resource "aws_kms_alias" "private_data" {
 resource "aws_s3_bucket" "private_data" {
   bucket        = var.bucket_name
   force_destroy = false
+
+  lifecycle {
+    prevent_destroy = true
+  }
 
   tags = {
     Application = "ORBIT"
