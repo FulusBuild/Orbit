@@ -32,6 +32,8 @@ GRANT UPDATE (ledger_sequence, ledger_digest)
 REVOKE INSERT ON orbit.account_deletion_jobs FROM orbit_api;
 GRANT INSERT (id, user_id, status, ledger_sequence, ledger_digest)
   ON orbit.account_deletion_jobs TO orbit_api;
+GRANT UPDATE (id)
+  ON orbit.account_deletion_jobs TO orbit_api;
 
 -- The worker can finish an irrevocable ledger deletion even when Better Auth
 -- failed between writing the external intent and deleting authn.user. Expose
