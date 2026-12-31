@@ -20,11 +20,10 @@ COMMENT ON COLUMN orbit.deletion_ledger_checkpoint.committed_sequence IS
   'Highest contiguous ledger event whose durable account-deletion job mapping committed in the same transaction.';
 COMMENT ON COLUMN orbit.deletion_ledger_checkpoint.last_digest IS
   'Digest anchor for committed_sequence, used to verify only the online ledger suffix.';
-RESET ROLE;
-
 REVOKE ALL ON orbit.deletion_ledger_checkpoint FROM PUBLIC, orbit_api, orbit_auth, orbit_queue;
 GRANT SELECT ON orbit.deletion_ledger_checkpoint TO orbit_worker;
 GRANT UPDATE (committed_sequence, last_digest, updated_at)
   ON orbit.deletion_ledger_checkpoint TO orbit_worker;
+RESET ROLE;
 
 COMMIT;

@@ -1250,9 +1250,15 @@ async function reconcileDeletionLedgerJobs(): Promise<void> {
 }
 
 async function recoverAccountDeletionJobs(): Promise<void> {
+  // Recover a process interruption after the durable beforeDelete receipt but
+  // before Better Auth's afterDelete hook could advance the job to queued.
+  await workerPool.query(
+    "UPDATE orbit.account_deletion_jobs SET status = 'queued', error_code = NULL, updated_at = now() " +
+    "WHERE status = 'pending_auth_delete'",
+  );
   const pending = await workerPool.query<{ id: string; user_id: string }>(
     "SELECT id, user_id FROM orbit.account_deletion_jobs " +
-    "WHERE status IN ('pending_auth_delete','queued','failed') OR (status = 'running' AND updated_at < now() - interval '15 minutes') " +
+    "WHERE status IN ('queued','failed') OR (status = 'running' AND updated_at < now() - interval '15 minutes') " +
     "ORDER BY created_at ASC LIMIT 100",
   );
   for (const job of pending.rows) {
