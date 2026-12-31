@@ -18,6 +18,20 @@ The product should organise people's digital lives without requiring them to bec
 6. **Portable by default:** make export and deletion discoverable, not hidden.
 7. **Mobile-first and resilient:** comfortable touch targets, responsive layouts, low data use and recoverable uploads.
 
+## Long-term connected-app experience (future direction)
+
+The eventual experience should make connecting ORBIT feel as simple as attaching a personal context container to a tool:
+
+1. The user chooses a compatible application and selects Connect ORBIT.
+2. ORBIT clearly identifies the application and explains what it is requesting.
+3. The user grants access to an appropriate scope or selected context, rather than automatically sharing everything.
+4. The application uses the approved context for the user's task.
+5. The user can inspect, disconnect or revoke the application's access from ORBIT.
+
+The interface should make it clear which application is connected, what it can access, why access was granted and how to stop it. Permission language must be understandable to ordinary users. No connector should imply that an application owns or permanently copies the user's entire ORBIT context.
+
+This is a future experience direction only. The current V1 does not provide application connections or permission management for third-party clients.
+
 ## First-time journey
 
 ### 1. Welcome
