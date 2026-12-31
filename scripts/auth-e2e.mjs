@@ -3373,6 +3373,8 @@ try {
   // purge but whose process died before the post-upload deletion-fence check.
   // The delayed, durable final purge must remove it after the five-minute
   // grace window without enumerating every permanent owner marker.
+  await stopChild(worker);
+  worker = null;
   await mkdir(join(storageRoot, deletionUserId), { recursive: true });
   await writeFile(deletionStoragePath, "Late object written after the first account purge.");
   runPsql(
@@ -3382,8 +3384,6 @@ try {
      WHERE id = ${sqlLiteral(deletionJobId)}::uuid AND status = 'completed'`,
   );
 
-  await stopChild(worker);
-  worker = null;
   let lateFenceRecoveryOutput = "";
   worker = spawn(process.execPath, ["apps/worker/dist/worker.js"], {
     cwd: process.cwd(),
@@ -3396,8 +3396,8 @@ try {
     },
     stdio: ["ignore", "pipe", "pipe"],
   });
-  worker.stdout.setEncoding("utf8").on("data", (chunk) => { lateFenceRecoveryOutput += chunk; });
-  worker.stderr.setEncoding("utf8").on("data", (chunk) => { lateFenceRecoveryOutput += chunk; });
+  worker.stdout.setEncoding("utf8").on("data", (chunk) => { workerOutput += chunk; lateFenceRecoveryOutput += chunk; });
+  worker.stderr.setEncoding("utf8").on("data", (chunk) => { workerOutput += chunk; lateFenceRecoveryOutput += chunk; });
   await waitForWorker(worker, () => lateFenceRecoveryOutput);
   const finalFenceReceipt = runPsql(
     `SELECT COALESCE(storage_fence_verified_at::text, '')
