@@ -119,6 +119,28 @@ try {
     },
   ];
 
+  const legacyCategoryCases = [
+    ["personal", "Personal"], ["identity", "Personal"], ["routine", "Personal"],
+    ["constraint", "Personal"], ["general", "Personal"], ["other", "Personal"],
+    ["preference", "Preferences"], ["preferences", "Preferences"],
+    ["goal", "Goals"], ["goals", "Goals"],
+    ["knowledge", "Knowledge"], ["skill", "Knowledge"], ["experience", "Knowledge"],
+    ["decision", "Decisions"], ["decisions", "Decisions"],
+    ["project", "Projects"], ["projects", "Projects"],
+    ["relationship", "Relationships"], ["relationships", "Relationships"],
+    ["pErSoNaL", "Personal"], ["an-unrecognised-label", "Personal"],
+  ];
+
+  for (const [legacyCategory, expectedCategory] of legacyCategoryCases) {
+    fixtures.push({
+      id: randomUUID(), userId,
+      content: "Legacy category mapping fixture: " + legacyCategory,
+      category: legacyCategory, origin: "inferred", status: "candidate",
+      confidence: 0.5, createdAt, updatedAt: createdAt, lastVerifiedAt: null,
+      expectedCategory, expectedEditedAt: null, expectedVerifiedAt: null,
+    });
+  }
+
   for (const fixture of fixtures) await insertMemory(testClient, fixture);
 
   execFileSync("psql", [
