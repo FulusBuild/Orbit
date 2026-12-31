@@ -2,7 +2,7 @@
 
 **Provider decision:** use Amazon S3 general-purpose buckets for private source/export objects and for the independent account-deletion ledger. Use two separate buckets and separate IAM roles. The deletion-ledger bucket must live in a dedicated security/backup AWS account, outside the application account and outside the database/object-backup restore domain.
 
-**Implementation status:** the S3 file-storage adapter and account-deletion write fence are implemented on the `infra/aws-s3-private-storage-ledger` branch. The adapter's automated tests are being added. No AWS bucket, KMS key, IAM role, ledger bucket, backup system or production deployment has been provisioned from this repository. Do not enable S3 mode in production until the deployment checklist below is complete.
+**Implementation status:** the S3 file-storage adapter, account-deletion write fence, append-only deletion ledger, API/worker integration and staging restore runner are implemented on the `infra/aws-s3-private-storage-ledger` branch. Automated unit and integration tests are included. No AWS bucket, KMS key, IAM role, backup system or production deployment has been provisioned from this repository. The adapter and ledger have not yet been exercised against live AWS resources. Do not enable S3 mode in production until the deployment checklist below is complete.
 
 ## Why S3
 
@@ -46,12 +46,13 @@ Before any account-wide purge, the worker writes an immutable owner fence at `_o
 
 Use distinct workload roles, not one shared long-lived user key:
 
-- **API role:** object `GetObject`/`PutObject` and the minimum listing/version deletion permissions needed by the API's failed-upload compensation path; may read the deletion marker but may not remove it.
-- **Worker role:** object `GetObject`/`PutObject`, `ListBucket`/`ListBucketVersions`, `DeleteObjectVersion`, and permission to create the owner deletion marker. It must not change bucket policy, versioning, public access, default encryption or KMS key policy.
-- **Restore operator role:** scoped to an isolated restore/staging bucket. It may read ledger events and purge restored user object versions before promotion; it must not write/delete ledger records.
+- **API role:** object `GetObject`/`PutObject`, `DeleteObjectVersion` for failed-upload compensation, `ListBucketVersions` scoped to UUID owner prefixes, and `ListBucket` scoped only to `_orbit/deleting/*` for the marker check. It cannot enumerate arbitrary bucket keys or remove the account marker.
+- **Worker role:** object `GetObject`/`PutObject`, `DeleteObjectVersion`, `ListBucketVersions` for UUID owner prefixes and `_orbit/deleting/*`, and `ListBucket` scoped only to the deletion-marker prefix. It can create the permanent owner marker and recover/purge marked owners. It must not change bucket policy, versioning, public access, default encryption or KMS key policy.
+- **Ledger API/worker roles:** the API appends deletion intents. The worker also needs narrowly scoped ledger `GetObject`/`PutObject` because it must finish a previously reserved append after an API interruption; neither role may delete ledger objects or alter retention.
+- **Restore operator role:** read-only access to ledger records and scoped access to restored data in an isolated staging environment; it must not write/delete ledger records.
 - **KMS roles:** grant only the required encrypt/decrypt/data-key actions to API and worker roles. Do not grant KMS administration to application roles.
 
-The adapter's missing-marker check uses `HeadObject`; the workload role must have the bucket-level permission needed for S3 to distinguish a missing key (404) from an access-denied response (403). Restrict `ListBucket` and `ListBucketVersions` with prefix conditions wherever supported.
+The S3 adapter checks the owner marker with a `ListObjectsV2` request for that exact marker key. This allows `s3:ListBucket` to be granted only for the `_orbit/deleting/*` prefix; using `HeadObject` for a missing marker would require a broader unconditioned bucket-list permission to reliably distinguish 404 from 403. The worker's recovery sweep also needs `ListBucketVersions` permission for the marker prefix, not only UUID owner prefixes.
 
 ## 2. Independent account-deletion ledger
 
@@ -63,7 +64,7 @@ Required properties:
 - Default or per-object Object Lock retention in **COMPLIANCE** mode.
 - TLS-only bucket policy, Block Public Access and BucketOwnerEnforced ownership.
 - No application/worker permission for `DeleteObject`, `DeleteObjectVersion`, `PutObjectRetention`, `PutObjectLegalHold`, `BypassGovernanceRetention`, bucket policy changes or versioning changes.
-- An independently administered writer identity for the API, a separate read-only identity for worker reconciliation, and a separate read-only restore identity.
+- Separate API and worker workload roles. The worker has narrowly scoped read/write access because it may complete a pending append reserved by the API before a crash; the restore identity is read-only.
 - Object Lock retention must cover at least the oldest restorable database or object backup.
 
 **Do not create the Object Lock bucket or set its retention period until the backup-retention policy is approved.** Compliance-mode retention is intentionally difficult to reverse. No number of days is approved in the current product policy. The ledger-retention period must be greater than or equal to the maximum period during which an older database or object backup can be restored.
@@ -116,4 +117,4 @@ The restore runbook must also account for new deletion intents arriving while re
 
 The S3 data adapter, local/S3 configuration switch, production environment validation, ECS task-role credential lookup, SigV4 signing, conditional object creation, SSE-KMS requests, version-aware deletion and account write fence are implemented in this branch. Automated adapter tests cover SigV4 reference signing, object reads/writes, all-version deletion, owner-prefix pagination and local write fencing. Live AWS conformance, bucket/key/IAM provisioning and production deployment remain outstanding.
 
-The append-only deletion-ledger client, deterministic event IDs, CAS head, pending-append recovery, hash/HMAC verification, API write-before-delete hook, worker ledger-to-job reconciliation and restricted Better Auth identity cleanup (migration 019) are implemented in code. The fenced staging restore runner is also implemented at `scripts/restore-reconcile.mjs`; it removes account data and queued jobs against a restored DB/object snapshot and writes an operational manifest. CI integration tests are still being iterated. The separate security-account ledger bucket, Object Lock configuration, IAM/KMS provisioning, approved backup-retention/RPO/RTO policy and live AWS restore drill are not yet completed. ORBIT is not production-ready.
+The append-only deletion-ledger client, deterministic event IDs, CAS head, pending-append recovery, hash/HMAC verification, API write-before-delete hook, worker ledger-to-job reconciliation and restricted Better Auth identity cleanup (migration 019) are implemented in code. The fenced staging restore runner is also implemented at `scripts/restore-reconcile.mjs`; it removes account data and queued jobs against a restored DB/object snapshot and writes an operational manifest. The code paths and CI integration tests passed ORBIT CI #648 at commit `98cef872`; subsequent scoped IAM corrections are being revalidated. The separate security-account ledger bucket, Object Lock configuration, IAM/KMS provisioning, approved backup-retention/RPO/RTO policy and live AWS restore drill are not yet completed. ORBIT is not production-ready.
