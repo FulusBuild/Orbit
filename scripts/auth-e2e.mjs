@@ -1590,6 +1590,65 @@ try {
   );
   assert.equal(curatedSourceResidue, "0:0:0", "Source deletion retained source text, passages or stale provenance links.");
 
+  // The single-source deletion endpoint must apply the same review-state rule:
+  // preserve an explicit rejection and its tombstone, but remove a candidate.
+  const rejectedSourceImportId = randomUUID();
+  const rejectedSourceId = randomUUID();
+  const rejectedSourcePassageId = randomUUID();
+  const sourceRejectedMemoryId = randomUUID();
+  const sourceCandidateMemoryId = randomUUID();
+  const sourceRejectedContent = "ORBIT E2E source deletion rejected context " + id + ": this proposal was rejected.";
+  const sourceCandidateContent = "ORBIT E2E source deletion candidate context " + id + ": this proposal is unreviewed.";
+  runPsql(
+    "INSERT INTO orbit.imports (id, user_id, idempotency_key, status) VALUES (" +
+      sqlLiteral(rejectedSourceImportId) + "::uuid, " + ownerIdSql + ", " + sqlLiteral("rejected-source-delete-" + id) + ", 'ready_for_review');" +
+    " INSERT INTO orbit.sources (id, user_id, import_id, title, mime_type, storage_key, content_hash) VALUES (" +
+      sqlLiteral(rejectedSourceId) + "::uuid, " + ownerIdSql + ", " + sqlLiteral(rejectedSourceImportId) + "::uuid, 'Rejected source', 'text/plain', " +
+      sqlLiteral("inline-text:" + rejectedSourceId) + ", decode(md5('rejected-source'), 'hex'));" +
+    " INSERT INTO orbit.source_passages (id, user_id, source_id, locator, text_excerpt, content_hash, dedupe_key) VALUES (" +
+      sqlLiteral(rejectedSourcePassageId) + "::uuid, " + ownerIdSql + ", " + sqlLiteral(rejectedSourceId) + "::uuid, '{}'::jsonb, 'Source text for rejected decision lifecycle testing.', " +
+      "decode(md5('rejected-source-passage'), 'hex'), decode(md5('rejected-source-passage-dedupe'), 'hex'));" +
+    " INSERT INTO orbit.memories (id, user_id, content, category, origin, status, confidence, dedupe_key) VALUES " +
+      "(" + sqlLiteral(sourceRejectedMemoryId) + "::uuid, " + ownerIdSql + ", " + sqlLiteral(sourceRejectedContent) + ", 'Knowledge', 'stated', 'candidate', 0.88, decode(md5(" + sqlLiteral("source-rejected-" + id) + "), 'hex'))," +
+      "(" + sqlLiteral(sourceCandidateMemoryId) + "::uuid, " + ownerIdSql + ", " + sqlLiteral(sourceCandidateContent) + ", 'Personal', 'inferred', 'candidate', 0.65, decode(md5(" + sqlLiteral("source-candidate-" + id) + "), 'hex'));" +
+    " INSERT INTO orbit.memory_sources (user_id, memory_id, source_passage_id) VALUES " +
+      "(" + ownerIdSql + ", " + sqlLiteral(sourceRejectedMemoryId) + "::uuid, " + sqlLiteral(rejectedSourcePassageId) + "::uuid)," +
+      "(" + ownerIdSql + ", " + sqlLiteral(sourceCandidateMemoryId) + "::uuid, " + sqlLiteral(rejectedSourcePassageId) + "::uuid);"
+  );
+  const sourceRejected = await apiRequest("/v1/memories/" + sourceRejectedMemoryId, {
+    method: "PATCH",
+    body: { status: "rejected" },
+    cookie: newLogin.cookie,
+  });
+  assert.equal(sourceRejected.status, 200, "Could not reject context before deleting its only source.");
+  const sourceRejectedTombstone = runPsql(
+    "SELECT count(*) FROM orbit.memory_tombstones WHERE user_id = " + ownerIdSql +
+    " AND dedupe_key = (SELECT dedupe_key FROM orbit.memories WHERE id = " + sqlLiteral(sourceRejectedMemoryId) + "::uuid)",
+  );
+  assert.equal(sourceRejectedTombstone, "1", "The source-deletion rejection fixture did not create a suppression tombstone.");
+  const sourceDeleteOutcome = await apiRequest("/v1/sources/" + rejectedSourceId, {
+    method: "DELETE",
+    cookie: newLogin.cookie,
+  });
+  assert.equal(sourceDeleteOutcome.status, 202, "Could not delete a source containing rejected and unreviewed context.");
+  const sourceDeleteMemoryState = runPsql(
+    "SELECT count(*) FILTER (WHERE id = " + sqlLiteral(sourceRejectedMemoryId) + "::uuid)::text || ':' || " +
+    "count(*) FILTER (WHERE id = " + sqlLiteral(sourceCandidateMemoryId) + "::uuid)::text " +
+    "FROM orbit.memories WHERE id IN (" + sqlLiteral(sourceRejectedMemoryId) + "::uuid, " +
+    sqlLiteral(sourceCandidateMemoryId) + "::uuid)",
+  );
+  assert.equal(sourceDeleteMemoryState, "1:0", "Single-source deletion erased a rejected decision or retained an unreviewed candidate.");
+  const sourceRejectedAfterDelete = runPsql(
+    "SELECT status || ':' || (SELECT count(*)::text FROM orbit.memory_tombstones WHERE user_id = " + ownerIdSql +
+    " AND dedupe_key = m.dedupe_key) FROM orbit.memories m WHERE id = " + sqlLiteral(sourceRejectedMemoryId) + "::uuid",
+  );
+  assert.equal(sourceRejectedAfterDelete, "rejected:1", "Single-source deletion removed the rejected decision or its suppression tombstone.");
+  const sourceDeleteImport = await apiRequest("/v1/imports/" + rejectedSourceImportId, {
+    method: "DELETE",
+    cookie: newLogin.cookie,
+  });
+  assert.equal(sourceDeleteImport.status, 202, "Could not delete the import after its source had been removed.");
+
   const pendingText = `ORBIT E2E consent revocation ${id}. This import must not reach the AI provider.`;
   const pendingTextImport = await apiRequest("/v1/imports/text", {
     body: { title: "Consent revocation test", text: pendingText, confirmAiProcessing: true },
