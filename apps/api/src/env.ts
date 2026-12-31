@@ -10,6 +10,17 @@ const schema = z.object({
   NODE_ENV: z.enum(["development", "test", "production"]).default("development"),
   APP_DATABASE_URL: z.string().url(),
   ORBIT_STORAGE_DIR: z.string().min(1).optional(),
+  ORBIT_STORAGE_DRIVER: z.enum(["local", "s3"]).default("local"),
+  ORBIT_S3_BUCKET: z.string().min(3).optional(),
+  ORBIT_S3_REGION: z.string().min(1).optional(),
+  ORBIT_S3_ENDPOINT_URL: z.string().url().optional(),
+  ORBIT_S3_FORCE_PATH_STYLE: z.enum(["true", "false"]).optional().transform((value) => value === undefined ? undefined : value === "true"),
+  ORBIT_S3_KMS_KEY_ID: z.string().min(1).optional(),
+  AWS_ACCESS_KEY_ID: z.string().min(1).optional(),
+  AWS_SECRET_ACCESS_KEY: z.string().min(1).optional(),
+  AWS_SESSION_TOKEN: z.string().min(1).optional(),
+  AWS_CONTAINER_CREDENTIALS_RELATIVE_URI: z.string().min(1).optional(),
+  AWS_CONTAINER_AUTHORIZATION_TOKEN: z.string().min(1).optional(),
   AUTH_DATABASE_URL: z.string().url(),
   QUEUE_DATABASE_URL: z.string().url().optional(),
   AUTH_SECRET: z.string().min(32).refine((value) => !value.startsWith("replace-with-"), "Replace the example AUTH_SECRET before starting the API"),
@@ -41,6 +52,42 @@ const schema = z.object({
   AI_OUTPUT_COST_MICROUSD_PER_MILLION_TOKENS: z.coerce.number().int().min(1).max(1_000_000_000).optional(),
   AI_GLOBAL_MAX_DAILY_COST_MICROUSD: z.coerce.number().int().min(1).max(1_000_000_000_000).optional(),
 }).superRefine((value, context) => {
+  const hasStaticAwsCredentials = Boolean(value.AWS_ACCESS_KEY_ID && value.AWS_SECRET_ACCESS_KEY);
+  if (Boolean(value.AWS_ACCESS_KEY_ID) !== Boolean(value.AWS_SECRET_ACCESS_KEY)) {
+    context.addIssue({
+      code: "custom",
+      path: ["AWS_ACCESS_KEY_ID"],
+      message: "AWS_ACCESS_KEY_ID and AWS_SECRET_ACCESS_KEY must be configured together.",
+    });
+  }
+  if (value.ORBIT_STORAGE_DRIVER === "s3" && (!value.ORBIT_S3_BUCKET || !value.ORBIT_S3_REGION)) {
+    context.addIssue({
+      code: "custom",
+      path: ["ORBIT_S3_BUCKET"],
+      message: "ORBIT_S3_BUCKET and ORBIT_S3_REGION are required when S3 storage is selected.",
+    });
+  }
+  if (value.ORBIT_STORAGE_DRIVER === "s3" && !hasStaticAwsCredentials && !value.AWS_CONTAINER_CREDENTIALS_RELATIVE_URI) {
+    context.addIssue({
+      code: "custom",
+      path: ["AWS_ACCESS_KEY_ID"],
+      message: "Provide an AWS IAM task-role credential endpoint or a complete AWS access-key pair for S3 storage.",
+    });
+  }
+  if (value.NODE_ENV === "production" && value.ORBIT_STORAGE_DRIVER !== "s3") {
+    context.addIssue({
+      code: "custom",
+      path: ["ORBIT_STORAGE_DRIVER"],
+      message: "Production must use private S3 object storage; local filesystem storage is development/test only.",
+    });
+  }
+  if (value.NODE_ENV === "production" && value.ORBIT_S3_ENDPOINT_URL && new URL(value.ORBIT_S3_ENDPOINT_URL).protocol !== "https:") {
+    context.addIssue({
+      code: "custom",
+      path: ["ORBIT_S3_ENDPOINT_URL"],
+      message: "The production S3 endpoint must use HTTPS.",
+    });
+  }
   const aiFields = [value.AI_API_BASE_URL, value.AI_API_KEY, value.AI_MODEL];
   const configured = aiFields.filter(Boolean).length;
   if (configured !== 0 && configured !== aiFields.length) {
