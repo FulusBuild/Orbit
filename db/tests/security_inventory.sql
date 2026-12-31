@@ -43,7 +43,7 @@ SELECT
   privilege.is_grantable
 FROM pg_database db_catalog
 CROSS JOIN LATERAL aclexplode(
-  COALESCE(database.datacl, acldefault('d', database.datdba))
+  COALESCE(db_catalog.datacl, acldefault('d', db_catalog.datdba))
 ) privilege
 LEFT JOIN pg_roles grantee ON grantee.oid = privilege.grantee
 LEFT JOIN pg_roles grantor ON grantor.oid = privilege.grantor
@@ -123,7 +123,7 @@ SELECT
 FROM pg_proc routine_obj
 JOIN pg_namespace namespace ON namespace.oid = routine_obj.pronamespace
 CROSS JOIN LATERAL aclexplode(
-  COALESCE(procedure.proacl, acldefault('f', routine_obj.proowner))
+  COALESCE(routine_obj.proacl, acldefault('f', routine_obj.proowner))
 ) privilege
 LEFT JOIN pg_roles grantee ON grantee.oid = privilege.grantee
 LEFT JOIN pg_roles grantor ON grantor.oid = privilege.grantor
