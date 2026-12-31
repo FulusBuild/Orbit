@@ -60,11 +60,8 @@ export default function PrivacyPage() {
         )}
 
         <h2>Who can process the text?</h2>
-        <p>ORBIT's application and database operators can technically access stored information to operate and support the service. The configured AI provider receives the text passages needed for extraction. ORBIT is not end-to-end encrypted in this version.</p>
+        <p>ORBIT's application and database operators can technically access stored information to operate and support the service. When automatic organisation is enabled and you consent, the configured AI provider receives the relevant text passages. ORBIT is not end-to-end encrypted in this version.</p>
         <p>Do not import information that you are not comfortable processing through the configured provider.</p>
-
-        <h2>What ORBIT does not do</h2>
-        <p>ORBIT does not sell personal information or use advertising. It is designed so that user data is not included in application logs or background-job payloads.</p>
 
         <h2>Your control</h2>
         <p>You can create and edit memories, review and confirm suggestions, reject suggestions you do not want, inspect their supporting source passages, and delete memories. You can delete an individual source or an entire import. Deletion cancels pending work and removes suggestions supported only by the deleted source; a memory with another independent source may remain.</p>
@@ -75,7 +72,7 @@ export default function PrivacyPage() {
         <p>Older database and file backups may contain copies of information that has since been deleted from the live service. Those copies are not removed immediately when you delete a source, import or account. The backup-retention policy and the independent deletion record needed to reconcile restored backups are still release requirements for this preview. A restore made from an older backup must not be used to serve users until deletion reconciliation has been completed.</p>
 
         <h2>What ORBIT does not do</h2>
-        <p>ORBIT does not sell personal information or use advertising. Raw source text is not placed in background-job payloads and is not intended to be written to application logs. ORBIT is not end-to-end encrypted in this version, so the service operator can technically access stored information.</p>
+        <p>ORBIT does not sell personal information or use advertising. The application is designed not to place raw source text in background-job payloads or normal application logs.</p>
 
         <h2>Service status</h2>
         <p>ORBIT is under active development and this preview is not a finished production service. File and pasted-text organisation is available only when the operator has configured the hosted AI provider and background worker. Manual memory creation remains available without AI processing.</p>
