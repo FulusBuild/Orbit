@@ -16,6 +16,7 @@ export type S3FileStorageOptions = {
   forcePathStyle?: boolean;
   kmsKeyId?: string;
   fetchImpl?: typeof fetch;
+  nowProvider?: () => Date;
 };
 
 type S3Version = { key: string; versionId: string };
@@ -37,9 +38,10 @@ function awsEncode(value: string): string {
 function canonicalQuery(entries: Array<[string, string]>): string {
   return entries
     .map(([key, value]) => [awsEncode(key), awsEncode(value)] as const)
-    .sort(([aKey, aValue], [bKey, bValue]) =>
-      aKey === bKey ? aValue.localeCompare(bValue) : aKey.localeCompare(bKey),
-    )
+    .sort(([aKey, aValue], [bKey, bValue]) => {
+      if (aKey !== bKey) return aKey < bKey ? -1 : 1;
+      return aValue === bValue ? 0 : aValue < bValue ? -1 : 1;
+    })
     .map(([key, value]) => `${key}=${value}`)
     .join("&");
 }
@@ -166,7 +168,7 @@ function createCredentialProvider(fetchImpl: typeof fetch): () => Promise<AwsCre
   };
 }
 
-class S3RestClient {
+export class S3RestClient {
   private readonly endpoint: URL;
   private readonly forcePathStyle: boolean;
   private readonly fetchImpl: typeof fetch;
@@ -218,7 +220,7 @@ class S3RestClient {
     const url = this.buildUrl(key, query);
     for (let attempt = 0; attempt < 3; attempt += 1) {
       const credentials = await this.credentials();
-      const now = new Date();
+      const now = this.options.nowProvider?.() ?? new Date();
       const amzDate = now.toISOString().replace(/[:-]|\.\d{3}/g, "");
       const dateStamp = amzDate.slice(0, 8);
       const payloadHash = sha256(body ?? Buffer.alloc(0));
