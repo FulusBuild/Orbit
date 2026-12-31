@@ -151,7 +151,7 @@ async function startAiProviderStub(apiKey) {
         .filter((value) => typeof value === "string");
       const sourceText = sourcePassages
         .map((passage) => typeof passage?.text === "string" ? passage.text : "")
-        .join("\\n");
+        .join("\n");
       if (passageIds.length === 0) {
         response.writeHead(400).end();
         return;
@@ -461,19 +461,19 @@ async function waitForWorker(worker, getOutput, timeoutMs = 25_000) {
   const deadline = Date.now() + timeoutMs;
   while (Date.now() < deadline) {
     if (worker.exitCode !== null) {
-      throw new Error(`ORBIT worker exited before becoming ready. Output:\\n${getOutput().slice(-5000)}`);
+      throw new Error(`ORBIT worker exited before becoming ready. Output:\n${getOutput().slice(-5000)}`);
     }
     if (getOutput().includes("ORBIT worker started.")) return;
     await delay(100);
   }
-  throw new Error(`ORBIT worker did not become ready. Output:\\n${getOutput().slice(-5000)}`);
+  throw new Error(`ORBIT worker did not become ready. Output:\n${getOutput().slice(-5000)}`);
 }
 
 async function waitForSourcePurges(worker, getOutput, userId, expectedCount, timeoutMs = 30_000) {
   const deadline = Date.now() + timeoutMs;
   while (Date.now() < deadline) {
     if (worker.exitCode !== null) {
-      throw new Error(`ORBIT worker exited during source-purge recovery. Output:\\n${getOutput().slice(-5000)}`);
+      throw new Error(`ORBIT worker exited during source-purge recovery. Output:\n${getOutput().slice(-5000)}`);
     }
     const completed = Number(runPsql(
       `SELECT count(*) FROM orbit.file_purges WHERE user_id = ${sqlLiteral(userId)} AND status = 'completed'`,
@@ -481,7 +481,7 @@ async function waitForSourcePurges(worker, getOutput, userId, expectedCount, tim
     if (completed >= expectedCount) return;
     await delay(150);
   }
-  throw new Error(`Source purges did not complete after worker restart simulation. Expected ${expectedCount}. Output:\\n${getOutput().slice(-5000)}`);
+  throw new Error(`Source purges did not complete after worker restart simulation. Expected ${expectedCount}. Output:\n${getOutput().slice(-5000)}`);
 }
 
 async function waitForProcessingAttempt(attemptId, predicate, description, timeoutMs = 15_000) {
@@ -1721,7 +1721,7 @@ try {
     );
   }
 
-  process.stdout.write("ORBIT E2E checkpoint: authentication, memory ownership, upload validation and source-purge setup passed.\\n");
+  process.stdout.write("ORBIT E2E checkpoint: authentication, memory ownership, upload validation and source-purge setup passed.\n");
   // Acceptance journey for a brand-new person: sign up, understand the hosted-AI
   // disclosure, paste information, review an AI suggestion, inspect its source,
   // confirm it, find it, export it, and remove the exported/source information.
@@ -1877,7 +1877,7 @@ try {
   const firstUseExportDeadline = Date.now() + 30_000;
   while (Date.now() < firstUseExportDeadline) {
     if (worker.exitCode !== null) {
-      throw new Error(`ORBIT worker exited during the first-use export. Output:\\n${workerOutput.slice(-5000)}`);
+      throw new Error(`ORBIT worker exited during the first-use export. Output:\n${workerOutput.slice(-5000)}`);
     }
     const current = await apiRequest(`/v1/exports/${firstUseExportId}`, { cookie: firstUseLogin.cookie });
     assert.equal(current.status, 200, "The first-use participant could not inspect their export.");
@@ -2008,7 +2008,7 @@ try {
     "Deleting import history erased context that the user had explicitly confirmed.",
   );
 
-  process.stdout.write("ORBIT E2E checkpoint: first-use signup, import, review, search, export and source-deletion journey passed.\\n");
+  process.stdout.write("ORBIT E2E checkpoint: first-use signup, import, review, search, export and source-deletion journey passed.\n");
   // Exercise the real worker process against the actual isolated parser container.
   // The ordinary host worker is paused so it cannot consume these queue deliveries
   // through the controlled HTTP stub.
@@ -2389,7 +2389,7 @@ try {
     await waitForParserContainer(parserContainerName);
   }
 
-  process.stdout.write("ORBIT E2E checkpoint: real parser-container success, timeout, unavailable-service and worker-restart cases passed.\\n");
+  process.stdout.write("ORBIT E2E checkpoint: real parser-container success, timeout, unavailable-service and worker-restart cases passed.\n");
   // Deleting a file while the isolated parser is processing it must cancel
   // the worker's HTTP request before any passages reach the AI provider.
   const parserCancellationMarker = `ORBIT E2E in-flight parser cancellation ${id}: do not extract after deletion.`;
@@ -2955,7 +2955,7 @@ try {
   );
   assert.equal(consentCancelledImportState.json?.import?.status, "failed", "The import remained active after AI-processing consent was revoked.");
 
-  process.stdout.write("ORBIT E2E checkpoint: parser cancellation, source deletion and AI-consent revocation cases passed.\\n");
+  process.stdout.write("ORBIT E2E checkpoint: parser cancellation, source deletion and AI-consent revocation cases passed.\n");
   // Confirmed-only export generation, request idempotency, private downloads
   // and asynchronous file deletion are exercised with the real worker.
   const exportMemoryContent = `ORBIT E2E confirmed export ${id}`;
@@ -3034,7 +3034,7 @@ try {
   const exportDeadline = Date.now() + 30_000;
   while (Date.now() < exportDeadline) {
     if (worker.exitCode !== null) {
-      throw new Error(`ORBIT worker exited during export generation. Output:\\n${workerOutput.slice(-5000)}`);
+      throw new Error(`ORBIT worker exited during export generation. Output:\n${workerOutput.slice(-5000)}`);
     }
     const currentExport = await apiRequest(`/v1/exports/${exportId}`, { cookie: newLogin.cookie });
     assert.equal(currentExport.status, 200, "The owner could not inspect their export.");
@@ -3101,7 +3101,7 @@ try {
   const deletedExportDownload = await apiRequest(`/v1/exports/${exportId}/download`, { cookie: newLogin.cookie });
   assert.equal(deletedExportDownload.status, 404, "A deleted export remained downloadable.");
 
-  process.stdout.write("ORBIT E2E checkpoint: confirmed-only export, download ownership and asynchronous export purge passed.\\n");
+  process.stdout.write("ORBIT E2E checkpoint: confirmed-only export, download ownership and asynchronous export purge passed.\n");
   // Exercise password-confirmed account deletion while the real worker is online.
   const deletionEmail = `orbit-e2e-delete-${id}@example.test`;
   const deletionSignup = await apiRequest("/api/auth/sign-up/email", {
@@ -3216,7 +3216,7 @@ try {
     ip: "198.51.100.42",
   });
   assert.ok(accountDelete.ok, `Password-confirmed account deletion failed with HTTP ${accountDelete.status}: ${accountDelete.text.slice(0, 500)}`);
-  process.stdout.write("ORBIT E2E checkpoint: account deletion request accepted; waiting for storage retry lifecycle.\\n");
+  process.stdout.write("ORBIT E2E checkpoint: account deletion request accepted; waiting for storage retry lifecycle.\n");
   await aiProvider.waitForAbort(deletionPendingProviderRequest.request);
   const deletedLateCandidate = `ORBIT E2E account deletion late response ${id}: must not be saved after deletion.`;
   assert.throws(
@@ -3241,7 +3241,7 @@ try {
   let firstFailureState = "";
   while (Date.now() < firstFailureDeadline) {
     if (worker.exitCode !== null) {
-      throw new Error(`ORBIT worker exited during the expected purge failure. Output:\\n${workerOutput.slice(-5000)}`);
+      throw new Error(`ORBIT worker exited during the expected purge failure. Output:\n${workerOutput.slice(-5000)}`);
     }
     firstFailureState = runPsql(
       `SELECT status || ':' || attempt_count::text || ':' || coalesce(error_code, '') || ':' || coalesce(claim_token::text, '')
@@ -3320,10 +3320,10 @@ try {
   const accountDeletionDeadline = Date.now() + 45_000;
   while (Date.now() < accountDeletionDeadline) {
     if (worker.exitCode !== null) {
-      throw new Error(`ORBIT worker exited during account-deletion retry. Output:\\n${workerOutput.slice(-5000)}`);
+      throw new Error(`ORBIT worker exited during account-deletion retry. Output:\n${workerOutput.slice(-5000)}`);
     }
     if (worker2.exitCode !== null) {
-      throw new Error(`ORBIT worker two exited during account-deletion retry. Output:\\n${worker2Output.slice(-5000)}`);
+      throw new Error(`ORBIT worker two exited during account-deletion retry. Output:\n${worker2Output.slice(-5000)}`);
     }
     const state = runPsql(
       `SELECT status || ':' || attempt_count::text
@@ -3342,7 +3342,7 @@ try {
   assert.equal(accountDeletionCompleted, true, "A worker did not complete account deletion after storage was repaired.");
   assert.equal(observedConcurrentRetry, true,
     "The duplicate-delivery retry did not expose a running claimed execution to the concurrent worker window.");
-  process.stdout.write("ORBIT E2E checkpoint: account deletion completed after durable retry and duplicate-worker fencing.\\n");
+  process.stdout.write("ORBIT E2E checkpoint: account deletion completed after durable retry and duplicate-worker fencing.\n");
 
   await delay(500);
   const finalDeletionState = runPsql(
@@ -3411,7 +3411,7 @@ try {
      FROM orbit.account_deletion_jobs WHERE id = ${sqlLiteral(deletionJobId)}::uuid`,
   );
   assert.ok(finalFenceReceipt, "The worker did not persist the delayed final storage-fence purge receipt.");
-  process.stdout.write("ORBIT E2E checkpoint: delayed final purge removed the simulated late object.\\n");
+  process.stdout.write("ORBIT E2E checkpoint: delayed final purge removed the simulated late object.\n");
   await assert.rejects(
     access(deletionStoragePath),
     { code: "ENOENT" },
@@ -3447,7 +3447,7 @@ try {
   runPsql(
     "INSERT INTO orbit.account_deletion_jobs (id, user_id, status, updated_at) VALUES " + sweepRows,
   );
-  process.stdout.write("ORBIT E2E checkpoint: inserted 101 eligible final-purge receipts and local object fixtures.\\n");
+  process.stdout.write("ORBIT E2E checkpoint: inserted 101 eligible final-purge receipts and local object fixtures.\n");
 
   worker = spawn(process.execPath, ["apps/worker/dist/worker.js"], {
     cwd: process.cwd(),
@@ -3471,7 +3471,7 @@ try {
      WHERE id = ANY(${sweepJobArray}) AND storage_fence_verified_at IS NOT NULL`,
   ));
   assert.equal(firstSweepCount, 100, "One recovery pass must cap delayed final purges at 100 receipts.");
-  process.stdout.write("ORBIT E2E checkpoint: first bounded pass acknowledged exactly 100 of 101 receipts.\\n");
+  process.stdout.write("ORBIT E2E checkpoint: first bounded pass acknowledged exactly 100 of 101 receipts.\n");
   const remainingSweepUserId = runPsql(
     `SELECT user_id::text FROM orbit.account_deletion_jobs
      WHERE id = ANY(${sweepJobArray}) AND storage_fence_verified_at IS NULL LIMIT 1`,
@@ -3504,7 +3504,7 @@ try {
      WHERE id = ANY(${sweepJobArray}) AND storage_fence_verified_at IS NOT NULL`,
   ));
   assert.equal(finalSweepCount, 101, "A subsequent recovery pass must finish the bounded purge backlog.");
-  process.stdout.write("ORBIT E2E checkpoint: second worker pass completed all 101 final-purge receipts.\\n");
+  process.stdout.write("ORBIT E2E checkpoint: second worker pass completed all 101 final-purge receipts.\n");
   await assert.rejects(
     access(remainingSweepPath),
     { code: "ENOENT" },
