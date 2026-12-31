@@ -25,13 +25,17 @@ These implementation markers record that code has been added to the development 
 
 ## Engineering verification and remaining implementation
 
-- [ ] 2. Run every numbered migration against a fresh disposable PostgreSQL 17 database. Run `db/tests/rls.sql` and `db/tests/grants.sql`. Inspect role attributes, FORCE RLS, schema/table/column grants, and pooled connection reuse. Record the logs.
-- [ ] 3. Run `npm run test:db`, `npm run test:ai`, `npm run test:storage`, and the full API/worker/web builds. Review all TypeScript errors and test failures. Commit a lockfile after a successful dependency installation.
-- [ ] 4. Verify Better Auth schema migration and `check schema` with separate migration/runtime roles. Test signup, email verification, sign-in, sign-out, password recovery, session expiry and rate limits end to end.
+- [x] 2a. Run all numbered migrations against a fresh disposable PostgreSQL 17 database, then run `db/tests/rls.sql` and `db/tests/grants.sql`. GitHub Actions ORBIT CI run #253 (31 Dec 2026) passed migrations, RLS and the explicit role/grant boundary assertions.
+- [ ] 2b. Complete a separate security inventory of every role attribute, every user-owned table's FORCE RLS status, all schema/table/column grants and pooled-connection reuse. The passing SQL assertions cover important least-privilege cases but are not a substitute for this full inventory.
+- [x] 3a. Run `npm run test:db`, `npm run test:ai`, `npm run test:storage`, `npm run test:worker`, and the storage/API/worker/web builds. All passed in GitHub Actions ORBIT CI run #253 (31 Dec 2026).
+- [ ] 3b. Generate and commit the root npm lockfile, then change CI from `npm install` to `npm ci` and verify a clean lockfile-based install. No root lockfile is currently committed.
+- [x] 4a. Verify Better Auth schema migration with the restricted migrator and run Better Auth `check schema` using runtime credentials. Both passed in GitHub Actions ORBIT CI run #253.
+- [ ] 4b. Test signup, email verification, sign-in, sign-out, password recovery, session expiry and rate limits end to end.
 - [ ] 5. Verify actual API route behavior, CSRF/origin protection, session ownership, full-text search, duplicate suppression and pooled RLS isolation with two real users.
 - [ ] 6. Run upload integration tests for type/magic validation, size boundaries, duplicate idempotency keys, failed storage writes and cleanup. Confirm source purge recovery after worker restarts.
 - [ ] 7. Harden the parser child with an OS/container sandbox that enforces filesystem and network restrictions and real CPU/memory limits. Current Node heap limit and timeout are defense-in-depth, not a complete sandbox. ZIP remains out of scope.
-- [ ] 8. Verify queue migrations and pg-boss grants with live PostgreSQL. Test retries, duplicate delivery, worker restart recovery, cancellation races and deletion while provider calls are in flight.
+- [x] 8a. Verify pg-boss schema migration, queue provisioning, restricted runtime grants and a live queue send/delete smoke test. These passed in GitHub Actions ORBIT CI run #253.
+- [ ] 8b. Test retry/backoff, duplicate delivery, worker restart recovery, cancellation races and deletion while provider calls are in flight.
 - [ ] 9. Review near-duplicate suggestions and manually managed memory conflicts in the product UI. Do not auto-merge or decide which conflicting fact is true.
 - [ ] 10. Add service-level tests proving confirmed-only export eligibility, request-hash idempotency, deletion-safe file generation, private download access and purge recovery.
 - [ ] 11. Verify account deletion end to end, including Better Auth session revocation, queued-job invalidation, source/export file purge, failure/retry recovery and races with active workers. Implement backup-restore deletion reconciliation and define/publish backup retention before beta.
@@ -40,10 +44,10 @@ These implementation markers record that code has been added to the development 
 
 ## Current blockers and release gates
 
-- The current editing environment has Node.js/npm but no PostgreSQL client/server or Docker executable, so database migration/RLS execution cannot be claimed here.
-- GitHub Actions was present, but recent runs observed during implementation were queued. No CI success is recorded yet.
+- The latest GitHub Actions ORBIT CI run #253 passed on 31 December 2026 against disposable PostgreSQL 17. The local editing environment still has no PostgreSQL client/server or Docker executable; database verification was performed in CI.
+- A root npm lockfile is not committed. CI currently uses `npm install`, not a deterministic `npm ci` install.
 - A provider has not been selected or configured. Hosted AI remains disabled until the operator supplies the model endpoint, provider identity and policies, model token rates and a global spend cap.
-- File upload and parser code are present but remain unverified; full OS-level parser sandboxing and backup/restore deletion reconciliation remain unimplemented. Account deletion code has been added but also remains unverified.
+- The worker parser-child unit tests passed, but end-to-end file-upload validation and lifecycle tests remain outstanding. Full OS-level parser sandboxing and backup/restore deletion reconciliation are unimplemented. Account deletion code has not passed an end-to-end test.
 - The branch is not merged into `main`, deployed or connected to production data.
 
 ## Required sequence
