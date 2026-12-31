@@ -54,6 +54,7 @@ export default function HomePage() {
   const user = sessionState.data?.user;
   const [section, setSection] = useState<Section>("Home");
   const [query, setQuery] = useState("");
+  const [debouncedQuery, setDebouncedQuery] = useState("");
   const [memories, setMemories] = useState<Memory[]>([]);
   const [loadingMemories, setLoadingMemories] = useState(false);
   const [loadError, setLoadError] = useState("");
@@ -116,8 +117,17 @@ export default function HomePage() {
   }, []);
 
   useEffect(() => {
+    const timer = setTimeout(() => setDebouncedQuery(query), 300);
+    return () => clearTimeout(timer);
+  }, [query]);
+
+  useEffect(() => {
     if (!user?.id) {
       setMemories([]);
+      return;
+    }
+    if (debouncedQuery !== query) {
+      setLoadingMemories(true);
       return;
     }
     const controller = new AbortController();
@@ -126,7 +136,7 @@ export default function HomePage() {
       setLoadError("");
       try {
         const params = new URLSearchParams();
-        if (query.trim()) params.set("q", query.trim());
+        if (debouncedQuery.trim()) params.set("q", debouncedQuery.trim());
         const response = await fetch(`${API_URL}/v1/memories?${params.toString()}`, {
           credentials: "include",
           cache: "no-store",
@@ -143,7 +153,7 @@ export default function HomePage() {
     };
     void load();
     return () => controller.abort();
-  }, [user?.id, query, refreshKey]);
+  }, [user?.id, query, debouncedQuery, refreshKey]);
 
   useEffect(() => {
     if (!user?.id) { setConflicts([]); return; }
