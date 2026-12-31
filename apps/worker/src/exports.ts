@@ -8,7 +8,7 @@ import {
   buildPortableContextV1,
   serializePortableContextV1,
   type PortableRelationshipInput,
-} from "./portable-context.js";
+} from "@orbit/context";
 
 const EXPORT_QUEUE = "orbit-export-context";
 const PURGE_QUEUE = "orbit-purge-export";
