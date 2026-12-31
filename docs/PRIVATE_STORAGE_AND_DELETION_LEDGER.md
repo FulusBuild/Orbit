@@ -1,0 +1,118 @@
+# Private object storage and deletion ledger
+
+**Provider decision:** use Amazon S3 general-purpose buckets for private source/export objects and for the independent account-deletion ledger. Use two separate buckets and separate IAM roles. The deletion-ledger bucket must live in a dedicated security/backup AWS account, outside the application account and outside the database/object-backup restore domain.
+
+**Implementation status:** the S3 file-storage adapter and account-deletion write fence are implemented on the `infra/aws-s3-private-storage-ledger` branch. The adapter's automated tests are being added. No AWS bucket, KMS key, IAM role, ledger bucket, backup system or production deployment has been provisioned from this repository. Do not enable S3 mode in production until the deployment checklist below is complete.
+
+## Why S3
+
+S3 provides a mature private object store, IAM integration, versioning, KMS encryption, conditional object writes and Object Lock. Conditional writes support `If-None-Match` for create-only objects and `If-Match` for compare-and-swap updates. Object Lock provides a WORM retention model; compliance-mode versions cannot be deleted or have their retention shortened during the retention period, including by the account root user. Object Lock requires bucket versioning and enabling it is an irreversible bucket-level choice.
+
+Primary AWS references:
+
+- [S3 conditional writes](https://docs.aws.amazon.com/AmazonS3/latest/userguide/conditional-writes.html)
+- [S3 Object Lock](https://docs.aws.amazon.com/AmazonS3/latest/userguide/object-lock.html)
+- [Configuring Object Lock](https://docs.aws.amazon.com/AmazonS3/latest/userguide/object-lock-configure.html)
+- [S3 SigV4 header signing examples](https://docs.aws.amazon.com/AmazonS3/latest/developerguide/sig-v4-header-based-auth.html)
+
+The object-storage interface remains provider-configurable at application startup. S3 is the production choice; the local filesystem implementation remains for development and tests.
+
+## 1. Private user-data bucket
+
+Create a general-purpose bucket such as `orbit-private-data-<environment>` in the application AWS account.
+
+Required bucket configuration:
+
+- S3 Versioning enabled.
+- S3 Block Public Access enabled at account and bucket levels.
+- Object Ownership set to `BucketOwnerEnforced`; ACLs disabled.
+- Default SSE-KMS encryption with a dedicated customer-managed KMS key.
+- Bucket policy denies requests without TLS and enforces the approved KMS encryption configuration.
+- No public website hosting, anonymous access, browser-direct uploads or public object ACLs.
+- No lifecycle expiration for current or noncurrent object versions until the retention/backup policy is approved.
+- Backup copies, if enabled, must be managed separately and must be included in the deletion-ledger restore protocol.
+
+Objects retain opaque owner-scoped keys of the form `<user-uuid>/<object-uuid>.<extension>`. No email, name, source title or content is used in an S3 key.
+
+The adapter writes with `If-None-Match: *` to avoid replacing an existing current object. It uses ECS/Fargate task-role credentials where available and supports an explicit AWS key pair for controlled local use. It signs S3 REST requests with SigV4 and requests SSE-KMS; a configured KMS key ID selects the customer-managed key.
+
+### Version-aware deletion
+
+A normal `DeleteObject` on a versioned bucket can leave older object versions behind. ORBIT must not treat a delete marker as physical deletion. The S3 adapter lists all versions and delete markers for the exact key and permanently deletes each version ID. Account deletion additionally purges the entire owner prefix so files written before a failed database insert are removed too.
+
+Before any account-wide purge, the worker writes an immutable owner fence at `_orbit/deleting/<user-uuid>`. Both the local and S3 adapters reject new source/export writes after this marker exists. They also check the marker after publishing a new object and remove the object if deletion raced the upload. The account-wide purge then removes all versions under `<user-uuid>/` and verifies the prefix is empty. The small deletion marker is deliberately retained so late jobs cannot recreate private files for a deleted account.
+
+### IAM separation
+
+Use distinct workload roles, not one shared long-lived user key:
+
+- **API role:** object `GetObject`/`PutObject` and the minimum listing/version deletion permissions needed by the API's failed-upload compensation path; may read the deletion marker but may not remove it.
+- **Worker role:** object `GetObject`/`PutObject`, `ListBucket`/`ListBucketVersions`, `DeleteObjectVersion`, and permission to create the owner deletion marker. It must not change bucket policy, versioning, public access, default encryption or KMS key policy.
+- **Restore operator role:** scoped to an isolated restore/staging bucket. It may read ledger events and purge restored user object versions before promotion; it must not write/delete ledger records.
+- **KMS roles:** grant only the required encrypt/decrypt/data-key actions to API and worker roles. Do not grant KMS administration to application roles.
+
+The adapter's missing-marker check uses `HeadObject`; the workload role must have the bucket-level permission needed for S3 to distinguish a missing key (404) from an access-denied response (403). Restrict `ListBucket` and `ListBucketVersions` with prefix conditions wherever supported.
+
+## 2. Independent account-deletion ledger
+
+Create a second general-purpose bucket such as `orbit-deletion-ledger-<environment>` in a dedicated security/backup AWS account. This must be separate from the application account and from every database/object-backup restore domain. Do not reuse the user-data bucket.
+
+Required properties:
+
+- Versioning and S3 Object Lock enabled at bucket creation.
+- Default or per-object Object Lock retention in **COMPLIANCE** mode.
+- TLS-only bucket policy, Block Public Access and BucketOwnerEnforced ownership.
+- No application/worker permission for `DeleteObject`, `DeleteObjectVersion`, `PutObjectRetention`, `PutObjectLegalHold`, `BypassGovernanceRetention`, bucket policy changes or versioning changes.
+- An independently administered writer identity for the API, a separate read-only identity for worker reconciliation, and a separate read-only restore identity.
+- Object Lock retention must cover at least the oldest restorable database or object backup.
+
+**Do not create the Object Lock bucket or set its retention period until the backup-retention policy is approved.** Compliance-mode retention is intentionally difficult to reverse. No number of days is approved in the current product policy. The ledger-retention period must be greater than or equal to the maximum period during which an older database or object backup can be restored.
+
+### Append-log protocol
+
+The ledger implementation will use a single-writer compare-and-swap head with sequential immutable event objects. This avoids depending on an eventually changing paginated listing as a restore high-water mark.
+
+- `head.json` records the committed sequence number and last event digest. It can advance only with an S3 `If-Match` condition against the ETag just read.
+- Each event is a versioned JSON envelope under a zero-padded sequence key. Event objects are created with `If-None-Match: *`; an existing key is never overwritten.
+- The event contains only a stable user UUID, deterministic event UUID, schema version, event type, server timestamp, sequence, previous digest, current digest and an integrity signature. It must not contain email, names, credentials, sessions, source text, memories, provider requests or object contents.
+- The event chain uses SHA-256 digests and an HMAC signature whose key is held separately from the bucket credentials. The application cannot remove prior event versions.
+- A writer reservation/pending state in the head serializes append operations and makes an interrupted append recoverable. A subsequent writer must complete or validate the pending event before reserving a new sequence.
+- The API's account-deletion hook must wait for the ledger append to be durably committed before Better Auth removes the identity or the application begins destructive purge. If the ledger is unavailable or integrity verification fails, the hook fails closed.
+- The worker's online reconciler reads the committed head and verifies every sequence through that high-water mark. It recreates a missing database deletion job idempotently. A completed deletion remains in the external ledger even if the user's database rows are gone.
+
+The restore reader captures the committed head sequence/digest as its high-water mark, reads every event from sequence 1 through that number, and verifies sequence continuity, hash chaining, HMAC integrity and the final digest. A missing event, invalid signature, missing head, incomplete event set or unreachable ledger fails closed. A restore must never treat an absent/unavailable ledger as an empty ledger.
+
+The database deletion job ID should be the deterministic ledger event UUID. The event is the irreversible intent; the database job is a retryable projection.
+
+## 3. Restore boundary
+
+Restore into an isolated, fenced staging environment:
+
+1. Restore the PostgreSQL backup and object backup; keep API traffic, workers, schedules and hosted AI disabled.
+2. Read the independent ledger high-water mark and verify the full event chain.
+3. For every deletion intent, revoke identity/session rows, purge all user-owned DB rows and queue metadata, write the S3 owner deletion fence, and purge every restored object version for that owner.
+4. Verify no identity, application row, delayed job, object version or delete marker remains for each deleted user.
+5. Record a restore manifest containing the backup identifier/time, ledger high-water mark/digest, event count, deleted-user count, start/completion timestamps and failure count. Do not include personal content or email addresses.
+6. Re-running reconciliation must be safe. Any failed ledger read, integrity check or purge keeps the environment fenced.
+7. Promote staging only after all events through the recorded high-water mark are reconciled and the final integrity checks pass.
+
+The restore runbook must also account for new deletion intents arriving while restoration is running: capture a high-water mark, reconcile through it, then re-read the head immediately before promotion and repeat until the head is unchanged across the final validation window. The operator must define a maintenance/fencing mechanism so new writes cannot race the final promotion.
+
+## 4. Deployment and verification checklist
+
+- [ ] Approve database and object backup frequency, retention, RPO/RTO, encryption, regions, legal-hold handling and secure expiry.
+- [ ] Set ledger COMPLIANCE retention to at least the maximum restorable backup age; document the irreversible setting and test it in a non-production AWS account first.
+- [ ] Provision the private data bucket, customer-managed KMS key, bucket policy and separate API/worker IAM roles.
+- [ ] Provision the deletion-ledger bucket in the separate security/backup account, Object Lock and reader/writer IAM roles.
+- [ ] Deploy API and worker with their separate task roles and set `ORBIT_STORAGE_DRIVER=s3`, `ORBIT_S3_BUCKET`, `ORBIT_S3_REGION` and `ORBIT_S3_KMS_KEY_ID`.
+- [ ] Verify the adapter against a disposable versioned S3 bucket: conditional create, same-key retry, content read, exact-key all-version delete, delete-marker removal, paginated owner-prefix purge and KMS encryption.
+- [ ] Verify account deletion with uploads racing the owner fence, database-insert failure/orphan objects, worker crash/retry and a second worker claim.
+- [ ] Implement the signed append-only ledger, API write-before-delete hook and worker ledger-to-job reconciliation.
+- [ ] Test restore of a pre-deletion DB/object backup, missing/corrupt event, pending append, failed ledger read, pagination/high-water mark, partial object purge and repeated reconciliation.
+- [ ] Run the read-only database security inventory against the deployed database; CI on a disposable database is not a substitute.
+
+## Current status
+
+The S3 data adapter, local/S3 configuration switch, production requirement for S3 mode, task-role credential lookup, SSE-KMS request headers, version-aware deletion and account write fence are in progress on this branch. CI and a live S3 conformance test are still required.
+
+The separate deletion-ledger bucket and append protocol are selected at the design level only. The ledger code, Better Auth integration, worker reconciler, restore runner, backup-retention policy, Terraform provisioning and live AWS deployment are not yet implemented. ORBIT is not production-ready.
