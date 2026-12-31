@@ -26,7 +26,7 @@
 - Import deletion removes its associated source material and pending processing work.
 - Export deletion revokes download access and purges the generated file.
 - Account deletion revokes sessions, blocks new work, purges active user data and files, and invalidates pending jobs.
-- Backups have a proposed maximum 30-day retention. Restored backups must be reconciled against a durable deletion ledger before user traffic is enabled. Physical removal from immutable backups is not claimed to be immediate.
+- Backup retention is not approved yet. An earlier 30-day maximum in a draft is not a binding policy or user-facing promise. Before beta, approve database and object-backup retention together with an independent deletion-ledger retention period that prevents deleted accounts from reappearing after restore. Restored backups must be reconciled against that ledger before user traffic is enabled; physical removal from immutable backups is not claimed to be immediate.
 
 ## Build order
 

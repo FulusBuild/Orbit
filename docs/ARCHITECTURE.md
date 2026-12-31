@@ -79,7 +79,7 @@ Deletion is a lifecycle operation, not only a row delete.
 - Import: remove associated source material and pending work.
 - Export: revoke access and purge generated output.
 - Account: revoke sessions, block new work, invalidate jobs and purge active data/files.
-- Backups: proposed maximum retention is 30 days. Maintain a durable deletion ledger and reconcile restored backups against it before serving traffic. Do not promise immediate erasure from immutable backups.
+- Backups: retention duration is not approved yet. An earlier 30-day maximum appeared in a draft, but it is not a binding policy or user-facing promise. Before beta, approve database and object-backup retention together with the independent deletion-ledger retention needed to prevent deleted accounts from reappearing after restore. Reconcile every restore against the ledger before serving traffic; do not promise immediate physical erasure from immutable backups.
 
 Expose explicit deletion endpoints and test every data class and asynchronous race. Purge jobs must be retryable and idempotent.
 
