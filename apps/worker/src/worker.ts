@@ -1106,12 +1106,21 @@ async function reconcileDeletionLedgerJobs(): Promise<void> {
 
   // Complete an interrupted append reservation before reading the committed head.
   await deletionLedger.settlePendingAppend();
-  const checkpoint = await workerPool.query<{ sequence: string | null }>(
-    "SELECT COALESCE(MAX(ledger_sequence), 0)::text AS sequence FROM orbit.account_deletion_jobs",
+  const checkpoint = await workerPool.query<{ sequence: string }>(
+    "SELECT ledger_sequence::text AS sequence FROM orbit.account_deletion_jobs " +
+    "WHERE ledger_sequence IS NOT NULL ORDER BY ledger_sequence",
   );
-  const afterSequence = Number(checkpoint.rows[0]?.sequence ?? "0");
-  if (!Number.isSafeInteger(afterSequence) || afterSequence < 0) {
-    throw new Error("INVALID_DELETION_LEDGER_CHECKPOINT");
+  // Do not checkpoint at MAX(sequence): an older event may have failed to
+  // materialize while a later API request already created its job. Reconcile
+  // from the first gap so a missing deletion intent can never be skipped.
+  let afterSequence = 0;
+  for (const row of checkpoint.rows) {
+    const sequence = Number(row.sequence);
+    if (!Number.isSafeInteger(sequence) || sequence < 1) {
+      throw new Error("INVALID_DELETION_LEDGER_CHECKPOINT");
+    }
+    if (sequence === afterSequence + 1) afterSequence = sequence;
+    else if (sequence > afterSequence + 1) break;
   }
 
   // This verifies the full digest/signature chain through a stable ledger head.
