@@ -749,7 +749,7 @@ export default function HomePage() {
           <p className="intro">Keep important information from your digital life in one place. Find it when you need it. Take it wherever you go.</p>
           <div className="public-actions"><Link className="primary-button" href="/login">Get started</Link><span>Already have an account? <Link href="/login">Sign in</Link></span></div>
         </div>
-        <div className="public-bottom"><span>Private by design.</span><span>Built for continuity and control.</span></div>
+        <div className="public-bottom"><span>Private by design.</span><span>Built for continuity and control.</span><Link className="text-button" href="/privacy">Privacy</Link></div>
       </main>
     );
   }
@@ -952,7 +952,7 @@ export default function HomePage() {
 </form>
         </>}
 
-        <footer><span>ORBIT</span><span>Your digital life. Your context. Your control.</span></footer>
+        <footer><span>ORBIT</span><span>Your digital life. Your context. Your control.</span><Link className="text-button" href="/privacy">Privacy</Link></footer>
       </section>
     </main>
   );
