@@ -155,18 +155,20 @@ async function runParser(sourcePath, extension, response) {
       writeSync(2, `ORBIT parser spawn failed with ${code}.\\n`);
       reject(new Error("PARSER_PROCESS_FAILED"));
     });
-    child.once("close", (code) => {
+    child.once("close", (code, signal) => {
       cleanup();
       if (disconnected) return resolve(null);
       if (timedOut) return reject(new Error("DOCUMENT_PARSE_TIMEOUT"));
       if (tooMuchOutput) return reject(new Error("PARSED_TEXT_LIMIT_EXCEEDED"));
       if (code !== 0) {
-        const errorCode = /\\bERR_[A-Z0-9_]+\\b/u.exec(stderr)?.[0];
-        const safeCode =
-          errorCode ??
-          stderr.match(/^([A-Z0-9_]+)$/mu)?.[1] ??
-          "DOCUMENT_PARSE_FAILED";
-        writeSync(2, `ORBIT parser child exited with ${safeCode}.\\n`);
+        const errorCode = /ERR_[A-Z0-9_]+/u.exec(stderr)?.[0];
+        const parserCode = stderr.split(/\r?\n/u)
+          .find((line) => /^[A-Z][A-Z0-9_]{0,79}$/u.test(line));
+        const exitCode = code === null
+          ? \`SIGNAL_\${String(signal ?? "UNKNOWN").replace(/[^A-Z0-9_]/gu, "_")}\`
+          : \`EXIT_\${code}\`;
+        const safeCode = errorCode ?? parserCode ?? exitCode;
+        writeSync(2, \`ORBIT parser child exited with \${safeCode}; stderrBytes=\${Buffer.byteLength(stderr)}.\\n\`);
         return reject(new Error(safeCode));
       }
       let value;
