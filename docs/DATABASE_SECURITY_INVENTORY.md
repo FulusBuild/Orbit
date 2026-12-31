@@ -1,6 +1,6 @@
 # ORBIT database security inventory
 
-<escape>**Status: Historical baseline, not the current branch inventory.**</escape> This report records the `product/core-experience-api-ai` inspection below. Do not use its table count or CI checkpoint as evidence for the active infrastructure branch. The current executable inventory is `db/tests/security_inventory.sql`; it classifies 15 tenant-owned tables plus the two global/system tables `ai_global_usage` and `deletion_ledger_checkpoint` (17 tables total) and verifies the worker-only checkpoint privileges. Regenerate this report after any schema change and before deployment.
+**Status: Historical baseline, not the current branch inventory.** This report records the `product/core-experience-api-ai` inspection below. Do not use its table count or CI checkpoint as evidence for the active infrastructure branch. The current executable inventory is `db/tests/security_inventory.sql`; it classifies 15 tenant-owned tables plus the two global/system tables `ai_global_usage` and `deletion_ledger_checkpoint` (17 tables total) and verifies the worker-only checkpoint privileges. Regenerate this report after any schema change and before deployment.
 
 **Branch inspected:** product/core-experience-api-ai  
 **Inspection baseline:** commit 95c566aa82ddba8f7eb3f3b73a197dae333676d5  
