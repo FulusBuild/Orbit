@@ -1170,10 +1170,27 @@ async function recoverStorageDeletionFences(): Promise<void> {
         [selectedId],
       );
       if (scheduled.rowCount !== 1) {
-        throw new Error("STORAGE_DELETION_FENCE_RETRY_SCHEDULE_FAILED");
+        // A second worker may have completed the same prefix purge after this
+        // worker rolled back but before its retry timestamp update acquired
+        // the row. Treat that receipt as a benign concurrent success.
+        const current = await client.query<{
+          status: string;
+          fence_verified: boolean;
+        }>(
+          "SELECT status, storage_fence_verified_at IS NOT NULL AS fence_verified " +
+          "FROM orbit.account_deletion_jobs WHERE id = $1::uuid",
+          [selectedId],
+        );
+        if (
+          current.rowCount === 1 &&
+          current.rows[0].status === "completed" &&
+          !current.rows[0].fence_verified
+        ) {
+          throw new Error("STORAGE_DELETION_FENCE_RETRY_SCHEDULE_FAILED");
+        }
       }
       skippedIds.push(selectedId);
-      failed = true;
+      if (scheduled.rowCount === 1) failed = true;
     } finally {
       client.release();
     }
