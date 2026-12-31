@@ -555,6 +555,61 @@ try {
   const secondMe = await apiRequest("/v1/me", { cookie: secondLogin.cookie });
   assert.equal(secondMe.status, 200, "Second user's session was not accepted.");
 
+  // Manual conflict records are owner-scoped and never merge or choose a winner.
+  const conflictMemoryContent = `ORBIT E2E competing fact ${id}: archived notes belong in yearly folders.`;
+  const conflictMemory = await apiRequest("/v1/memories", {
+    body: { content: conflictMemoryContent, category: "Decisions" },
+    cookie: newLogin.cookie,
+  });
+  assert.equal(conflictMemory.status, 201, "Could not create a second memory for manual conflict review.");
+  const conflictMemoryId = conflictMemory.json?.memory?.id;
+  assert.ok(typeof conflictMemoryId === "string", "Second conflict memory did not return an ID.");
+
+  const hostileConflictCreate = await apiRequest("/v1/memory-conflicts", {
+    body: { memoryIds: [conflictMemoryId, firstMemoryId], kind: "conflict" },
+    cookie: newLogin.cookie,
+    origin: "https://attacker.example",
+  });
+  assert.equal(hostileConflictCreate.status, 403, "A cross-origin request created a memory conflict.");
+
+  const createdConflict = await apiRequest("/v1/memory-conflicts", {
+    body: { memoryIds: [conflictMemoryId, firstMemoryId], kind: "conflict" },
+    cookie: newLogin.cookie,
+  });
+  assert.equal(createdConflict.status, 201, "The owner could not record a memory conflict.");
+  assert.equal(createdConflict.json?.conflict?.kind, "conflict", "The conflict kind was not preserved.");
+
+  const ownerConflictList = await apiRequest("/v1/memory-conflicts", { cookie: newLogin.cookie });
+  assert.equal(ownerConflictList.status, 200, "The owner could not view their unresolved conflicts.");
+  assert.ok(
+    ownerConflictList.json?.conflicts?.some((item) =>
+      item.memory_a_content && item.memory_b_content &&
+      [item.memory_a, item.memory_b].includes(firstMemoryId) &&
+      [item.memory_a, item.memory_b].includes(conflictMemoryId)
+    ),
+    "The owner could not see both memories in their manual conflict record.",
+  );
+
+  const crossUserConflictList = await apiRequest("/v1/memory-conflicts", { cookie: secondLogin.cookie });
+  assert.equal(crossUserConflictList.status, 200, "Second user's conflict list failed.");
+  assert.equal(crossUserConflictList.json?.conflicts?.length, 0, "A second user could see another user's conflict record.");
+
+  const reviewedConflict = await apiRequest("/v1/memory-conflicts/resolve", {
+    method: "POST",
+    body: { memoryIds: [firstMemoryId, conflictMemoryId] },
+    cookie: newLogin.cookie,
+  });
+  assert.equal(reviewedConflict.status, 200, "The owner could not mark a reviewed conflict.");
+  const conflictsAfterReview = await apiRequest("/v1/memory-conflicts", { cookie: newLogin.cookie });
+  assert.equal(
+    conflictsAfterReview.json?.conflicts?.some((item) =>
+      [item.memory_a, item.memory_b].includes(firstMemoryId) &&
+      [item.memory_a, item.memory_b].includes(conflictMemoryId)
+    ),
+    false,
+    "A reviewed conflict remained in the unresolved list.",
+  );
+
   const secondUserSearch = await apiRequest(
     `/v1/memories?q=${encodeURIComponent(updatedMemoryContent)}`,
     { cookie: secondLogin.cookie },
