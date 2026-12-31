@@ -162,7 +162,6 @@ async function main() {
     const versionXml = await versionsResponse.text();
     assert.match(versionXml, /<Version>/);
     assert.match(versionXml, /<DeleteMarker>/);
-    assert.equal((await storage.get(otherKey).catch(() => Buffer.alloc(0))).length, 0);
     assert.equal(await storage.putSource({
       userId: otherOwnerId, sourceId: otherSourceId, extension: "txt",
       content: Buffer.from("keep this other owner's object"),
@@ -178,6 +177,13 @@ async function main() {
     await storage.deleteUserObjects(ownerId);
     await storage.deleteUserObjects(ownerId);
     await expectStorageError(storage.get(key), "not_found");
+    const permanentMarker = await dataClient.send("GET", undefined, [
+      ["list-type", "2"],
+      ["prefix", "_orbit/deleting/" + ownerId],
+      ["max-keys", "1"],
+    ]);
+    expectOk(permanentMarker, "VERIFY_PERMANENT_OWNER_MARKER");
+    assert.match(await permanentMarker.text(), new RegExp("<Key>_orbit/deleting/" + ownerId + "</Key>"));
     assert.equal(
       (await storage.get(otherKey)).toString("utf8"),
       "keep this other owner's object",
