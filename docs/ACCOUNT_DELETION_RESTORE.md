@@ -6,7 +6,17 @@
 
 The repository includes `scripts/restore-reconcile.mjs`. It is deliberately a staging-only, fail-closed command; it does not start services, promote a deployment or configure cloud infrastructure. Terraform provisions a separate versioned staging restore bucket and a dedicated application-account restore role. The restore role has no access to the live private-data bucket. On the isolated restore bucket its policy permits only owner-prefix `DeleteObjectVersion`, marker-only `PutObject`, owner-prefix `ListBucketVersions`, and marker-prefix `ListBucket`; it does not grant `GetObject` or ordinary user-object writes. Its staging KMS policy is limited to `GenerateDataKey` and `DescribeKey` for deletion-marker creation. Separately, the same operator role can read ledger objects and decrypt with the ledger KMS key, but cannot write or delete ledger records. Review effective IAM permissions at deployment because other attached policies can expand the effective role.
 
-After restoring the database and private-object backup into isolated staging, keep the API, workers, schedules and hosted AI stopped. Before running the reconciler, provision two distinct restore-only PostgreSQL roles (one for the application data connection and one for pg-boss). Their names must begin with `orbit_restore_`; do not reuse `orbit_worker`, `orbit_queue`, API credentials, migration credentials or production credentials. Grant only the permissions required by the restore operations. Configure the PostgreSQL `cluster_name` setting on the staging database service to a unique value beginning with `orbit-staging-`; this server-side setting is not copied by a database snapshot. Set the expected values independently from the connection URLs:
+After restoring the database and private-object backup into isolated staging, keep the API, workers, schedules and hosted AI stopped. Provision the two restore-only PostgreSQL privilege identities in that isolated staging cluster:
+
+```sh
+psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f scripts/restore-runtime-grants.sql
+```
+
+The script creates `orbit_restore_worker` and `orbit_restore_queue` as NOLOGIN roles. It grants them inherited access to the existing `orbit_worker` and `orbit_queue` privilege groups, but explicitly prevents either restore identity from using `SET ROLE` to become the parent runtime role. This reuses the existing owner-scoped RLS policies and least-privilege SQL grants instead of inventing a weaker restore-only policy. **Run this script only on the isolated restore target.** Do not enable LOGIN for these roles on a live application cluster. Set unique passwords and LOGIN only after the staging database and network are isolated. Do not reuse `orbit_worker`, `orbit_queue`, API credentials or migration credentials for the restore connection.
+
+The restore worker group inherits the restricted SECURITY DEFINER auth cleanup function but still cannot directly delete `authn.user`; its application-row delete remains subject to the worker owner-context RLS policy. The restore queue group inherits the pg-boss runtime table grants needed to purge active and archived tasks.
+
+Configure the PostgreSQL `cluster_name` setting on the staging database service to a unique value beginning with `orbit-staging-`; this server-side setting is not copied by a database snapshot. Set the expected values independently from the connection URLs:
 
 - `ORBIT_RESTORE_TARGET=staging`
 - `ORBIT_RESTORE_FENCED=true` (an operator attestation only; it is not a technical traffic-fence check)

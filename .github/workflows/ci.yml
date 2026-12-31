@@ -143,6 +143,11 @@ jobs:
       - name: Grant least-privilege queue runtime access
         run: psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f scripts/queue-runtime-grants.sql
 
+      - name: Provision and verify staging-only restore runtime grants
+        run: |
+          psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f scripts/restore-runtime-grants.sql
+          psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f db/tests/restore-runtime-grants.sql
+
       - name: Verify database grants and role boundaries
         run: psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f db/tests/grants.sql
 
