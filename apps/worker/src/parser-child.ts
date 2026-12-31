@@ -1,5 +1,6 @@
 import { readFile } from "node:fs/promises";
 import mammoth from "mammoth";
+import { CanvasFactory } from "pdf-parse/worker";
 import { PDFParse } from "pdf-parse";
 
 const MAX_PARSED_CHARACTERS = 50_000;
@@ -198,7 +199,7 @@ async function parseDocument(filePath: string, extension: string): Promise<{ tex
       break;
     }
     case "pdf": {
-      const parser = new PDFParse({ data: new Uint8Array(buffer) });
+      const parser = new PDFParse({ data: new Uint8Array(buffer), CanvasFactory });
       try {
         const info = await parser.getInfo();
         pageCount = info.total;
