@@ -465,6 +465,50 @@ export default function HomePage() {
     }
   }
 
+  function toggleConflictSelection(id: string) {
+    setSelectedConflictIds((current) => current.includes(id)
+      ? current.filter((item) => item !== id)
+      : current.length < 2 ? [...current, id] : [current[1], id]);
+  }
+
+  async function createMemoryConflict(kind: "conflict" | "duplicate") {
+    if (selectedConflictIds.length !== 2) return;
+    try {
+      const response = await fetch(API_URL + "/v1/memory-conflicts", {
+        method: "POST",
+        credentials: "include",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ memoryIds: selectedConflictIds, kind }),
+      });
+      const result = await response.json() as { error?: string };
+      if (!response.ok) throw new Error(result.error ?? "Unable to record this memory relationship.");
+      setSelectedConflictIds([]);
+      setConflictRefreshKey((value) => value + 1);
+      setNotice(kind === "conflict"
+        ? "Conflict recorded. ORBIT will not choose which memory is correct."
+        : "Possible duplicate recorded. Both memories remain separate.");
+    } catch (error) {
+      setNotice(error instanceof Error ? error.message : "Unable to record this memory relationship.");
+    }
+  }
+
+  async function markConflictReviewed(conflict: MemoryConflict) {
+    try {
+      const response = await fetch(API_URL + "/v1/memory-conflicts/resolve", {
+        method: "POST",
+        credentials: "include",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ memoryIds: [conflict.memory_a, conflict.memory_b] }),
+      });
+      const result = await response.json() as { error?: string };
+      if (!response.ok) throw new Error(result.error ?? "Unable to mark this review complete.");
+      setConflictRefreshKey((value) => value + 1);
+      setNotice("Conflict review marked complete. Your memories were not merged or changed.");
+    } catch (error) {
+      setNotice(error instanceof Error ? error.message : "Unable to mark this review complete.");
+    }
+  }
+
   async function deleteImport(id: string) {
     if (!window.confirm("Delete this import and its source text? Memories supported only by this import will also be removed.")) return;
     try {
