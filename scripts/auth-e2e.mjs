@@ -606,7 +606,7 @@ async function cancelPendingExtractionRetry(attemptId) {
            AND data->>'attemptId' = ${sqlLiteral(attemptId)}
          ORDER BY createdon DESC`,
       );
-      jobIds = rows.split(/\\r?\\n/u).filter(Boolean).map((row) => {
+      jobIds = rows.split(/\r?\n/u).filter(Boolean).map((row) => {
         const [id, state] = row.split("|");
         return { id, state };
       });
@@ -1443,7 +1443,7 @@ try {
     const realParserMarker = `ORBIT E2E actual parser container success ${id}: preserve the selected family archive settings.`;
     const realParserUpload = await uploadFileRequest(
       "actual-parser-container.txt",
-      Buffer.from(realParserMarker + "\\n"),
+      Buffer.from(realParserMarker + "\n"),
       secondLogin.cookie,
       `orbit-real-parser-success-${id}`,
     );
@@ -1486,7 +1486,7 @@ try {
     const timeoutMarker = `ORBIT E2E real parser timeout ${id}: no extraction should run while the parser is frozen.`;
     const timeoutUpload = await uploadFileRequest(
       "actual-parser-timeout.txt",
-      Buffer.from(timeoutMarker + "\\n"),
+      Buffer.from(timeoutMarker + "\n"),
       secondLogin.cookie,
       `orbit-real-parser-timeout-${id}`,
     );
@@ -1532,7 +1532,7 @@ try {
     const unavailableMarker = `ORBIT E2E real parser unavailable ${id}: this source must remain unprocessed.`;
     const unavailableUpload = await uploadFileRequest(
       "actual-parser-unavailable.txt",
-      Buffer.from(unavailableMarker + "\\n"),
+      Buffer.from(unavailableMarker + "\n"),
       secondLogin.cookie,
       `orbit-real-parser-unavailable-${id}`,
     );
@@ -1573,7 +1573,7 @@ try {
     const recoveryMarker = `ORBIT E2E real parser recovered ${id}: restore the saved archive preference.`;
     const recoveryUpload = await uploadFileRequest(
       "actual-parser-recovery.txt",
-      Buffer.from(recoveryMarker + "\\n"),
+      Buffer.from(recoveryMarker + "\n"),
       secondLogin.cookie,
       `orbit-real-parser-recovery-${id}`,
     );
