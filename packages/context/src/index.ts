@@ -11,5 +11,5 @@ export type {
   PortableSourceInput,
   PortableRelationshipInput,
 } from "./portable-context.js";
-export { MEMORY_CATEGORIES } from "./categories.js";
+export { DEFAULT_MEMORY_CATEGORY, MEMORY_CATEGORIES } from "./categories.js";
 export type { MemoryCategory } from "./categories.js";
