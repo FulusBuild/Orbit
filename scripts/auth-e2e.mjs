@@ -2665,7 +2665,7 @@ try {
     await delay(100);
   }
   const accountDeletionQueueStates = runPsql(
-    `SELECT COALESCE(string_agg(state, ',' ORDER BY createdon), '')
+    `SELECT COALESCE(string_agg(state::text, ',' ORDER BY createdon), '')
      FROM pgboss.job
      WHERE name = 'orbit-delete-account'
        AND data->>'deletionId' = ${sqlLiteral(deletionJobId)}`,
