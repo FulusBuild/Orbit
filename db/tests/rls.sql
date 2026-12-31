@@ -181,19 +181,29 @@ BEGIN
   GET DIAGNOSTICS n = ROW_COUNT;
   ASSERT n = 1, 'worker could not claim a queued account deletion job';
 
+  -- Simulate a recovery worker taking over after the original lease expired.
   UPDATE orbit.account_deletion_jobs
-    SET status = 'completed', claim_token = NULL, updated_at = now()
+    SET claim_token = '40000000-0000-4000-8000-000000000002'::uuid,
+        updated_at = now()
     WHERE user_id = '00000000-0000-4000-8000-00000000000a'::uuid
       AND status = 'running'
-      AND claim_token = '40000000-0000-4000-8000-000000000002'::uuid;
+      AND claim_token = '40000000-0000-4000-8000-000000000001'::uuid;
   GET DIAGNOSTICS n = ROW_COUNT;
-  ASSERT n = 0, 'a stale account deletion execution overwrote a newer claim';
+  ASSERT n = 1, 'the recovery worker could not replace the expired account deletion claim';
 
   UPDATE orbit.account_deletion_jobs
     SET status = 'completed', claim_token = NULL, updated_at = now()
     WHERE user_id = '00000000-0000-4000-8000-00000000000a'::uuid
       AND status = 'running'
       AND claim_token = '40000000-0000-4000-8000-000000000001'::uuid;
+  GET DIAGNOSTICS n = ROW_COUNT;
+  ASSERT n = 0, 'the stale account deletion worker completed a job after losing its claim';
+
+  UPDATE orbit.account_deletion_jobs
+    SET status = 'completed', claim_token = NULL, updated_at = now()
+    WHERE user_id = '00000000-0000-4000-8000-00000000000a'::uuid
+      AND status = 'running'
+      AND claim_token = '40000000-0000-4000-8000-000000000002'::uuid;
   GET DIAGNOSTICS n = ROW_COUNT;
   ASSERT n = 1, 'the current account deletion execution could not complete its own claim';
 END $$;
