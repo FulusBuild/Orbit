@@ -10,10 +10,16 @@ const userA = "10000000-0000-4000-8000-000000000001";
 const userB = "10000000-0000-4000-8000-000000000002";
 const integrityKey = Buffer.from("test-only-integrity-secret-with-at-least-thirty-two-bytes", "utf8");
 
-function makeStore(options: { failNextEventPut?: boolean; failHeadCommitAfterIndex?: boolean } = {}) {
+function makeStore(options: {
+  failNextEventPut?: boolean;
+  failHeadCommitAfterIndex?: boolean;
+  conflictNextEventPut?: boolean;
+} = {}) {
   const objects = new Map<string, { body: Buffer; etag: string }>();
   let failNextEventPut = options.failNextEventPut ?? false;
   let eventPutFailed = false;
+  let conflictNextEventPut = options.conflictNextEventPut ?? false;
+  let eventPutConflictReturned = false;
   let headPutCount = 0;
   let headCommitFailed = false;
 
@@ -33,6 +39,10 @@ function makeStore(options: { failNextEventPut?: boolean; failHeadCommitAfterInd
     if (failNextEventPut && key.includes("/events/") && !eventPutFailed) {
       eventPutFailed = true;
       throw new Error("simulated connection loss while writing immutable event");
+    }
+    if (conflictNextEventPut && key.includes("/events/") && !eventPutConflictReturned) {
+      eventPutConflictReturned = true;
+      return new Response(null, { status: 409 });
     }
     if (key === "ledger/head.json") {
       headPutCount += 1;
@@ -141,6 +151,31 @@ test("deletion ledger recovers a pending append after the event write is interru
   const retry = await ledger.appendDeletionIntent(userA);
   assert.equal(retry.eventId, events[0].eventId);
   assert.equal(retry.digest, events[0].digest);
+});
+
+test("deletion ledger retries an immutable create after a transient S3 conflict", async () => {
+  const store = makeStore({ conflictNextEventPut: true });
+  const ledger = createLedger(store.fetchImpl);
+
+  const event = await ledger.appendDeletionIntent(userA);
+
+  assert.equal(event.sequence, 1);
+  assert.equal((await ledger.listDeletionIntents()).length, 1);
+});
+
+test("deletion ledger makes same-owner concurrent appends idempotent", async () => {
+  const store = makeStore();
+  const ledger = createLedger(store.fetchImpl);
+
+  const [first, retry] = await Promise.all([
+    ledger.appendDeletionIntent(userA),
+    ledger.appendDeletionIntent(userA),
+  ]);
+
+  assert.equal(first.eventId, retry.eventId);
+  assert.equal(first.digest, retry.digest);
+  assert.equal(first.sequence, retry.sequence);
+  assert.equal((await ledger.listDeletionIntents()).length, 1);
 });
 
 test("deletion ledger serializes concurrent appends without losing either intent", async () => {

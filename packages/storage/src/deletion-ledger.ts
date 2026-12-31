@@ -235,12 +235,27 @@ export class S3DeletionLedger {
   }
 
   private async ensureImmutableObject(key: string, value: unknown): Promise<void> {
-    const etag = await this.putJson(key, value, { ifNoneMatch: "*" });
-    if (etag) return;
-    const existing = await this.readJson<unknown>(key);
-    if (!existing || !jsonBytes(existing.value).equals(jsonBytes(value))) {
-      throw new StorageError("io_error");
+    // Conditional creates may return 409 while another request is still
+    // publishing the same immutable value. A following GET can briefly miss
+    // that winner on S3-compatible stores. Retry the read/create pair rather
+    // than treating that short visibility window as a permanent ledger fault.
+    for (let attempt = 0; attempt < 8; attempt += 1) {
+      const etag = await this.putJson(key, value, { ifNoneMatch: "*" });
+      if (etag) return;
+
+      const existing = await this.readJson<unknown>(key);
+      if (existing) {
+        if (!jsonBytes(existing.value).equals(jsonBytes(value))) {
+          throw new StorageError("io_error");
+        }
+        return;
+      }
+
+      if (attempt < 7) {
+        await new Promise((resolve) => setTimeout(resolve, 25 * (attempt + 1)));
+      }
     }
+    throw new StorageError("io_error");
   }
 
   private async commitPending(head: StoredJson<LedgerHead>): Promise<boolean> {
