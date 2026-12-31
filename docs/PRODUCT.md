@@ -74,7 +74,7 @@ A memory is a concise piece of information the user may want to find or reuse la
 
 V1 supports pasted text, TXT, Markdown, text-based PDF, DOCX and JSON conversation exports. ZIP is not supported.
 
-Imports run in the background and show understandable states: Uploaded, Processing, Ready for review, Partially completed or Failed.
+Imports run in the background and show the implemented V1 states: Uploaded, Processing, Ready for review or Failed. Partial completion is reserved in the database model but is not emitted by the current worker pipeline.
 
 Automated candidate extraction uses a hosted AI API through an ORBIT-owned provider adapter. The API key remains server-side. Provider selection must not leak into the user experience or core product logic.
 
