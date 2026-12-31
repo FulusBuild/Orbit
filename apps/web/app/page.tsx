@@ -76,6 +76,7 @@ export default function HomePage() {
   const [conflicts, setConflicts] = useState<MemoryConflict[]>([]);
   const [conflictRefreshKey, setConflictRefreshKey] = useState(0);
   const [selectedConflictIds, setSelectedConflictIds] = useState<string[]>([]);
+  const [conflictSelectionMode, setConflictSelectionMode] = useState(false);
   const [exportFormat, setExportFormat] = useState<ExportFormat>("markdown");
   const [exportBusy, setExportBusy] = useState(false);
   const [activeExportId, setActiveExportId] = useState<string | null>(null);
@@ -483,6 +484,7 @@ export default function HomePage() {
       const result = await response.json() as { error?: string };
       if (!response.ok) throw new Error(result.error ?? "Unable to record this memory relationship.");
       setSelectedConflictIds([]);
+      setConflictSelectionMode(false);
       setConflictRefreshKey((value) => value + 1);
       setNotice(kind === "conflict"
         ? "Conflict recorded. ORBIT will not choose which memory is correct."
@@ -765,22 +767,30 @@ export default function HomePage() {
             </div>
           </div>}
           {memories.filter((item) => item.status === "candidate" || item.status === "confirmed").length > 1 && <div className="conflict-select-toolbar">
-            <div>
-              <strong>{selectedConflictIds.length} of 2</strong><span> memories selected for comparison</span>
-              <small>Select two memories to record a possible conflict or duplicate. ORBIT will not choose a winner or merge them.</small>
-            </div>
-            <div className="memory-actions">
-              <button className="quiet-action" disabled={selectedConflictIds.length === 0} onClick={() => setSelectedConflictIds([])}>Clear</button>
-              <button disabled={selectedConflictIds.length !== 2} onClick={() => void createMemoryConflict("conflict")}>Mark conflicting</button>
-              <button className="quiet-action" disabled={selectedConflictIds.length !== 2} onClick={() => void createMemoryConflict("duplicate")}>Mark possible duplicate</button>
-            </div>
+            {!conflictSelectionMode ? <>
+              <div>
+                <strong>Compare two memories</strong>
+                <small>Record a possible conflict or duplicate. ORBIT will not choose a winner or merge them.</small>
+              </div>
+              <button className="secondary-button" onClick={() => { setSelectedConflictIds([]); setConflictSelectionMode(true); }}>Compare memories</button>
+            </> : <>
+              <div>
+                <strong>{selectedConflictIds.length} of 2</strong><span> memories selected</span>
+                <small>Choose two memories from the list below.</small>
+              </div>
+              <div className="memory-actions">
+                <button className="quiet-action" onClick={() => { setSelectedConflictIds([]); setConflictSelectionMode(false); }}>Cancel</button>
+                <button disabled={selectedConflictIds.length !== 2} onClick={() => void createMemoryConflict("conflict")}>Mark conflicting</button>
+                <button className="quiet-action" disabled={selectedConflictIds.length !== 2} onClick={() => void createMemoryConflict("duplicate")}>Mark possible duplicate</button>
+              </div>
+            </>}
           </div>}
           {activeExportStatus && <div className="import-status" role="status">
             <strong>{activeExportStatus === "completed" ? "Export ready" : activeExportStatus === "failed" ? "Export needs attention" : "Preparing your export"}</strong>
             <span>{activeExportStatus === "completed" ? "Your confirmed memories are ready." : activeExportStatus === "failed" ? "This export could not be prepared. You can try again." : "You can continue using ORBIT while it is prepared."}</span>
             {activeExportStatus === "completed" && activeExportId && <button className="primary-button" onClick={() => void downloadExport(activeExportId, activeExportFormat)}>Download export</button>}
           </div>}
-          {loadingMemories ? <p className="empty-state">Loading your memories...</p> : memories.length > 0 ? <MemoryList memories={memories} onEdit={(memory) => { setEditingId(memory.id); setEditingContent(memory.content); }} onUpdate={updateMemory} onDelete={removeMemory} onCancelEdit={() => setEditingId(null)} editingId={editingId} editingContent={editingContent} setEditingContent={setEditingContent} selectable selectedIds={selectedMemoryIds} onToggleSelection={toggleMemorySelection} reviewSelectable selectedReviewIds={selectedCandidateIds} onToggleReviewSelection={toggleCandidateSelection} conflictSelectable selectedConflictIds={selectedConflictIds} onToggleConflictSelection={toggleConflictSelection} onViewSource={viewSource}/> : <p className="empty-state">Nothing here yet. Add your first memory or bring in some information.</p>}
+          {loadingMemories ? <p className="empty-state">Loading your memories...</p> : memories.length > 0 ? <MemoryList memories={memories} onEdit={(memory) => { setEditingId(memory.id); setEditingContent(memory.content); }} onUpdate={updateMemory} onDelete={removeMemory} onCancelEdit={() => setEditingId(null)} editingId={editingId} editingContent={editingContent} setEditingContent={setEditingContent} selectable selectedIds={selectedMemoryIds} onToggleSelection={toggleMemorySelection} reviewSelectable selectedReviewIds={selectedCandidateIds} onToggleReviewSelection={toggleCandidateSelection} conflictSelectable={conflictSelectionMode} selectedConflictIds={selectedConflictIds} onToggleConflictSelection={toggleConflictSelection} onViewSource={viewSource}/> : <p className="empty-state">Nothing here yet. Add your first memory or bring in some information.</p>}
           {conflicts.length > 0 && <section className="conflict-review-panel">
             <div className="section-heading"><div><p className="eyebrow">YOUR REVIEW</p><h2>Memories to compare</h2></div></div>
             <p>These pairs were linked by you. ORBIT will not decide which fact is correct or combine the memories.</p>
