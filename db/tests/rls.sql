@@ -58,6 +58,11 @@ BEGIN
   ASSERT n = 0, 'cross-user AI usage read';
   SELECT count(*) INTO n FROM orbit.file_purges;
   ASSERT n = 0, 'cross-user file purge read';
+  SELECT count(id) INTO n FROM orbit.account_deletion_jobs;
+  ASSERT n = 0, 'cross-user account deletion job read';
+  UPDATE orbit.account_deletion_jobs SET status = 'queued';
+  GET DIAGNOSTICS n = ROW_COUNT;
+  ASSERT n = 0, 'cross-user account deletion job update';
 
   UPDATE orbit.memories SET content = 'tampered';
   GET DIAGNOSTICS n = ROW_COUNT;
@@ -92,12 +97,36 @@ BEGIN
   ASSERT n = 0, 'consent read without context';
   SELECT count(*) INTO n FROM orbit.processing_attempts;
   ASSERT n = 0, 'processing attempt read without context';
+  SELECT count(id) INTO n FROM orbit.account_deletion_jobs;
+  ASSERT n = 0, 'account deletion job read without context';
   BEGIN
     INSERT INTO orbit.users(id) VALUES ('00000000-0000-4000-8000-00000000000c');
     RAISE EXCEPTION 'user write without context unexpectedly succeeded';
   EXCEPTION WHEN insufficient_privilege THEN NULL;
   END;
 END $$;
+
+-- The API can read only the current user's active deletion lifecycle row.
+RESET ROLE;
+SET ROLE orbit_api;
+SELECT set_config('orbit.user_id','00000000-0000-4000-8000-00000000000a',true);
+DO $
+DECLARE n integer; job_status text;
+BEGIN
+  SELECT count(id) INTO n FROM orbit.account_deletion_jobs;
+  ASSERT n = 1, 'owner cannot read their own account deletion lifecycle row';
+
+  UPDATE orbit.account_deletion_jobs
+    SET status = 'queued'
+    WHERE user_id = orbit.current_user_id() AND status = 'pending_auth_delete';
+  GET DIAGNOSTICS n = ROW_COUNT;
+  ASSERT n = 1, 'owner cannot advance their own pending account deletion row';
+
+  SELECT status INTO job_status
+  FROM orbit.account_deletion_jobs
+  WHERE user_id = orbit.current_user_id();
+  ASSERT job_status = 'queued', 'owner cannot read the queued state of their own deletion row';
+END $;
 
 -- A rejection persists as a decision and suppresses exact re-extraction.
 SELECT set_config('orbit.user_id','00000000-0000-4000-8000-00000000000a',true);
