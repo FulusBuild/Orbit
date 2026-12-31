@@ -162,3 +162,29 @@ test("account deletion fences future local writes and removes orphaned files", a
     await rm(root, { recursive: true, force: true });
   }
 });
+
+test("local storage retries identical object bytes but never overwrites conflicting content", async () => {
+  const root = await mkdtemp(join(tmpdir(), "orbit-storage-create-only-"));
+  const storage = createLocalFileStorage(root);
+  const userId = "10000000-0000-4000-8000-000000000121";
+  const sourceId = "30000000-0000-4000-8000-000000000121";
+  const key = userId + "/" + sourceId + ".txt";
+  const original = Buffer.from("first committed source bytes");
+  try {
+    assert.equal(await storage.putSource({
+      userId, sourceId, extension: "txt", content: original,
+    }), key);
+    assert.equal(await storage.putSource({
+      userId, sourceId, extension: "txt", content: original,
+    }), key);
+    await assert.rejects(
+      storage.putSource({
+        userId, sourceId, extension: "txt", content: Buffer.from("different retry payload"),
+      }),
+      (error: unknown) => error instanceof StorageError && error.code === "io_error",
+    );
+    assert.deepEqual(await storage.get(key), original);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});

@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { mkdir, readFile, readdir, rename, rm, writeFile } from "node:fs/promises";
+import { link, mkdir, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import { dirname, isAbsolute, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { createS3FileStorage, type S3FileStorageOptions } from "./s3.js";
@@ -68,7 +68,22 @@ export function createLocalFileStorage(rootDirectory?: string): PrivateFileStora
   }
 
   async function publishFile(temporary: string, destination: string, userId: string): Promise<void> {
-    await rename(temporary, destination);
+    try {
+      // link() publishes atomically without replacing an existing destination.
+      // This matches S3 If-None-Match: * semantics for retries and key collisions.
+      await link(temporary, destination);
+    } catch (error) {
+      if (!error || typeof error !== "object" || !("code" in error) || error.code !== "EEXIST") {
+        throw error;
+      }
+      const [existing, incoming] = await Promise.all([
+        readFile(destination),
+        readFile(temporary),
+      ]);
+      if (!existing.equals(incoming)) throw new StorageError("io_error");
+    }
+    await rm(temporary, { force: true });
+
     // A deletion can race an upload that started before the marker was written.
     // The post-publish check closes that race; account deletion also performs a
     // prefix-wide purge after fencing writes.
