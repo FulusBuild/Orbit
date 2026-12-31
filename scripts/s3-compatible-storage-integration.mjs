@@ -332,7 +332,7 @@ async function main() {
     expectOk(await ledgerClient.send("PUT", eventKey, [], originalBytes, {
       "content-type": "application/json",
     }), "RESTORE_EVENT_AFTER_TAMPER_TEST");
-    assert.equal((await ledger.listDeletionIntents()).length, 2);
+    assert.equal((await ledger.listDeletionIntents()).length, 4);
 
     process.stdout.write(JSON.stringify({
       ok: true,

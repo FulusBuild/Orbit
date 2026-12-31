@@ -112,9 +112,9 @@ ORBIT_TEST_S3_ACCESS_KEY_ID=orbit-local-access
 ORBIT_TEST_S3_SECRET_ACCESS_KEY=orbit-local-secret
 ```
 
-Then run `npm run test:storage:s3`. The test creates uniquely named, versioned temporary buckets, exercises the actual SigV4 S3 adapter and deletion ledger against SeaweedFS, and removes the temporary buckets. It refuses non-loopback endpoints. The service is optional and does not replace the filesystem default.
+Then run `npm run test:storage:s3`. The test creates uniquely named, versioned temporary buckets on the two separate services and sends real SigV4 requests through ORBIT's adapters. It verifies version and delete-marker purge, owner fences, append-only ledger integrity, and replays the ledger through the production restore orchestration core. It injects a partial queue-purge failure, checks the failed manifest, retries, and verifies unrelated-owner data survives. Cleanup removes every object version and delete marker before deleting both buckets. The test refuses non-loopback endpoints.
 
-**Restore is not yet locally executable end-to-end.** `scripts/restore-reconcile.mjs` currently requires S3 storage and an S3 deletion ledger. Do not claim that a filesystem purge test is equivalent to replaying an independent deletion ledger. The remaining restore step is to make the restore reconciler testable against the same local S3-compatible service and an isolated local ledger bucket, with staging database identities, failure injection and safe retries.
+**Local restore rehearsal boundary:** the data objects and signed deletion ledger use separate locally persisted SeaweedFS processes/volumes. The restore orchestration is the same core used by `scripts/restore-reconcile.mjs`, but its database and queue callbacks are in-memory test doubles. This verifies sequencing, fail-closed ledger handling, manifest integrity and retry behavior; it does not verify PostgreSQL RLS, pg-boss permissions, restore-only database roles or production staging identity configuration. A real local PostgreSQL restore drill remains outstanding.
 
 No paid AWS service is needed for the development work described here. AWS-specific release gates remain separate and can wait until funding is available.
 
