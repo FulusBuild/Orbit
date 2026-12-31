@@ -1,7 +1,7 @@
 import { config as loadDotEnv } from "dotenv";
 import { mkdir, rename, writeFile } from "node:fs/promises";
 import { dirname, resolve } from "node:path";
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { Pool } from "pg";
 import { createPrivateFileStorage, S3DeletionLedger } from "@orbit/storage";
 
@@ -26,11 +26,12 @@ function lastCheckpoint(events) {
     : { sequence: 0, digest: "0".repeat(64) };
 }
 
+function digestManifest(manifest) {
+  const { resultDigest: _resultDigest, ...payload } = manifest;
+  return createHash("sha256").update(JSON.stringify(payload), "utf8").digest("hex");
+}
+
 async function writeManifest(path, manifest) {
-  if (!path) {
-    process.stdout.write(JSON.stringify(manifest) + "\n");
-    return;
-  }
   const destination = resolve(path);
   await mkdir(dirname(destination), { recursive: true, mode: 0o700 });
   const temporary = destination + "." + randomUUID() + ".tmp";
@@ -143,6 +144,7 @@ async function main() {
     throw new Error("RESTORE_DATA_AND_LEDGER_BUCKETS_MUST_BE_DISTINCT");
   }
 
+  const manifestPath = required("ORBIT_RESTORE_MANIFEST_PATH");
   const workerPool = new Pool({ connectionString: required("WORKER_DATABASE_URL"), max: 2 });
   const queuePool = new Pool({ connectionString: required("QUEUE_DATABASE_URL"), max: 1 });
 
@@ -174,6 +176,7 @@ async function main() {
     deletedUserCount: 0,
     queueJobsPurged: 0,
     failureCount: 0,
+    resultDigest: null,
   };
 
   const processed = new Set();
@@ -208,13 +211,15 @@ async function main() {
     if (!stable) throw new Error("RESTORE_LEDGER_HEAD_DID_NOT_STABILIZE");
     manifest.status = "reconciled";
     manifest.completedAt = new Date().toISOString();
-    await writeManifest(process.env.ORBIT_RESTORE_MANIFEST_PATH, manifest);
+    manifest.resultDigest = digestManifest(manifest);
+    await writeManifest(manifestPath, manifest);
     process.stdout.write("ORBIT restore reconciliation complete. Keep traffic fenced until operator verification and promotion.\n");
   } catch (error) {
     manifest.status = "failed";
     manifest.failureCount += 1;
     manifest.completedAt = new Date().toISOString();
-    await writeManifest(process.env.ORBIT_RESTORE_MANIFEST_PATH, manifest).catch(() => undefined);
+    manifest.resultDigest = digestManifest(manifest);
+    await writeManifest(manifestPath, manifest).catch(() => undefined);
     throw error;
   } finally {
     await queuePool.end().catch(() => undefined);
