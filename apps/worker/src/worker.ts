@@ -1183,7 +1183,22 @@ async function recoverQueuedAttempts(): Promise<void> {
          RETURNING id`,
         [attempt.id, attempt.status, observedUpdatedAt, attempt.claim_token ?? null],
       );
-      return result.rowCount === 1;
+      if (result.rowCount !== 1) return false;
+
+      // If a process died after reserving provider usage, preserve that cost and
+      // request estimate but close the orphaned reservation before creating the
+      // next reservation. The request may already have reached the provider.
+      if (attempt.status === 'running') {
+        await db.query(
+          `UPDATE orbit.ai_usage
+           SET outcome = 'failed'
+           WHERE processing_attempt_id = $1::uuid
+             AND user_id = orbit.current_user_id()
+             AND outcome = 'reserved'`,
+          [attempt.id],
+        );
+      }
+      return true;
     }, { ensureOwner: false });
 
     if (canRequeue) {

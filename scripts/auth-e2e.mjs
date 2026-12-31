@@ -2170,6 +2170,132 @@ try {
   ));
   assert.equal(retriedCandidateCount, 1, "The provider retry did not persist exactly one candidate.");
 
+  // A hard worker-process death while the provider request is outstanding
+  // must leave a durable stale claim. Startup recovery requeues the same
+  // attempt with a fresh claim token and closes the abandoned usage reservation.
+  assert.equal(workerPaused, false, "The primary worker must be running before crash-recovery E2E.");
+  const crashMarker = `ORBIT E2E worker crash recovery ${id}: restore the approved archive preference.`;
+  const crashImport = await apiRequest("/v1/imports/text", {
+    body: { title: "Worker crash recovery", text: crashMarker, confirmAiProcessing: true },
+    cookie: secondLogin.cookie,
+    headers: { "Idempotency-Key": `orbit-worker-crash-recovery-${id}` },
+  });
+  assert.equal(crashImport.status, 202, "Could not create the worker-crash recovery import.");
+  const crashImportId = crashImport.json?.import?.id;
+  assert.ok(typeof crashImportId === "string", "Worker-crash import returned no ID.");
+  const crashAttemptId = runPsql(
+    `SELECT id FROM orbit.processing_attempts WHERE import_id = ${sqlLiteral(crashImportId)} LIMIT 1`,
+  );
+  assert.ok(crashAttemptId, "Worker-crash import did not create a processing attempt.");
+
+  const firstCrashProviderRequest = await aiProvider.waitForPassage(crashMarker);
+  const firstCrashState = runPsql(
+    `SELECT status || ':' || attempt_count::text || ':' || coalesce(claim_token::text, '')
+     FROM orbit.processing_attempts WHERE id = ${sqlLiteral(crashAttemptId)}`,
+  );
+  assert.match(firstCrashState, /^running:1:[0-9a-f-]{36}$/u, "The original worker did not claim the crash-recovery attempt.");
+  const firstCrashClaimToken = firstCrashState.slice("running:1:".length);
+  const firstCrashUsageState = runPsql(
+    `SELECT string_agg(outcome, ',' ORDER BY created_at)
+     FROM orbit.ai_usage WHERE processing_attempt_id = ${sqlLiteral(crashAttemptId)}`,
+  );
+  assert.equal(firstCrashUsageState, "reserved", "The original worker did not persist its provider usage reservation.");
+
+  const staleCrashClaim = runPsql(
+    `UPDATE orbit.processing_attempts
+     SET updated_at = now() - interval '16 minutes'
+     WHERE id = ${sqlLiteral(crashAttemptId)} AND status = 'running' AND claim_token = ${sqlLiteral(firstCrashClaimToken)}::uuid`,
+  );
+  assert.match(staleCrashClaim, /^UPDATE 1$/u, "Could not prepare the outstanding worker claim for crash recovery.");
+
+  const crashedWorker = worker;
+  crashedWorker.kill("SIGKILL");
+  await new Promise((resolve, reject) => {
+    if (crashedWorker.exitCode !== null || crashedWorker.signalCode !== null) {
+      resolve();
+      return;
+    }
+    const timeout = setTimeout(() => reject(new Error("The killed extraction worker did not exit.")), 10_000);
+    crashedWorker.once("close", () => {
+      clearTimeout(timeout);
+      resolve();
+    });
+  });
+  assert.equal(crashedWorker.signalCode, "SIGKILL", "The extraction worker was not terminated by SIGKILL.");
+  worker = null;
+  workerOutput = "";
+  await aiProvider.waitForAbort(firstCrashProviderRequest.request);
+  const abandonedReservation = runPsql(
+    `SELECT string_agg(outcome, ',' ORDER BY created_at)
+     FROM orbit.ai_usage WHERE processing_attempt_id = ${sqlLiteral(crashAttemptId)}`,
+  );
+  assert.equal(abandonedReservation, "reserved", "A hard-killed worker unexpectedly finalized its in-flight usage reservation.");
+
+  worker = spawn(process.execPath, ["apps/worker/dist/worker.js"], {
+    cwd: process.cwd(),
+    env: {
+      ...process.env,
+      NODE_ENV: "test",
+      ORBIT_STORAGE_DIR: storageRoot,
+      ...aiProviderEnv,
+      ...parserSandboxEnv,
+    },
+    stdio: ["ignore", "pipe", "pipe"],
+  });
+  worker.stdout.setEncoding("utf8").on("data", (chunk) => { workerOutput += chunk; });
+  worker.stderr.setEncoding("utf8").on("data", (chunk) => { workerOutput += chunk; });
+  await waitForWorker(worker, () => workerOutput);
+
+  const recoveredCrashProviderRequest = await aiProvider.waitForPassage(
+    crashMarker,
+    firstCrashProviderRequest.index + 1,
+    30_000,
+  );
+  const recoveredCrashState = runPsql(
+    `SELECT status || ':' || attempt_count::text || ':' || coalesce(claim_token::text, '')
+     FROM orbit.processing_attempts WHERE id = ${sqlLiteral(crashAttemptId)}`,
+  );
+  assert.match(recoveredCrashState, /^running:2:[0-9a-f-]{36}$/u, "Startup recovery did not reclaim the crashed attempt with a fresh claim token.");
+  const recoveredCrashClaimToken = recoveredCrashState.slice("running:2:".length);
+  assert.notEqual(
+    recoveredCrashClaimToken,
+    firstCrashClaimToken,
+    "The replacement worker reused the claim token from the killed worker.",
+  );
+  const closedCrashReservation = runPsql(
+    `SELECT string_agg(outcome, ',' ORDER BY created_at)
+     FROM orbit.ai_usage WHERE processing_attempt_id = ${sqlLiteral(crashAttemptId)}`,
+  );
+  assert.equal(closedCrashReservation, "failed,reserved", "Recovery did not close the orphaned reservation before reserving the retry.");
+
+  const recoveredCrashCandidate = `ORBIT E2E crash-recovered candidate ${id}: retain the approved archive preference.`;
+  aiProvider.respond(recoveredCrashProviderRequest.request, recoveredCrashCandidate);
+  const crashRecoveryDeadline = Date.now() + 20_000;
+  let completedCrashState = "";
+  while (Date.now() < crashRecoveryDeadline) {
+    completedCrashState = runPsql(
+      `SELECT status || ':' || attempt_count::text || ':' || coalesce(claim_token::text, '')
+       FROM orbit.processing_attempts WHERE id = ${sqlLiteral(crashAttemptId)}`,
+    );
+    if (completedCrashState === "completed:2:") break;
+    await delay(100);
+  }
+  assert.equal(completedCrashState, "completed:2:", "The replacement worker did not finish the recovered provider request.");
+  const finalCrashUsageState = runPsql(
+    `SELECT count(*) FILTER (WHERE outcome = 'failed')::text || ':' ||
+            count(*) FILTER (WHERE outcome = 'succeeded')::text || ':' ||
+            count(*) FILTER (WHERE outcome = 'reserved')::text
+     FROM orbit.ai_usage WHERE processing_attempt_id = ${sqlLiteral(crashAttemptId)}`,
+  );
+  assert.equal(finalCrashUsageState, "1:1:0", "The worker crash left usage reserved or lost the successful retry accounting.");
+  const recoveredCrashCandidateCount = Number(runPsql(
+    `SELECT count(*) FROM orbit.memories
+     WHERE user_id = ${sqlLiteral(secondMe.json.user.id)}::uuid
+       AND content = ${sqlLiteral(recoveredCrashCandidate)}
+       AND status = 'candidate'`,
+  ));
+  assert.equal(recoveredCrashCandidateCount, 1, "The recovered attempt did not persist exactly one candidate.");
+
   // Duplicate queue deliveries for an already-claimed attempt must not
   // create a second provider request or duplicate a candidate.
   const duplicateMarker = `ORBIT E2E duplicate queue delivery ${id}: retain the approved archive settings.`;
