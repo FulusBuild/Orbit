@@ -98,3 +98,66 @@ test("removes a temporary source file when publishing to storage fails", async (
     await rm(root, { recursive: true, force: true });
   }
 });
+
+test("account deletion fences future local writes and removes orphaned files", async () => {
+  const root = await mkdtemp(join(tmpdir(), "orbit-storage-account-delete-"));
+  const storage = createLocalFileStorage(root);
+  const userId = "10000000-0000-4000-8000-000000000099";
+  const sourceId = "30000000-0000-4000-8000-000000000099";
+  const exportId = "20000000-0000-4000-8000-000000000099";
+  const orphanId = "40000000-0000-4000-8000-000000000099";
+  try {
+    const sourceKey = await storage.putSource({
+      userId,
+      sourceId,
+      extension: "txt",
+      content: Buffer.from("source bytes"),
+    });
+    const exportKey = await storage.put({
+      userId,
+      exportId,
+      format: "json",
+      content: "{}",
+    });
+    // Simulate a file published before a DB insert failed.
+    const orphanKey = `${userId}/${orphanId}.pdf`;
+    await mkdir(join(root, userId), { recursive: true });
+    await writeFile(join(root, orphanKey), "orphan bytes");
+
+    await storage.markUserDeleting(userId);
+    await storage.markUserDeleting(userId);
+    await assert.rejects(
+      storage.putSource({
+        userId,
+        sourceId: "30000000-0000-4000-8000-000000000100",
+        extension: "txt",
+        content: Buffer.from("late source"),
+      }),
+      (error: unknown) => error instanceof StorageError && error.code === "io_error",
+    );
+    await assert.rejects(
+      storage.put({
+        userId,
+        exportId: "20000000-0000-4000-8000-000000000100",
+        format: "json",
+        content: "{}",
+      }),
+      (error: unknown) => error instanceof StorageError && error.code === "io_error",
+    );
+
+    await storage.deleteUserObjects(userId);
+    await storage.deleteUserObjects(userId);
+    for (const key of [sourceKey, exportKey, orphanKey]) {
+      await assert.rejects(
+        storage.get(key),
+        (error: unknown) => error instanceof StorageError && error.code === "not_found",
+      );
+    }
+    await assert.rejects(
+      storage.deleteUserObjects("10000000-0000-4000-8000-000000000098"),
+      (error: unknown) => error instanceof StorageError && error.code === "io_error",
+    );
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
