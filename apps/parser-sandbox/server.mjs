@@ -146,8 +146,12 @@ async function runParser(sourcePath, extension, response) {
       }
       stdout += chunk;
     });
-    child.once("error", () => {
+    child.once("error", (error) => {
       cleanup();
+      const code = error && typeof error.code === "string" && /^[A-Z0-9_]+$/u.test(error.code)
+        ? error.code
+        : "SPAWN_ERROR";
+      process.stderr.write(`ORBIT parser spawn failed with ${code}.\\n`);
       reject(new Error("PARSER_PROCESS_FAILED"));
     });
     child.once("close", (code) => {
