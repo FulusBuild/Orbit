@@ -221,12 +221,16 @@ BEGIN
 END $tombstone_assert$;
 -- The entire test runs inside ROLLBACK; do not delete the root row as orbit_api.
 
--- Account deletion must cascade its tombstones instead of trying to insert
--- new tombstones after the owning user row has already been removed.
+-- Account deletion must not recreate tombstones during the FK cascade,
+-- even if the caller has not set the optional transaction-local flag.
 RESET ROLE;
 SET ROLE orbit_worker;
 SELECT set_config('orbit.user_id','00000000-0000-4000-8000-00000000000a',true);
-SELECT set_config('orbit.account_deleting','true',true);
+-- Account deletion must not recreate tombstones even if the caller's
+-- transaction-local flag is absent. Exercise the FK cascade with a live memory.
+INSERT INTO orbit.memories(user_id,content,origin,status,dedupe_key)
+  VALUES (orbit.current_user_id(),'account cascade fixture','stated','candidate',decode('03','hex'));
+SELECT set_config('orbit.account_deleting','',true);
 DO $trigger_assert$
 DECLARE n integer;
 BEGIN
