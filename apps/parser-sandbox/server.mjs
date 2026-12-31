@@ -38,6 +38,28 @@ function send(response, status, payload) {
   response.end(body);
 }
 
+function isBase64String(value) {
+  if (value.length === 0 || value.length % 4 !== 0) return false;
+
+  const padding = value.endsWith("==") ? 2 : value.endsWith("=") ? 1 : 0;
+  const dataLength = value.length - padding;
+  for (let index = 0; index < dataLength; index += 1) {
+    const code = value.charCodeAt(index);
+    const isLetter = (code >= 65 && code <= 90) || (code >= 97 && code <= 122);
+    const isDigit = code >= 48 && code <= 57;
+    if (!isLetter && !isDigit && code !== 43 && code !== 47) return false;
+  }
+  for (let index = dataLength; index < value.length; index += 1) {
+    if (value.charCodeAt(index) !== 61) return false;
+  }
+  return true;
+}
+
+function decodedBase64Length(value) {
+  const padding = value.endsWith("==") ? 2 : value.endsWith("=") ? 1 : 0;
+  return (value.length / 4) * 3 - padding;
+}
+
 function authorized(request) {
   const header = request.headers.authorization ?? "";
   const prefix = "Bearer ";
@@ -242,13 +264,18 @@ const server = createServer(async (request, response) => {
       send(response, 415, { error: "UNSUPPORTED_FILE_TYPE" });
       return;
     }
-    if (!/^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/u.test(body.fileBase64)) {
+    if (!isBase64String(body.fileBase64)) {
       send(response, 400, { error: "PARSER_REQUEST_INVALID" });
       return;
     }
-    const buffer = Buffer.from(body.fileBase64, "base64");
-    if (buffer.length > MAX_FILE_BYTES || buffer.toString("base64") !== body.fileBase64) {
+    const decodedLength = decodedBase64Length(body.fileBase64);
+    if (decodedLength > MAX_FILE_BYTES) {
       send(response, 413, { error: "SOURCE_FILE_TOO_LARGE" });
+      return;
+    }
+    const buffer = Buffer.from(body.fileBase64, "base64");
+    if (buffer.length !== decodedLength || buffer.toString("base64") !== body.fileBase64) {
+      send(response, 400, { error: "PARSER_REQUEST_INVALID" });
       return;
     }
     if (buffer.length === 0) {
