@@ -307,32 +307,51 @@ assert.equal(pidPressure.blockedByLimit, true, "PID pressure did not fail closed
 assert.ok(pidPressure.spawnedChildren > 0 && pidPressure.spawnedChildren < 64, "PID pressure probe did not reach its process limit.");
 assert.ok(pidPressure.current < Number(pidPressure.max), "PID pressure probe did not release child processes.");
 
-const memoryContainerName = "orbit-parser-memory-pressure";
-const memoryPressureProbe = `const retained = [];
+const memoryPressureProbe = `import { spawn } from "node:child_process";
+import { readFile } from "node:fs/promises";
+const readOomKills = async () => {
+  const events = Object.fromEntries(
+    (await readFile("/sys/fs/cgroup/memory.events", "utf8")).trim().split(String.fromCharCode(10))
+      .map((line) => line.trim().split(/\\s+/u).map((value, index) => index === 1 ? Number(value) : value)),
+  );
+  return events.oom_kill ?? 0;
+};
+const before = await readOomKills();
+const childSource = `const retained = [];
 for (;;) {
-  const page = Buffer.alloc(4 * 1024 * 1024, 0x5a);
+  const page = Buffer.allocUnsafe(4 * 1024 * 1024);
+  page.fill(0x5a);
   retained.push(page);
 }`;
-let memoryState;
-try {
-  docker([
-    "run", "-d", "--name", memoryContainerName,
-    ...pressureContainerOptions,
-    "--memory=96m", "--memory-swap=96m", "--cpus=0.25", "--pids-limit=16",
-    "orbit-parser-sandbox-ci", "node", "--input-type=module", "-e", memoryPressureProbe,
-  ], { timeout: 15_000 });
-  const deadline = Date.now() + 20_000;
-  while (Date.now() < deadline) {
-    const [inspection] = dockerJson(["inspect", memoryContainerName]);
-    memoryState = inspection.State;
-    if (memoryState.Status === "exited") break;
-    await new Promise((resolve) => setTimeout(resolve, 100));
-  }
-  assert.equal(memoryState?.Status, "exited", "The disposable memory-pressure container did not stop within its bound.");
-  assert.equal(memoryState?.OOMKilled, true, "The disposable memory-pressure container was not stopped by its memory cgroup.");
-} finally {
-  try { docker(["rm", "-f", memoryContainerName], { timeout: 5_000 }); } catch { /* Already exited and/or removed. */ }
-}
+const child = spawn(process.execPath, ["--max-old-space-size=512", "-e", childSource], {
+  stdio: ["ignore", "ignore", "ignore"],
+  windowsHide: true,
+});
+const exit = await Promise.race([
+  new Promise((resolve) => child.once("close", (code, signal) => resolve({ code, signal }))),
+  new Promise((resolve) => setTimeout(() => {
+    child.kill("SIGKILL");
+    resolve({ code: null, signal: "TIMEOUT" });
+  }, 15_000)),
+]);
+const after = await readOomKills();
+const result = {
+  exitCode: exit.code,
+  signal: exit.signal,
+  oomKillsBefore: before,
+  oomKillsAfter: after,
+  oomKillDelta: after - before,
+};
+process.stdout.write(JSON.stringify(result));
+if (result.signal !== "SIGKILL" || result.oomKillDelta < 1) process.exitCode = 5;`;
+const memoryPressure = JSON.parse(docker([
+  "run", "--rm", ...pressureContainerOptions,
+  "--memory=128m", "--memory-swap=128m", "--cpus=0.5", "--pids-limit=16",
+  "orbit-parser-sandbox-ci", "node", "--input-type=module", "-e", memoryPressureProbe,
+], { timeout: 20_000 }));
+assert.equal(memoryPressure.signal, "SIGKILL", "The memory-pressure child did not receive an OOM kill.");
+assert.ok(memoryPressure.oomKillDelta >= 1, "The memory cgroup did not record an OOM kill event.");
+assert.ok(memoryPressure.oomKillsAfter > memoryPressure.oomKillsBefore, "The memory cgroup OOM-kill counter did not advance.");
 
 const healthAfterPressure = docker([
   "exec", containerName, "node", "--input-type=module", "-e",
