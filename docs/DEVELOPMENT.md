@@ -2,56 +2,60 @@
 
 This guide describes the current development branch. It is not a statement that the system has passed production security review. ORBIT is still under active development.
 
-## Implemented vertical slices
-
-The web application includes Better Auth sign-up/sign-in/password recovery screens, a welcome page, manual memory creation, memory search and editing, individual and bulk candidate review, source-passage inspection, pasted-text and document-file imports, import history, source-passage inspection, confirmed-memory Markdown/JSON exports and basic account settings.
-
-The API is a Fastify service. It derives the owner ID from a verified Better Auth session and routes user-data work through the shared transaction-local RLS helper.
-
-The worker handles bounded child-process parsing for TXT, Markdown, PDF, DOCX and JSON conversation files, hosted AI extraction, source-file purge jobs and private context export/purge queues. The hosted AI adapter validates structured output, checks provenance against the supplied source-passage IDs, requires provider token-usage reporting and applies operator-configured pricing and a global daily spend ceiling.
-
-## Not implemented yet
-
-The file upload and extraction path is implemented in code for TXT, Markdown, text-based PDF, DOCX and JSON conversation exports. The API accepts one private file up to 10 MiB, stores it outside the public web directory and queues parsing. The parser child has a Node heap limit, a wall-clock timeout, a temporary working directory and receives no database or AI credentials in its environment. It is not yet an OS-level sandbox: network egress and filesystem access are not denied by an operating-system/container policy. That hardening and live tests remain release blockers. Image-only/scanned PDFs are not OCR-processed.
-
-Password-confirmed account deletion is now wired through Better Auth hooks to a durable worker job. The worker purges source/export files before cascading ORBIT-owned database records. This code has not yet passed an end-to-end test. Backup/restore deletion reconciliation is not implemented. The local private storage adapter supports source and export files for development/self-hosting; production object-storage integration remains outstanding.
-
 ## 1. Runtime requirements
 
-Use Node.js 22.16 or later and npm 10 or later. PostgreSQL 17 is required. Docker is optional if PostgreSQL is installed another way.
+- Node.js 22.16 or later.
+- npm 10 or later.
+- PostgreSQL 17.
+- Docker is optional if PostgreSQL is installed another way.
 
 Install workspace dependencies from the repository root:
 
 ```sh
-npm install
+npm ci
 ```
 
-Direct workspace dependency versions are pinned. A committed npm lockfile and full reproducible dependency install still need to be verified.
+The root `package-lock.json` is committed, and CI uses `npm ci --no-audit --no-fund`.
 
-## 2. Create a disposable PostgreSQL database
+## 2. Implemented product slices
 
-Create an empty database named `orbit`. Apply all numbered migrations and the RLS test script with a database administrator connection:
+The current branch contains:
+- Next.js welcome and authentication screens, Better Auth email/password signup, sign-in, password reset and session integration.
+- Manual memory creation, listing, full-text search, edit, confirm, reject and delete.
+- Pasted-text and single-file imports for TXT, Markdown, text-based PDF, DOCX and JSON conversation exports.
+- Private source storage, parser child, source passages, import history and progress states.
+- Hosted-AI extraction adapter, structured-output/provenance validation, user consent, per-user limits, global usage controls and cost ceilings.
+- Candidate review with source inspection and bulk confirm/reject.
+- Confirmed-only Markdown/JSON exports, authenticated downloads and export purge flow.
+- Password-confirmed account deletion queued for worker cleanup.
+- Separate API and worker processes backed by PostgreSQL and pg-boss.
+
+These are implementation statements, not claims that every flow has passed end-to-end verification.
+
+## 3. Disposable database setup
+
+Create a fresh database named `orbit`. Apply numbered migrations and the RLS test script with the administrator connection:
 
 ```sh
 DATABASE_URL=postgresql://postgres:YOUR_PASSWORD@127.0.0.1:5432/orbit npm run db
 ```
 
-The command applies every `db/migrations/*.sql` file in numeric filename order, then runs `db/tests/rls.sql`. Use a disposable database until the migrations have been exercised and reviewed.
+The command applies `db/migrations/*.sql` in numeric filename order and then runs `db/tests/rls.sql`. Do not use a production database for setup or tests.
 
-## 3. Provision restricted runtime roles
+## 4. Restricted PostgreSQL roles and schemas
 
-The migrations create these roles without login:
+The numbered migrations create the runtime roles without login. A database administrator must set unique LOGIN passwords for these runtime identities:
 
-- `orbit_api`: Fastify application-data queries.
-- `orbit_worker`: background processing, source extraction and export jobs.
+- `orbit_api`: API access to user-owned application data.
+- `orbit_worker`: background work and owner-scoped processing.
 - `orbit_auth`: Better Auth runtime access to the `authn` schema.
 - `orbit_queue`: pg-boss runtime access only.
-- `orbit_migrator`: controlled Better Auth and pg-boss schema migrations.
-- `orbit_owner`: owns application tables and remains NOLOGIN.
+- `orbit_migrator`: controlled Better Auth and pg-boss schema migration.
+- `orbit_owner`: owns application objects and remains NOLOGIN.
 
-Use a database administrator connection to enable LOGIN and set unique passwords for the API, worker, auth, queue and migration roles. Do not give runtime roles SUPERUSER, BYPASSRLS, CREATEDB, CREATEROLE, schema ownership or migration rights. Keep `orbit_owner` NOLOGIN.
+Do not give runtime roles SUPERUSER, BYPASSRLS, CREATEDB, CREATEROLE, schema ownership or migration rights. Keep `orbit_owner` NOLOGIN.
 
-The migration scripts require:
+After setting the role credentials and configuring the root `.env`, run these steps with the corresponding restricted migration identity:
 
 ```sh
 npm run auth:migrate
@@ -59,45 +63,43 @@ npm run queue:migrate
 npm run queue:provision
 ```
 
-The auth and queue schema migrations use the dedicated `orbit_migrator` identity. Each script temporarily grants database CREATE only while the tool creates or updates its schema, then revokes that permission before leaving the migration step. Both scripts install failure cleanup so a failed migration also attempts to revoke the temporary privilege.
+The migration scripts use `orbit_migrator` and temporarily grant database-level CREATE only while the required schema migration runs, then revoke it. Inspect the scripts before adapting them to a database whose name is not `orbit`; the current cleanup commands explicitly reference that database name.
 
-## 4. Configure environment
+## 5. Environment configuration
 
-Copy `.env.example` to `.env` and `apps/web/.env.example` to `apps/web/.env.local`.
+Copy `.env.example` to the repository-root `.env` and `apps/web/.env.example` to `apps/web/.env.local`.
 
-Use separate connection strings:
+Configure separate connection strings:
+- `DATABASE_URL`: administrator connection for numbered migrations and database setup only.
+- `APP_DATABASE_URL`: `orbit_api` runtime connection.
+- `AUTH_DATABASE_URL`: `orbit_auth` runtime connection.
+- `WORKER_DATABASE_URL`: `orbit_worker` runtime connection.
+- `QUEUE_DATABASE_URL`: `orbit_queue` runtime connection.
+- `AUTH_MIGRATION_URL` and `QUEUE_MIGRATION_URL`: `orbit_migrator` connection for their named scripts.
 
-- `APP_DATABASE_URL` as `orbit_api`.
-- `AUTH_DATABASE_URL` as `orbit_auth`.
-- `WORKER_DATABASE_URL` as `orbit_worker`.
-- `QUEUE_DATABASE_URL` as `orbit_queue`.
-- `AUTH_MIGRATION_URL` and `QUEUE_MIGRATION_URL` as `orbit_migrator`.
-- `DATABASE_URL` only for the controlled migration scripts.
+Set a unique `AUTH_SECRET` of at least 32 characters, `AUTH_BASE_URL`, `WEB_ORIGIN`, and working SMTP relay credentials. Never use the administrator or migration URL as an application runtime credential.
 
-Set a unique random `AUTH_SECRET` with at least 32 characters, the browser/API origins and working SMTP relay details. Never use the administrator or migration connection string as an application runtime credential.
+The API and worker use the same `ORBIT_STORAGE_DIR` for private source files and generated exports. Keep it outside public/static web directories and on persistent storage.
 
-The API and worker use the same `ORBIT_STORAGE_DIR` path for private source files and generated exports. Keep this directory outside all public web/static directories and on persistent storage.
+Set `NEXT_PUBLIC_API_URL=http://localhost:4000` in `apps/web/.env.local` for local web development.
 
-## 5. Configure hosted AI deliberately
+## 6. Hosted AI configuration
 
-AI processing remains disabled until all required provider settings are supplied. The provider must implement the OpenAI Chat Completions JSON-object contract.
+No provider is selected or configured in the repository. Hosted extraction remains disabled until all provider settings are deliberately supplied.
 
-Configure these together in the root `.env`:
-
+Before enabling it, configure the following together in the root `.env`:
 - `AI_API_BASE_URL`, `AI_API_KEY`, `AI_MODEL`.
 - `AI_PROVIDER_NAME`, `AI_PROVIDER_PRIVACY_URL`, `AI_PROVIDER_DATA_TERMS_URL`.
 - `AI_INPUT_COST_MICROUSD_PER_MILLION_TOKENS` and `AI_OUTPUT_COST_MICROUSD_PER_MILLION_TOKENS`.
 - `AI_GLOBAL_MAX_DAILY_COST_MICROUSD`.
 
-The token price values must match the currently contracted model's published billing rates. They are integer micro-USD per one million tokens. One US dollar equals 1,000,000 micro-USD. ORBIT estimates the maximum possible request cost using the configured maximum output tokens, reserves that amount before the provider call and reconciles it against provider-reported usage after the call. Missing token-usage data is treated as an invalid provider response; ORBIT keeps the conservative reservation rather than assuming the request was free.
+The provider must support the OpenAI Chat Completions JSON-object contract. Verify current pricing and data-retention terms directly with the selected provider before entering these values. The API key is server-side only and must never be committed or exposed to the browser. Users must see the provider disclosure before consenting to external processing.
 
-The global daily request, input-token and cost ceilings are separate controls. `AI_PROCESSING_ENABLED=false` is the operator kill switch. The `circuit_open` flag in `orbit.ai_global_usage` is a database-controlled emergency pause. Both API and worker check the service-wide state.
+There is no requirement to run a local model. Building or training an ORBIT-owned mini model is out of the current product scope. The files in `benchmarks/extraction/` are parked optional research, not a required milestone.
 
-Do not expose `AI_API_KEY` to the browser or commit it. ORBIT shows the provider name and policy links to users before they consent to send pasted text for extraction. No provider has been selected or configured in this repository.
+## 7. Run the applications
 
-## 6. Run the applications
-
-Run these in separate terminals from the repository root:
+Run each process in a separate terminal from the repository root:
 
 ```sh
 npm run dev:api
@@ -107,12 +109,12 @@ npm run dev:web
 
 The API listens on `http://127.0.0.1:4000`; the web application listens on `http://localhost:3000`.
 
-## 7. Current API surface
+## 8. Current API surface
 
 Authentication:
-- `/api/auth/*`: Better Auth signup, login, verification and password recovery.
+- `/api/auth/*`: Better Auth signup, sign-in, email verification and password recovery.
 - `GET /v1/me`: authenticated user details.
-- `GET /v1/public-config`: safe, public AI provider name/terms/availability only.
+- `GET /v1/public-config`: safe public AI provider name, terms and availability only.
 
 Memories:
 - `GET /v1/memories?q=&status=&limit=`: owner-scoped search and listing with source provenance.
@@ -122,14 +124,14 @@ Memories:
 - `DELETE /v1/memories/:id`: delete a memory and create its suppression tombstone.
 
 Imports and sources:
-- `POST /v1/imports/text`: paste text, explicit external-AI consent and idempotency key required.
-- `POST /v1/imports/file`: upload one supported document, explicit external-AI consent header and idempotency key required (10 MiB maximum).
+- `POST /v1/imports/text`: paste text; explicit external-AI consent and idempotency key required.
+- `POST /v1/imports/file`: upload one supported document; explicit consent and idempotency key required; 10 MiB maximum.
 - `GET /v1/imports` and `GET /v1/imports/:id`: import history and processing status.
-- `DELETE /v1/imports/:id`: delete the import, source text and unsupported suggestions.
-- `GET /v1/sources/:id/passages/:passageId`: inspect the original passage.
+- `DELETE /v1/imports/:id`: delete an import and its associated source material/work.
+- `GET /v1/sources/:id/passages/:passageId`: inspect a source passage.
 - `DELETE /v1/sources/:id`: delete a source and suggestions supported only by it.
 - `DELETE /v1/ai-processing-consent`: revoke consent and cancel queued work.
-- Better Auth `authClient.deleteUser({ password })`: confirm account deletion and queue file/data cleanup.
+- Account deletion is initiated through Better Auth's password-confirmed delete-user flow and completed by a durable worker job.
 
 Exports:
 - `POST /v1/exports`: queue a confirmed-only Markdown or JSON export.
@@ -137,10 +139,11 @@ Exports:
 - `GET /v1/exports/:id/download`: authenticated private download.
 - `DELETE /v1/exports/:id`: revoke and queue file purge.
 
-## 8. Test and build commands
+## 9. Test and build commands
 
 ```sh
 npm run test:db
+npm run test:db:pool
 npm run test:ai
 npm run test:storage
 npm run test:worker
@@ -150,21 +153,22 @@ npm run build:worker
 npm run build:web
 ```
 
-The database security tests require PostgreSQL migrations and role grants to have been applied first. The GitHub Actions workflow also runs Better Auth schema checks and a least-privilege pg-boss runtime smoke test.
+Database tests require migrations and restricted role grants to have been applied first. CI additionally verifies Better Auth schema setup, database catalog/security inventory and pg-boss runtime permissions.
 
-## Verification status
+## 10. Verification status and release gates
 
-The latest complete verification is GitHub Actions **ORBIT CI run #256**, on 31 December 2026, for branch `product/core-experience-api-ai` at commit `5ed828362483f16ad829bb95b81b3122fc728357`. The run completed successfully against its disposable PostgreSQL 17 service.
+The latest recorded successful full GitHub Actions run is **ORBIT CI #265**, completed on 31 December 2026 for commit `07f745f9e830a1866ec94e5567829787834f139c`. The run passed against its disposable PostgreSQL 17 service. It covered the CI workflow, including migrations, RLS/grants, the full database catalog inventory, pooled-connection RLS isolation, Better Auth schema verification, queue provisioning/permissions, database/AI/storage/worker tests and API/worker/web builds.
 
-The successful run covered:
-- All numbered database migrations, RLS tests and the database-grant/role-boundary assertions.
-- Better Auth schema migration using the restricted migrator and schema verification using runtime credentials.
-- pg-boss schema migration, queue provisioning, runtime grants and a queue runtime permission smoke test.
-- The shared database, hosted AI adapter/cost-calculator, private storage and worker parser-child test suites.
-- Production builds for the shared database/AI/storage packages, private storage adapter, API, worker and web application.
+That CI run does not prove that a separately deployed database has identical role memberships, ownership, grants, RLS policies or login attributes. Run the read-only inventory against each real deployment before accepting user data or enabling hosted AI.
 
-This is meaningful CI verification of the listed database setup, tests and builds. It is not a complete end-to-end product or production security review. Real email delivery and signup/verification/password-recovery journeys, two-user API/CSRF integration, upload and deletion lifecycle integration, queue retry/cancellation races, and the full first-use flow still need dedicated tests. The parser child still lacks OS-enforced network/filesystem isolation and hard CPU/memory limits. Account deletion still needs backup/restore reconciliation.
+Still outstanding:
+- End-to-end signup, email verification, sign-in/out, password recovery, session expiry and rate-limit tests.
+- Two-user API/CSRF/origin, session ownership, search and duplicate-suppression integration tests.
+- Upload magic/type/size/idempotency/failure-cleanup tests and source-purge recovery after restart.
+- OS/container-enforced parser filesystem/network isolation and hard CPU/memory limits. The current child-process controls are not a complete sandbox.
+- Worker retry/backoff, duplicate delivery, restart recovery, cancellation and deletion races.
+- Service-level export eligibility, idempotency, private download and purge-recovery tests.
+- End-to-end account deletion, backup/restore deletion reconciliation and a published backup-retention policy before beta.
+- Full first-use acceptance tests and usability evaluation with people unfamiliar with ORBIT.
 
-The root repository currently has no committed npm lockfile. CI currently uses `npm install`, so dependency installation is not yet locked/reproducible with `npm ci`. The local editing environment also has no PostgreSQL client/server or Docker executable; database verification has therefore been performed by GitHub Actions, not locally.
-
-Do not describe ORBIT as production-ready. The branch remains separate from `main`, and no production deployment or production data changes have been made.
+The branch is not merged into `main`, deployed or connected to production data. Do not describe ORBIT as production-ready. See `docs/TASKS.md` for the ordered task register and current release gates.
