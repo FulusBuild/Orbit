@@ -48,7 +48,11 @@ test("S3 writes are signed, conditional and encrypted with SSE-KMS", async () =>
     const fetchImpl: typeof fetch = async (input, init) => {
       const details = requestDetails(input, init);
       calls.push(details);
-      if (details.method === "HEAD") return response(null, 404);
+      if (details.method === "GET" && details.url.searchParams.get("list-type") === "2") {
+        assert.equal(details.url.searchParams.get("prefix"), `_orbit/deleting/${userId}`);
+        assert.equal(details.url.searchParams.get("max-keys"), "1");
+        return response("<ListBucketResult><IsTruncated>false</IsTruncated></ListBucketResult>");
+      }
       if (details.method === "PUT") return response();
       return response(null, 500);
     };
@@ -149,7 +153,10 @@ test("S3 account purge paginates versions under only the target owner prefix", a
     const fetchImpl: typeof fetch = async (input, init) => {
       const details = requestDetails(input, init);
       const url = details.url;
-      if (details.method === "HEAD") return response();
+      if (details.method === "GET" && url.searchParams.get("list-type") === "2") {
+        assert.equal(url.searchParams.get("prefix"), `_orbit/deleting/${userId}`);
+        return response("<ListBucketResult><Contents><Key>_orbit/deleting/${userId}</Key></Contents></ListBucketResult>");
+      }
       if (details.method === "GET" && url.searchParams.has("versions")) {
         pageRequests.push(url);
         if (!url.searchParams.has("key-marker")) {
