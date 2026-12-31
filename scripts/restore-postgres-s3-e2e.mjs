@@ -155,7 +155,7 @@ async function insertAuthUser(pool, userId, email) {
   );
 }
 
-async function createQueueJob(connectionString, userId) {
+async function createQueueJob(connectionString, queueName, userId) {
   const boss = new PgBoss({
     connectionString,
     schema: "pgboss",
@@ -168,7 +168,7 @@ async function createQueueJob(connectionString, userId) {
   try {
     await boss.start();
     started = true;
-    const id = await boss.send("orbit-extract-memories", {
+    const id = await boss.send(queueName, {
       attemptId: randomUUID(),
       userId,
       importId: randomUUID(),
@@ -327,9 +327,12 @@ async function main() {
     await insertAuthUser(adminPool, deletedUserId, "restore-deleted-" + suffix + "@example.invalid");
     await insertAuthUser(adminPool, keepUserId, "restore-kept-" + suffix + "@example.invalid");
 
+    const queues = await adminPool.query("SELECT name FROM pgboss.queue ORDER BY name LIMIT 1");
+    const queueName = queues.rows[0]?.name;
+    if (!queueName) throw new Error("LOCAL_RESTORE_NO_PROVISIONED_PGBOSS_QUEUE");
     const restoreQueueUrl = makeDatabaseUrl(databaseUrl, stagingDatabase, "orbit_restore_queue", queuePassword);
-    const deletedQueueJobId = await createQueueJob(restoreQueueUrl, deletedUserId);
-    const keepQueueJobId = await createQueueJob(restoreQueueUrl, keepUserId);
+    const deletedQueueJobId = await createQueueJob(restoreQueueUrl, queueName, deletedUserId);
+    const keepQueueJobId = await createQueueJob(restoreQueueUrl, queueName, keepUserId);
     assert.ok(deletedQueueJobId && keepQueueJobId);
 
     const storage = createPrivateFileStorage({

@@ -138,6 +138,8 @@ async function main() {
     nodeEnv: process.env.NODE_ENV,
     dataEndpoint: process.env.ORBIT_S3_ENDPOINT_URL,
     ledgerEndpoint: process.env.ORBIT_DELETION_LEDGER_ENDPOINT_URL,
+    workerDatabaseUrl: process.env.ORBIT_RESTORE_WORKER_DATABASE_URL,
+    queueDatabaseUrl: process.env.ORBIT_RESTORE_QUEUE_DATABASE_URL,
   });
   const config = {
     manifestPath: required("ORBIT_RESTORE_MANIFEST_PATH"),

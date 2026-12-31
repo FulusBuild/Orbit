@@ -14,7 +14,8 @@ function parseLoopbackHttpEndpoint(value) {
       (endpoint.pathname !== "/" && endpoint.pathname !== "")) {
     return null;
   }
-  return endpoint.origin;
+  const port = endpoint.port || "80";
+  return { origin: endpoint.origin, port };
 }
 
 export function resolveRestoreS3Mode({
@@ -22,6 +23,8 @@ export function resolveRestoreS3Mode({
   nodeEnv,
   dataEndpoint,
   ledgerEndpoint,
+  workerDatabaseUrl,
+  queueDatabaseUrl,
 }) {
   if (!allowLocalS3) return { localTestMode: false };
   if (nodeEnv === "production") {
@@ -32,8 +35,21 @@ export function resolveRestoreS3Mode({
   if (!dataOrigin || !ledgerOrigin) {
     throw new Error("RESTORE_LOCAL_S3_REQUIRES_LOOPBACK_HTTP_ENDPOINTS");
   }
-  if (dataOrigin === ledgerOrigin) {
+  if (dataOrigin.origin === ledgerOrigin.origin || dataOrigin.port === ledgerOrigin.port) {
     throw new Error("RESTORE_LOCAL_S3_ENDPOINTS_MUST_BE_DISTINCT");
+  }
+  for (const databaseUrl of [workerDatabaseUrl, queueDatabaseUrl]) {
+    let database;
+    try {
+      database = new URL(databaseUrl);
+    } catch {
+      throw new Error("RESTORE_LOCAL_S3_REQUIRES_LOOPBACK_DATABASES");
+    }
+    const host = database.hostname.replace(/^\[|\]$/g, "").toLowerCase();
+    if (!["postgres:", "postgresql:"].includes(database.protocol) ||
+        !["127.0.0.1", "localhost", "::1"].includes(host)) {
+      throw new Error("RESTORE_LOCAL_S3_REQUIRES_LOOPBACK_DATABASES");
+    }
   }
   return { localTestMode: true };
 }
