@@ -135,7 +135,7 @@ jobs:
       - name: Build API
         run: npm run build:api
 
-      - name: Test Better Auth end-to-end journeys and rate limits
+      - name: Test auth journeys, memory routes and tenant isolation end to end
         env:
           NODE_ENV: test
           APP_DATABASE_URL: postgresql://orbit_api:api-test@localhost:5432/orbit

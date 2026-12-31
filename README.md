@@ -35,9 +35,9 @@ The app is a modular monolith, not a collection of microservices.
 
 ## Development status
 
-ORBIT is actively under development. Major vertical slices are present, but end-to-end authentication, API, upload lifecycle, queue recovery, export and account-deletion verification remain incomplete. The parser child is not yet protected by a complete OS/container sandbox. A hosted AI provider has not been selected or configured.
+ORBIT is actively under development. Authentication and the core memory routes now have end-to-end CI coverage, including two-user ownership checks. Import/upload lifecycle, queue recovery, export and account-deletion verification remain incomplete. The parser child is not yet protected by a complete OS/container sandbox. A hosted AI provider has not been selected or configured.
 
-The latest recorded successful full CI run is ORBIT CI #265 on 31 December 2026. See [the task and verification record](docs/TASKS.md) and [development setup](docs/DEVELOPMENT.md) for exact coverage and remaining release gates. Do not treat this branch as production-ready.
+The latest recorded successful full CI run is ORBIT CI #284 on 31 December 2026. See [the task and verification record](docs/TASKS.md) and [development setup](docs/DEVELOPMENT.md) for exact coverage and remaining release gates. Do not treat this branch as production-ready.
 
 ## Getting started
 

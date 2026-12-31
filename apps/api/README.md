@@ -12,4 +12,4 @@ See [development setup](../../docs/DEVELOPMENT.md) for PostgreSQL roles, environ
 
 The API uses separate credentials: `APP_DATABASE_URL` as `orbit_api`, `AUTH_DATABASE_URL` as `orbit_auth`, and the dedicated migration URL only for schema setup. Never run the API with database administrator or migration credentials.
 
-The API and its feature slices are still under development. End-to-end authentication, two-user route/CSRF integration, upload lifecycle, export and deletion tests remain outstanding. Do not treat the API as production-ready.
+The API and its feature slices are still under development. ORBIT CI #284 passed end-to-end signup, verification, sign-in/out, recovery, session-expiry, rate-limit and core two-user memory-route tests. Import/upload lifecycle, origin/CSRF coverage for other mutating route groups, export and account-deletion tests remain outstanding. Do not treat the API as production-ready.

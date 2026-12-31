@@ -149,21 +149,22 @@ npm run test:storage
 npm run test:worker
 npm run build:storage
 npm run build:api
+# Requires the disposable migrated PostgreSQL database and test environment described below.
+node scripts/auth-e2e.mjs
 npm run build:worker
 npm run build:web
 ```
 
-Database tests require migrations and restricted role grants to have been applied first. CI additionally verifies Better Auth schema setup, database catalog/security inventory and pg-boss runtime permissions.
+Database tests require migrations and restricted role grants to have been applied first. The Better Auth/API E2E harness is run by CI after `npm run build:api`; it requires `NODE_ENV=test`, the disposable administrator `DATABASE_URL`, restricted `APP_DATABASE_URL` and `AUTH_DATABASE_URL`, the test `AUTH_SECRET` and origins, and the SMTP variables. It starts a local SMTP capture server and the built API itself. It exercises signup, verification, login/logout, password recovery, session expiry/revocation, rate limits and two-user memory-route ownership. Never run it against production.
 
 ## 10. Verification status and release gates
 
-The latest recorded successful full GitHub Actions run is **ORBIT CI #265**, completed on 31 December 2026 for commit `07f745f9e830a1866ec94e5567829787834f139c`. The run passed against its disposable PostgreSQL 17 service. It covered the CI workflow, including migrations, RLS/grants, the full database catalog inventory, pooled-connection RLS isolation, Better Auth schema verification, queue provisioning/permissions, database/AI/storage/worker tests and API/worker/web builds.
+The latest recorded successful full GitHub Actions run is **ORBIT CI #284**, completed on 31 December 2026 for commit `479bd2a01128b386769974191cd94abfde529346`. The run passed against its disposable PostgreSQL 17 service. It covered migrations, RLS/grants and the database catalog inventory, pooled-connection RLS isolation, Better Auth schema verification, authentication journeys, two-user memory-route isolation, queue provisioning/permissions, database/AI/storage/worker tests, parser-child tests and API/worker/web builds.
 
 That CI run does not prove that a separately deployed database has identical role memberships, ownership, grants, RLS policies or login attributes. Run the read-only inventory against each real deployment before accepting user data or enabling hosted AI.
 
 Still outstanding:
-- End-to-end signup, email verification, sign-in/out, password recovery, session expiry and rate-limit tests.
-- Two-user API/CSRF/origin, session ownership, search and duplicate-suppression integration tests.
+- Integration coverage for import, upload, source deletion and export routes, including their idempotency and origin/CSRF boundaries.
 - Upload magic/type/size/idempotency/failure-cleanup tests and source-purge recovery after restart.
 - OS/container-enforced parser filesystem/network isolation and hard CPU/memory limits. The current child-process controls are not a complete sandbox.
 - Worker retry/backoff, duplicate delivery, restart recovery, cancellation and deletion races.
