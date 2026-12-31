@@ -1553,6 +1553,244 @@ try {
     );
   }
 
+  // Acceptance journey for a brand-new person: sign up, understand the hosted-AI
+  // disclosure, paste information, review an AI suggestion, inspect its source,
+  // confirm it, find it, export it, and remove the exported/source information.
+  const firstUseEmail = `orbit-first-use-${id}@example.test`;
+  const firstUsePassword = "Orbit-First-Use-Password-1!";
+  const firstUseSignup = await apiRequest("/api/auth/sign-up/email", {
+    body: { name: "ORBIT First Use", email: firstUseEmail, password: firstUsePassword },
+    ip: "198.51.100.90",
+  });
+  assert.ok(firstUseSignup.ok, `First-use signup failed with HTTP ${firstUseSignup.status}.`);
+
+  const firstUseVerificationMessage = await waitForMessage(
+    (message) => message.toLowerCase().includes(firstUseEmail) && message.includes("Verify your ORBIT email"),
+    "first-use email-verification",
+  );
+  const firstUseVerificationToken = tokenFromMessage(firstUseVerificationMessage, "first-use verification");
+  const firstUseVerification = await apiRequest(
+    `/api/auth/verify-email?token=${encodeURIComponent(firstUseVerificationToken)}`,
+    { method: "GET", ip: "198.51.100.91" },
+  );
+  assert.ok(
+    firstUseVerification.ok || [301, 302, 303, 307, 308].includes(firstUseVerification.status),
+    "The first-use participant could not verify their email.",
+  );
+
+  const firstUseLogin = await apiRequest("/api/auth/sign-in/email", {
+    body: { email: firstUseEmail, password: firstUsePassword },
+    ip: "198.51.100.92",
+  });
+  assert.ok(firstUseLogin.ok && firstUseLogin.cookie, "The first-use participant could not sign in.");
+  const firstUseMe = await apiRequest("/v1/me", { cookie: firstUseLogin.cookie });
+  assert.equal(firstUseMe.status, 200, "The newly created first-use session was not accepted.");
+
+  const firstUseDisclosure = await apiRequest("/v1/public-config");
+  assert.equal(firstUseDisclosure.status, 200, "The first-use participant could not read the processing disclosure.");
+  assert.equal(firstUseDisclosure.json?.aiProcessing?.enabled, true, "The CI test provider was not disclosed as available.");
+  assert.ok(
+    typeof firstUseDisclosure.json?.aiProcessing?.providerName === "string" &&
+      typeof firstUseDisclosure.json?.aiProcessing?.privacyUrl === "string" &&
+      typeof firstUseDisclosure.json?.aiProcessing?.dataTermsUrl === "string",
+    "The first-use disclosure omitted the provider identity or data-handling links.",
+  );
+
+  const firstUseSourceText = `ORBIT first-use source ${id}. I prefer concise daily notes, clear summaries, and easy-to-find personal information.`;
+  const firstUseImport = await apiRequest("/v1/imports/text", {
+    body: {
+      title: "My first notes",
+      text: firstUseSourceText,
+      confirmAiProcessing: true,
+    },
+    cookie: firstUseLogin.cookie,
+    headers: { "Idempotency-Key": `orbit-first-use-import-${id}` },
+  });
+  assert.equal(firstUseImport.status, 202, "The first-use participant could not import their first text.");
+  const firstUseImportId = firstUseImport.json?.import?.id;
+  assert.ok(typeof firstUseImportId === "string", "The first-use import returned no ID.");
+
+  const firstUseProviderRequest = await aiProvider.waitForPassage(`ORBIT first-use source ${id}`);
+  const firstUseCandidateContent = `I prefer concise daily notes and clear, easy-to-find summaries. ${id}`;
+  aiProvider.respond(firstUseProviderRequest.request, firstUseCandidateContent);
+
+  const firstUseAttemptId = runPsql(
+    `SELECT id FROM orbit.processing_attempts
+     WHERE import_id = ${sqlLiteral(firstUseImportId)} LIMIT 1`,
+  );
+  assert.ok(firstUseAttemptId, "The first-use import did not create a durable processing attempt.");
+  await waitForProcessingAttempt(
+    firstUseAttemptId,
+    (attempt) => attempt.status === "completed" && attempt.attemptCount === 1,
+    "first-use memory suggestion extraction",
+  );
+
+  let firstUseImportStatus = "";
+  const firstUseImportDeadline = Date.now() + 10_000;
+  while (Date.now() < firstUseImportDeadline) {
+    const current = await apiRequest(`/v1/imports/${firstUseImportId}`, { cookie: firstUseLogin.cookie });
+    assert.equal(current.status, 200, "The first-use participant could not see import progress.");
+    firstUseImportStatus = current.json?.import?.status ?? "";
+    if (firstUseImportStatus === "ready_for_review" || firstUseImportStatus === "failed") break;
+    await delay(50);
+  }
+  assert.equal(firstUseImportStatus, "ready_for_review", "The first-use import did not reach the review stage.");
+
+  const firstUseCandidateSearch = await apiRequest(
+    `/v1/memories?q=${encodeURIComponent(firstUseCandidateContent)}`,
+    { cookie: firstUseLogin.cookie },
+  );
+  assert.equal(firstUseCandidateSearch.status, 200, "The first-use participant could not open their suggestions.");
+  const firstUseCandidate = firstUseCandidateSearch.json?.memories?.find(
+    (memory) => memory.content === firstUseCandidateContent,
+  );
+  assert.ok(firstUseCandidate, "The first-use import did not surface the expected suggestion.");
+  assert.equal(firstUseCandidate.status, "candidate", "A new AI suggestion must wait for user review.");
+  assert.equal(firstUseCandidate.origin, "stated", "The first-use suggestion lost its extracted origin.");
+  assert.ok(Array.isArray(firstUseCandidate.sources) && firstUseCandidate.sources.length === 1,
+    "The first-use suggestion did not show its original source.");
+
+  const firstUseSource = firstUseCandidate.sources[0];
+  const firstUseSourcePreview = await apiRequest(
+    `/v1/sources/${firstUseSource.sourceId}/passages/${firstUseSource.passageId}`,
+    { cookie: firstUseLogin.cookie },
+  );
+  assert.equal(firstUseSourcePreview.status, 200, "The first-use participant could not inspect the supporting source.");
+  assert.ok(
+    firstUseSourcePreview.json?.source?.text_excerpt?.includes(firstUseSourceText),
+    "Source inspection did not show the text the participant submitted.",
+  );
+  assert.equal(firstUseSourcePreview.json?.source?.title, "My first notes",
+    "Source inspection did not retain the participant's document title.");
+
+  const firstUseConfirmed = await apiRequest(`/v1/memories/${firstUseCandidate.id}`, {
+    method: "PATCH",
+    body: { status: "confirmed" },
+    cookie: firstUseLogin.cookie,
+  });
+  assert.equal(firstUseConfirmed.status, 200, "The first-use participant could not confirm their suggestion.");
+  assert.equal(firstUseConfirmed.json?.memory?.status, "confirmed", "The review action did not save the confirmed status.");
+
+  const firstUseRecall = await apiRequest(
+    `/v1/memories?q=${encodeURIComponent("concise daily notes")}`,
+    { cookie: firstUseLogin.cookie },
+  );
+  assert.equal(firstUseRecall.status, 200, "The first-use participant could not search their saved memory.");
+  assert.ok(
+    firstUseRecall.json?.memories?.some((memory) => memory.id === firstUseCandidate.id && memory.status === "confirmed"),
+    "Search did not find the confirmed first-use memory.",
+  );
+
+  const firstUseExport = await apiRequest("/v1/exports", {
+    body: { format: "json", memoryIds: [firstUseCandidate.id] },
+    cookie: firstUseLogin.cookie,
+    headers: { "Idempotency-Key": `orbit-first-use-export-${id}` },
+  });
+  assert.equal(firstUseExport.status, 202, "The first-use participant could not export their confirmed memory.");
+  const firstUseExportId = firstUseExport.json?.export?.id;
+  assert.ok(typeof firstUseExportId === "string", "The first-use export returned no ID.");
+
+  let firstUseExportReady = false;
+  const firstUseExportDeadline = Date.now() + 30_000;
+  while (Date.now() < firstUseExportDeadline) {
+    if (worker.exitCode !== null) {
+      throw new Error(`ORBIT worker exited during the first-use export. Output:\\n${workerOutput.slice(-5000)}`);
+    }
+    const current = await apiRequest(`/v1/exports/${firstUseExportId}`, { cookie: firstUseLogin.cookie });
+    assert.equal(current.status, 200, "The first-use participant could not inspect their export.");
+    const status = current.json?.export?.status;
+    if (status === "completed") {
+      firstUseExportReady = true;
+      break;
+    }
+    if (status === "failed") throw new Error("The first-use JSON export failed.");
+    await delay(100);
+  }
+  assert.equal(firstUseExportReady, true, "The first-use export was not ready before the deadline.");
+
+  const firstUseDownload = await apiRequest(
+    `/v1/exports/${firstUseExportId}/download`,
+    { cookie: firstUseLogin.cookie },
+  );
+  assert.equal(firstUseDownload.status, 200, "The first-use participant could not download their export.");
+  const firstUseExportDocument = JSON.parse(firstUseDownload.text);
+  assert.ok(
+    firstUseExportDocument.memories?.some((memory) =>
+      memory.id === firstUseCandidate.id && memory.content === firstUseCandidateContent,
+    ),
+    "The first-use export did not contain the confirmed memory.",
+  );
+  assert.ok(
+    !firstUseExportDocument.memories?.some((memory) => memory.status === "candidate"),
+    "The first-use export contained unreviewed suggestions.",
+  );
+
+  const firstUseExportStorageKey = runPsql(
+    `SELECT storage_key FROM orbit.exports WHERE id = ${sqlLiteral(firstUseExportId)}`,
+  );
+  assert.ok(firstUseExportStorageKey, "The first-use export did not use private storage.");
+  const firstUseExportFilePath = join(storageRoot, ...firstUseExportStorageKey.split("/"));
+
+  const firstUseExportDeleted = await apiRequest(`/v1/exports/${firstUseExportId}`, {
+    method: "DELETE",
+    cookie: firstUseLogin.cookie,
+  });
+  assert.equal(firstUseExportDeleted.status, 202, "The first-use participant could not delete their export.");
+  let firstUseExportPurged = false;
+  const firstUseExportPurgeDeadline = Date.now() + 20_000;
+  while (Date.now() < firstUseExportPurgeDeadline) {
+    const remainingKey = runPsql(
+      `SELECT COALESCE(storage_key, '') FROM orbit.exports WHERE id = ${sqlLiteral(firstUseExportId)}`,
+    );
+    if (!remainingKey) {
+      firstUseExportPurged = true;
+      break;
+    }
+    await delay(100);
+  }
+  assert.equal(firstUseExportPurged, true, "The worker did not remove the first-use export file.");
+  await assert.rejects(access(firstUseExportFilePath), { code: "ENOENT" },
+    "The first-use deleted export remained in private storage.");
+  assert.equal(
+    (await apiRequest(`/v1/exports/${firstUseExportId}`, { cookie: firstUseLogin.cookie })).status,
+    404,
+    "The deleted first-use export remained visible.",
+  );
+
+  // Deleting the source removes the suggestion that depended only on it.
+  const firstUseSourceDeleted = await apiRequest(`/v1/sources/${firstUseSource.sourceId}`, {
+    method: "DELETE",
+    cookie: firstUseLogin.cookie,
+  });
+  assert.equal(firstUseSourceDeleted.status, 202, "The first-use participant could not delete their original source.");
+  assert.equal(
+    (await apiRequest(
+      `/v1/sources/${firstUseSource.sourceId}/passages/${firstUseSource.passageId}`,
+      { cookie: firstUseLogin.cookie },
+    )).status,
+    404,
+    "The deleted first-use source passage remained inspectable.",
+  );
+  const firstUseAfterSourceDelete = await apiRequest(
+    `/v1/memories?q=${encodeURIComponent(firstUseCandidateContent)}`,
+    { cookie: firstUseLogin.cookie },
+  );
+  assert.equal(firstUseAfterSourceDelete.status, 200, "The first-use participant could not refresh their memories after deletion.");
+  assert.ok(
+    !firstUseAfterSourceDelete.json?.memories?.some((memory) => memory.id === firstUseCandidate.id),
+    "Deleting the only supporting source left an unsupported first-use memory behind.",
+  );
+  const firstUseImportDeleted = await apiRequest(`/v1/imports/${firstUseImportId}`, {
+    method: "DELETE",
+    cookie: firstUseLogin.cookie,
+  });
+  assert.equal(firstUseImportDeleted.status, 202, "The first-use participant could not remove their import history.");
+  assert.equal(
+    (await apiRequest(`/v1/imports/${firstUseImportId}`, { cookie: firstUseLogin.cookie })).status,
+    404,
+    "The deleted first-use import remained visible.",
+  );
+
   // Exercise the real worker process against the actual isolated parser container.
   // The ordinary host worker is paused so it cannot consume these queue deliveries
   // through the controlled HTTP stub.
