@@ -29,6 +29,8 @@ type Memory = {
   origin: string;
   status: MemoryStatus;
   confidence: number | null;
+  last_verified_at: string | null;
+  user_edited_at: string | null;
   created_at: string;
   updated_at: string;
   sources?: MemorySource[];
@@ -1048,7 +1050,7 @@ function MemoryList(props: {
               <div className="memory-actions"><button onClick={() => void props.onUpdate(memory.id, { content: props.editingContent ?? memory.content })}>Save edit</button><button className="quiet-action" onClick={() => props.onCancelEdit?.()}>Cancel</button></div>
             </> : <>
               <p>{memory.content}</p>
-              <small>{memory.origin === "user_written" ? "Written by you" : "Suggested from your information"} · {new Date(memory.created_at).toLocaleDateString()}</small>
+              <small>{memory.origin === "user_written" ? "Written by you" : memory.user_edited_at ? "Suggested from your information · Edited by you" : "Suggested from your information"} · {new Date(memory.created_at).toLocaleDateString()}</small>
               {memory.sources && memory.sources.length > 0 && <div className="memory-source-links"><span>From</span>{memory.sources.map((source) => <button key={source.passageId} onClick={() => props.onViewSource?.(source)}>{source.title}</button>)}</div>}
               {memory.status === "candidate" && (memory.similar_memories?.length ?? 0) > 0 && <div className="memory-similar-note" role="note" aria-label="Possible similar memories">
                 <strong>May be similar to</strong>
