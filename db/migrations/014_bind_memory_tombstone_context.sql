@@ -3,8 +3,6 @@
 -- Normal memory deletes and rejection/status changes still create tombstones.
 BEGIN;
 
-SET ROLE orbit_owner;
-
 CREATE OR REPLACE FUNCTION orbit.suppress_memory_reprocessing() RETURNS trigger
 LANGUAGE plpgsql AS $$
 BEGIN
@@ -34,7 +32,12 @@ BEGIN
     ON CONFLICT DO NOTHING;
   END IF;
   RETURN NEW;
-END $$;
+END $;
+
+-- The preceding migrations created this function under the privileged migration
+-- connection. Restore ownership to the application schema owner before rebinding.
+ALTER FUNCTION orbit.suppress_memory_reprocessing() OWNER TO orbit_owner;
+SET ROLE orbit_owner;
 
 -- The original trigger from 001_init.sql still called orbit.tombstone().
 -- Rebind both lifecycle events to the context-aware function.
