@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
+import { mkdir, readFile, readdir, rename, rm, writeFile } from "node:fs/promises";
 import { dirname, isAbsolute, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { createS3FileStorage, type S3FileStorageOptions } from "./s3.js";
@@ -163,6 +163,19 @@ export function createLocalFileStorage(rootDirectory?: string): PrivateFileStora
       // Keep the small deletion marker permanently so no late upload/export can
       // recreate private bytes for an account whose identity has been removed.
       void marker;
+    },
+
+    async listDeletingUsers() {
+      const markerRoot = resolve(root, ".orbit-deleting");
+      try {
+        const entries = await readdir(markerRoot, { withFileTypes: true });
+        return entries
+          .filter((entry) => entry.isFile() && uuidPattern.test(entry.name))
+          .map((entry) => entry.name);
+      } catch (error) {
+        if (isMissingFile(error)) return [];
+        throw new StorageError("io_error");
+      }
     },
   };
 }
