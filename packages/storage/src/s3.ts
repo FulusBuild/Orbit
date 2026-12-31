@@ -83,7 +83,7 @@ function decodeListedKey(value: string): string {
 
 function parseVersionPage(xml: string): S3VersionPage {
   const versions: S3Version[] = [];
-  const blocks = xml.matchAll(/<(Version|DeleteMarker)(?:\s[^>]*)?>([\s\S]*?)<\/\\1>/g);
+  const blocks = xml.matchAll(/<(Version|DeleteMarker)(?:\s[^>]*)?>([\s\S]*?)<\/\1>/g);
   for (const match of blocks) {
     const block = match[2];
     const key = xmlText(block, "Key");
@@ -219,7 +219,7 @@ class S3RestClient {
     for (let attempt = 0; attempt < 3; attempt += 1) {
       const credentials = await this.credentials();
       const now = new Date();
-      const amzDate = now.toISOString().replace(/[:-]|\.\\d{3}/g, "");
+      const amzDate = now.toISOString().replace(/[:-]|\.\d{3}/g, "");
       const dateStamp = amzDate.slice(0, 8);
       const payloadHash = sha256(body ?? Buffer.alloc(0));
       const signed: Record<string, string> = {
@@ -322,7 +322,7 @@ export function createS3FileStorage(options: S3FileStorageOptions): PrivateFileS
       }
       if (!page.truncated) return;
       if (page.nextKeyMarker === undefined) throw new StorageError("io_error");
-      const marker = `${page.nextKeyMarker}\\u0000${page.nextVersionIdMarker ?? ""}`;
+      const marker = `${page.nextKeyMarker}\u0000${page.nextVersionIdMarker ?? ""}`;
       if (seenMarkers.has(marker)) throw new StorageError("io_error");
       seenMarkers.add(marker);
       keyMarker = page.nextKeyMarker;
