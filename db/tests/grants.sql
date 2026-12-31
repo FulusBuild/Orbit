@@ -118,6 +118,10 @@ BEGIN
     'worker must complete or retry account deletion jobs';
   ASSERT has_column_privilege('orbit_worker','orbit.account_deletion_jobs','claim_token','UPDATE'),
     'worker must claim and fence account deletion executions';
+  ASSERT has_column_privilege('orbit_worker','orbit.account_deletion_jobs','storage_fence_verified_at','UPDATE'),
+    'worker must persist the bounded final storage-fence purge receipt';
+  ASSERT NOT has_column_privilege('orbit_api','orbit.account_deletion_jobs','storage_fence_verified_at','UPDATE'),
+    'API must not acknowledge completion of the final storage-fence purge';
   ASSERT EXISTS (
     SELECT 1 FROM pg_constraint
     WHERE conrelid = 'orbit.account_deletion_jobs'::regclass

@@ -1103,18 +1103,65 @@ async function handleAccountDeletionJob(rawData: unknown): Promise<void> {
 
 
 async function recoverStorageDeletionFences(): Promise<void> {
-  const userIds = await storage.listDeletingUsers();
+  // S3 writes use at most three 30-second attempts. A second purge after a
+  // five-minute grace catches an upload that passed its preflight fence,
+  // completed after the first prefix purge, and crashed before postflight.
+  // The durable job receipt bounds this work to newly completed deletions;
+  // never enumerate every permanent owner marker on the periodic timer.
+  const skippedIds: string[] = [];
   let failed = false;
-  for (const userId of userIds) {
+
+  for (let processed = 0; processed < 100; processed += 1) {
+    const client = await workerPool.connect();
+    let transactionStarted = false;
+    let selectedId: string | undefined;
     try {
-      // Catch uploads whose process died after PUT but before the post-upload
-      // marker check could remove the late object version.
-      await storage.deleteUserObjects(userId);
+      await client.query("BEGIN");
+      transactionStarted = true;
+      const pending = await client.query<{ id: string; user_id: string }>(
+        "SELECT id, user_id FROM orbit.account_deletion_jobs " +
+        "WHERE status = 'completed' AND storage_fence_verified_at IS NULL " +
+        "AND updated_at <= now() - interval '5 minutes' " +
+        "AND id <> ALL($1::uuid[]) " +
+        "ORDER BY updated_at ASC LIMIT 1 FOR UPDATE SKIP LOCKED",
+        [skippedIds],
+      );
+      if (pending.rowCount !== 1) {
+        await client.query("COMMIT");
+        transactionStarted = false;
+        break;
+      }
+
+      const job = pending.rows[0];
+      selectedId = job.id;
+      await storage.deleteUserObjects(job.user_id);
+      const verified = await client.query(
+        "UPDATE orbit.account_deletion_jobs " +
+        "SET storage_fence_verified_at = now() " +
+        "WHERE id = $1::uuid AND status = 'completed' " +
+        "AND storage_fence_verified_at IS NULL RETURNING id",
+        [job.id],
+      );
+      if (verified.rowCount !== 1) {
+        throw new Error("STORAGE_DELETION_FENCE_RECEIPT_CONFLICT");
+      }
+
+      await client.query("COMMIT");
+      transactionStarted = false;
     } catch {
-      // Keep the permanent marker and retry during the next sweep.
+      if (transactionStarted) await client.query("ROLLBACK").catch(() => undefined);
+      if (!selectedId) {
+        throw new Error("STORAGE_DELETION_FENCE_RECOVERY_QUERY_FAILED");
+      }
+      // One broken prefix must not starve unrelated completed deletions in
+      // this pass. Its receipt stays null and it is retried next interval.
+      skippedIds.push(selectedId);
       failed = true;
+    } finally {
+      client.release();
     }
   }
+
   if (failed) throw new Error("STORAGE_DELETION_FENCE_PURGE_FAILED");
 }
 
