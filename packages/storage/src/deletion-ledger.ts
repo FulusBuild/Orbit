@@ -363,6 +363,10 @@ export class S3DeletionLedger {
     if (!head) throw new StorageError("io_error");
     const validated = assertHead(head.value);
     if (validated.pending) throw new StorageError("io_error");
+    if (!Number.isSafeInteger(afterSequence) || afterSequence < 0 ||
+        afterSequence > validated.committedSequence) {
+      throw new StorageError("io_error");
+    }
 
     const events: DeletionIntent[] = [];
     let previousDigest = "0".repeat(64);

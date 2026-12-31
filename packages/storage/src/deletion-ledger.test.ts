@@ -200,3 +200,19 @@ test("an idempotent retry settles a pending append after its user index was writ
   assert.equal(events.length, 1);
   assert.equal(events[0].eventId, retry.eventId);
 });
+
+test("ledger rejects checkpoints ahead of the committed head and invalid cursors", async () => {
+  const store = makeStore();
+  const ledger = createLedger(store.fetchImpl);
+  await ledger.appendDeletionIntent(userA);
+
+  assert.deepEqual(await ledger.listDeletionIntents(1), []);
+  for (const cursor of [2, -1, 1.5, Number.MAX_SAFE_INTEGER + 1]) {
+    await assert.rejects(
+      ledger.listDeletionIntents(cursor),
+      (error: unknown) => Boolean(
+        error && typeof error === "object" && "code" in error && error.code === "io_error",
+      ),
+    );
+  }
+});
