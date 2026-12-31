@@ -101,7 +101,7 @@ try {
     encoding: "utf8",
     timeout: 10000,
     detached: true,
-    env: { NODE_ENV: "production", PATH: process.env.PATH ?? "/usr/local/bin:/usr/bin:/bin" },
+    env: { NODE_ENV: "production", PATH: process.env.PATH ?? "/usr/local/bin:/usr/bin:/bin", HOME: directory, TMPDIR: tmpdir() },
     stdio: ["ignore", "pipe", "pipe"],
   });
   const stderr = result.stderr ?? "";
