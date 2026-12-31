@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useEffect, useMemo, useState, type FormEvent } from "react";
+import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import { authClient } from "../lib/auth-client";
 
 type Section = "Home" | "Memories" | "Import" | "Settings";
@@ -72,6 +72,8 @@ export default function HomePage() {
   const [importRefreshKey, setImportRefreshKey] = useState(0);
   const [selectedCandidateIds, setSelectedCandidateIds] = useState<string[]>([]);
   const [sourcePreview, setSourcePreview] = useState<SourcePreview | null>(null);
+  const sourceDialogRef = useRef<HTMLElement | null>(null);
+  const sourceReturnFocusRef = useRef<HTMLElement | null>(null);
   const [selectedMemoryIds, setSelectedMemoryIds] = useState<string[]>([]);
   const [conflicts, setConflicts] = useState<MemoryConflict[]>([]);
   const [conflictRefreshKey, setConflictRefreshKey] = useState(0);
@@ -526,7 +528,65 @@ export default function HomePage() {
     }
   }
 
+  useEffect(() => {
+    if (!sourcePreview) return;
+
+    const dialog = sourceDialogRef.current;
+    if (!dialog) return;
+
+    const focusableSelector = [
+      "button:not([disabled])",
+      "a[href]",
+      "input:not([disabled])",
+      "textarea:not([disabled])",
+      "select:not([disabled])",
+      '[tabindex]:not([tabindex="-1"])',
+    ].join(",");
+    const focusableElements = () =>
+      Array.from(dialog.querySelectorAll<HTMLElement>(focusableSelector))
+        .filter((element) => element.getAttribute("aria-hidden") !== "true");
+    const first = focusableElements()[0];
+    (first ?? dialog).focus();
+
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") {
+        event.preventDefault();
+        setSourcePreview(null);
+        return;
+      }
+      if (event.key !== "Tab") return;
+
+      const elements = focusableElements();
+      if (elements.length === 0) {
+        event.preventDefault();
+        dialog.focus();
+        return;
+      }
+
+      const firstElement = elements[0];
+      const lastElement = elements[elements.length - 1];
+      const activeElement = document.activeElement;
+      if (event.shiftKey && (activeElement === firstElement || !dialog.contains(activeElement))) {
+        event.preventDefault();
+        lastElement.focus();
+      } else if (!event.shiftKey && (activeElement === lastElement || !dialog.contains(activeElement))) {
+        event.preventDefault();
+        firstElement.focus();
+      }
+    };
+
+    document.addEventListener("keydown", handleKeyDown);
+    return () => {
+      document.removeEventListener("keydown", handleKeyDown);
+      const returnFocus = sourceReturnFocusRef.current;
+      sourceReturnFocusRef.current = null;
+      if (returnFocus?.isConnected) returnFocus.focus();
+    };
+  }, [sourcePreview]);
+
   async function viewSource(source: MemorySource) {
+    const activeElement = document.activeElement;
+    sourceReturnFocusRef.current = activeElement instanceof HTMLElement ? activeElement : null;
     try {
       const response = await fetch(API_URL + "/v1/sources/" + source.sourceId + "/passages/" + source.passageId, {
         credentials: "include", cache: "no-store",
@@ -720,7 +780,7 @@ export default function HomePage() {
 
         {notice && <div className="notice" role="status">{notice}<button onClick={() => setNotice("")} aria-label="Dismiss message">×</button></div>}
         {loadError && <div className="notice error" role="alert">{loadError}</div>}
-        {sourcePreview && <div className="source-backdrop" role="presentation" onClick={() => setSourcePreview(null)}><section className="source-dialog" role="dialog" aria-modal="true" aria-labelledby="source-dialog-title" onClick={(event) => event.stopPropagation()}><button className="source-close" onClick={() => setSourcePreview(null)} aria-label="Close source">×</button><p className="eyebrow">ORIGINAL SOURCE</p><h2 id="source-dialog-title">{sourcePreview.title}</h2><p className="source-excerpt">{sourcePreview.text_excerpt}</p><button className="secondary-button" onClick={() => setSourcePreview(null)}>Close</button></section></div>}
+        {sourcePreview && <div className="source-backdrop" role="presentation" onClick={() => setSourcePreview(null)}><section ref={sourceDialogRef} className="source-dialog" role="dialog" aria-modal="true" aria-labelledby="source-dialog-title" tabIndex={-1} onClick={(event) => event.stopPropagation()}><button className="source-close" onClick={() => setSourcePreview(null)} aria-label="Close source">×</button><p className="eyebrow">ORIGINAL SOURCE</p><h2 id="source-dialog-title">{sourcePreview.title}</h2><p className="source-excerpt">{sourcePreview.text_excerpt}</p><button className="secondary-button" onClick={() => setSourcePreview(null)}>Close</button></section></div>}
 
         {section === "Home" && <>
           <div className="welcome">
