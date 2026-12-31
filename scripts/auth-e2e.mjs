@@ -833,6 +833,25 @@ async function stopChild(child) {
   });
 }
 
+async function cleanupStep(name, operation, timeoutMs = 10_000) {
+  let timer;
+  try {
+    await Promise.race([
+      Promise.resolve().then(operation),
+      new Promise((_, reject) => {
+        timer = setTimeout(() => reject(new Error(`cleanup timed out after ${timeoutMs}ms`)), timeoutMs);
+      }),
+    ]);
+    console.log(`ORBIT E2E cleanup passed: ${name}`);
+  } catch (error) {
+    const detail = error instanceof Error ? error.message : String(error);
+    console.error(`ORBIT E2E cleanup failed: ${name}: ${detail}`);
+    process.exitCode = 1;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 async function waitForApi(child) {
   const deadline = Date.now() + 25_000;
   while (Date.now() < deadline) {
@@ -3603,20 +3622,20 @@ try {
   process.exitCode = 1;
 } finally {
   if (workerPaused && worker && worker.exitCode === null) worker.kill("SIGCONT");
-  await stopChild(realParserWorker);
-  process.stdout.write("ORBIT E2E cleanup: real parser worker stopped.\\n");
-  await stopChild(worker2);
-  process.stdout.write("ORBIT E2E cleanup: second worker stopped.\\n");
-  await stopChild(worker);
-  process.stdout.write("ORBIT E2E cleanup: primary worker stopped.\\n");
-  await stopChild(api);
-  process.stdout.write("ORBIT E2E cleanup: API stopped.\\n");
-  await parserSandbox.close();
-  process.stdout.write("ORBIT E2E cleanup: parser mock closed.\\n");
-  await aiProvider.close();
-  process.stdout.write("ORBIT E2E cleanup: AI mock closed.\\n");
-  await smtp.close();
-  process.stdout.write("ORBIT E2E cleanup: SMTP mock closed.\\n");
-  await rm(storageRoot, { recursive: true, force: true });
-  process.stdout.write("ORBIT E2E cleanup: temporary storage removed.\\n");
+  await cleanupStep("real parser worker", () => stopChild(realParserWorker), 20_000);
+  await cleanupStep("second worker", () => stopChild(worker2), 20_000);
+  await cleanupStep("primary worker", () => stopChild(worker), 20_000);
+  await cleanupStep("API", () => stopChild(api), 20_000);
+  await cleanupStep("parser mock", () => parserSandbox.close(), 5_000);
+  await cleanupStep("AI mock", () => aiProvider.close(), 5_000);
+  await cleanupStep("SMTP mock", () => smtp.close(), 5_000);
+  await cleanupStep("temporary storage", () => rm(storageRoot, { recursive: true, force: true }), 5_000);
+  await new Promise((resolve) => process.stdout.write(
+    `ORBIT E2E cleanup finished with exit code ${process.exitCode ?? 0}.\\n`,
+    resolve,
+  ));
+  // This is a standalone CI process. All owned children and local servers have
+  // been explicitly stopped above; do not let an unrelated keep-alive handle
+  // hold the successful E2E run open indefinitely.
+  process.exit(process.exitCode ?? 0);
 }
