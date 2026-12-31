@@ -20,7 +20,7 @@ data "aws_iam_policy_document" "kms" {
       "kms:Decrypt",
       "kms:Encrypt",
       "kms:GenerateDataKey",
-      "kms:DescribeKey"
+      "kms:DescribeKey",
     ]
     resources = ["*"]
 
@@ -157,9 +157,9 @@ resource "aws_s3_bucket_policy" "private_data" {
 
 data "aws_iam_policy_document" "api" {
   statement {
-    sid    = "OperatePrivateObjects"
-    effect = "Allow"
-    actions = ["s3:GetObject", "s3:PutObject", "s3:DeleteObjectVersion"]
+    sid       = "OperatePrivateObjects"
+    effect    = "Allow"
+    actions   = ["s3:GetObject", "s3:PutObject", "s3:DeleteObjectVersion"]
     resources = ["${aws_s3_bucket.private_data.arn}/*"]
   }
 
@@ -186,9 +186,9 @@ data "aws_iam_policy_document" "api" {
 
 data "aws_iam_policy_document" "worker" {
   statement {
-    sid    = "OperatePrivateObjectsAndVersions"
-    effect = "Allow"
-    actions = ["s3:GetObject", "s3:PutObject", "s3:DeleteObjectVersion"]
+    sid       = "OperatePrivateObjectsAndVersions"
+    effect    = "Allow"
+    actions   = ["s3:GetObject", "s3:PutObject", "s3:DeleteObjectVersion"]
     resources = ["${aws_s3_bucket.private_data.arn}/*"]
   }
 
