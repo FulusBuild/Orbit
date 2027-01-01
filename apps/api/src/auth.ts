@@ -5,7 +5,7 @@ import { withUser } from "@orbit/db";
 import { appPool } from "./database.js";
 import { enqueueAccountDeletion } from "./queue.js";
 import { env } from "./env.js";
-import { sendAuthEmail } from "./email.js";
+import { AuthEmailDeliveryError, AuthEmailUnavailableError, sendAuthEmail } from "./email.js";
 
 export const authPool = new Pool({
   connectionString: env.AUTH_DATABASE_URL,
@@ -75,7 +75,7 @@ export const auth = betterAuth({
             await enqueueAccountDeletion({ deletionId, userId: user.id });
           } catch {
             // The durable account_deletion_jobs row is recovered by the worker.
-            process.stderr.write("ORBIT account deletion dispatch is pending.\\n");
+            process.stderr.write("ORBIT account deletion dispatch is pending.\n");
           }
         }
       },
@@ -94,25 +94,36 @@ export const auth = betterAuth({
       resetUrl.searchParams.set("token", token);
       const link = resetUrl.toString();
 
-      // Do not let mail delivery timing reveal whether an account exists.
+      // Keep the response generic to avoid revealing whether an email belongs
+      // to an account. Delivery failures are recorded without PII or SMTP data.
       void sendAuthEmail({
         to: user.email,
         subject: "Reset your ORBIT password",
-        text: `Use this link to reset your password: ${link}\n\nIf you did not request this, you can ignore this email.`,
-        html: `<p>Use this link to reset your ORBIT password:</p><p><a href="${escapeHtml(link)}">Reset password</a></p><p>If you did not request this, you can ignore this email.</p>`,
-      }).catch(() => process.stderr.write("ORBIT password-reset email delivery failed.\n"));
+        text: "Use this link to reset your password: " + link +
+          "\n\nIf you did not request this, you can ignore this email.",
+        html: "<p>Use this link to reset your ORBIT password:</p><p><a href=\"" +
+          escapeHtml(link) +
+          "\">Reset password</a></p><p>If you did not request this, you can ignore this email.</p>",
+      }).catch((error) => logAuthEmailFailure("password-reset", error));
     },
   },
   emailVerification: {
     sendOnSignUp: true,
     autoSignInAfterVerification: true,
     sendVerificationEmail: async ({ user, url }) => {
-      await sendAuthEmail({
-        to: user.email,
-        subject: "Verify your ORBIT email",
-        text: `Verify your email address to finish creating your ORBIT account: ${url}`,
-        html: `<p>Verify your email address to finish creating your ORBIT account:</p><p><a href="${escapeHtml(url)}">Verify email address</a></p>`,
-      });
+      try {
+        await sendAuthEmail({
+          to: user.email,
+          subject: "Verify your ORBIT email",
+          text: "Verify your email address to finish creating your ORBIT account: " + url,
+          html: "<p>Verify your email address to finish creating your ORBIT account:</p><p><a href=\"" +
+            escapeHtml(url) +
+            "\">Verify email address</a></p>",
+        });
+      } catch (error) {
+        logAuthEmailFailure("verification", error);
+        throw error;
+      }
     },
   },
   advanced: {
@@ -122,6 +133,15 @@ export const auth = betterAuth({
     useSecureCookies: env.NODE_ENV === "production",
   },
 });
+
+function logAuthEmailFailure(purpose: "verification" | "password-reset", error: unknown): void {
+  const reason = error instanceof AuthEmailUnavailableError
+    ? "SMTP is not configured"
+    : error instanceof AuthEmailDeliveryError
+      ? "SMTP relay delivery failed"
+      : "unexpected email error";
+  process.stderr.write("ORBIT " + purpose + " email was not delivered: " + reason + ".\n");
+}
 
 function escapeHtml(value: string): string {
   return value.replace(/[&<>"']/g, (character) => ({

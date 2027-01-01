@@ -5,7 +5,8 @@ import { fromNodeHeaders } from "better-auth/node";
 import { withUser } from "@orbit/db";
 import { auth, authPool } from "./auth.js";
 import { appPool } from "./database.js";
-import { aiDisclosure, env } from "./env.js";
+import { aiDisclosure, env, smtpConfigured } from "./env.js";
+import { isAuthEmailDeliveryAction } from "./auth-email-routes.js";
 import { registerMemoryRoutes } from "./routes/memories.js";
 import { registerImportRoutes } from "./routes/imports.js";
 import { registerExportRoutes } from "./routes/exports.js";
@@ -47,6 +48,9 @@ app.get("/v1/public-config", async () => {
     "SELECT circuit_open FROM orbit.ai_global_usage WHERE singleton = true LIMIT 1",
   );
   return {
+    authEmailDelivery: {
+      available: smtpConfigured,
+    },
     aiProcessing: {
       ...aiDisclosure,
       enabled: aiDisclosure.enabled && globalState.rowCount === 1 && globalState.rows[0].circuit_open !== true,
@@ -65,14 +69,27 @@ app.route({
       return reply.code(403).send({ error: "This request origin is not allowed." });
     }
 
+    const authUrl = new URL(request.url, env.AUTH_BASE_URL);
+    if (
+      request.method === "POST" &&
+      !smtpConfigured &&
+      isAuthEmailDeliveryAction(authUrl.pathname)
+    ) {
+      // This guard is deliberately independent of the submitted email address:
+      // it keeps account-existence information private while failing clearly.
+      return reply.code(503).send({
+        code: "AUTH_EMAIL_UNAVAILABLE",
+        error: "Email delivery is not configured. Configure SMTP_HOST, SMTP_USER, SMTP_PASSWORD and SMTP_FROM before creating accounts, verifying email addresses or recovering passwords.",
+      });
+    }
+
     try {
-      const url = new URL(request.url, env.AUTH_BASE_URL);
       const headers = fromNodeHeaders(request.headers);
       const init: RequestInit = { method: request.method, headers };
       if (request.method !== "GET" && request.method !== "HEAD" && request.body !== undefined) {
         init.body = JSON.stringify(request.body);
       }
-      const response = await auth.handler(new Request(url, init));
+      const response = await auth.handler(new Request(authUrl, init));
       reply.code(response.status);
       const cookies = (response.headers as Headers & { getSetCookie?: () => string[] }).getSetCookie?.() ?? [];
       response.headers.forEach((value, key) => {

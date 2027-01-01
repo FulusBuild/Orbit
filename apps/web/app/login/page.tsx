@@ -33,7 +33,7 @@ export default function LoginPage() {
           redirectTo: `${window.location.origin}/reset-password`,
         });
         if (result.error) throw new Error(result.error.message ?? "We couldn't start password recovery.");
-        setMessage("If an account uses that email, a password-reset link will be sent.");
+        setMessage("If an account uses that email, ORBIT will attempt to send a password-reset link.");
       } else if (mode === "signup") {
         const result = await authClient.signUp.email({
           name,
@@ -66,7 +66,7 @@ export default function LoginPage() {
   const description = mode === "signup"
     ? "Start keeping the information that matters to you."
     : mode === "forgot"
-      ? "We'll send a secure link if an account matches that email."
+      ? "ORBIT will attempt delivery if an account matches that email."
       : "Sign in to return to your information.";
 
   return (
