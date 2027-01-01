@@ -10,3 +10,7 @@ __pycache__/
 *.pyc
 
 .orbit-storage/
+
+# Local developer environment and private files
+apps/web/.env.local
+.local/
