@@ -60,6 +60,13 @@ export function validateLocalDatabaseUrl(value, expectedUser, keyName = 'databas
   return url;
 }
 
+export function validateLocalClusterName(value) {
+  if (value !== 'orbit-staging-local') {
+    throw new Error('PostgreSQL is not the ORBIT local Compose cluster; refusing to modify this database.');
+  }
+  return value;
+}
+
 export function quoteSqlLiteral(value) {
   return `'${String(value).replaceAll("'", "''")}'`;
 }
@@ -179,6 +186,9 @@ async function main() {
     await delay(1000);
   }
   if (!ready) throw new Error('Local PostgreSQL did not become ready. Check `docker compose logs postgres`.');
+
+  const clusterName = execute('psql', [adminUrl.toString(), '-X', '-A', '-t', '-v', 'ON_ERROR_STOP=1', '-c', "SELECT current_setting('cluster_name', true);"], { capture: true });
+  validateLocalClusterName(clusterName);
 
   const stateSql = `SELECT (SELECT count(*) FROM pg_roles WHERE rolname IN (${REQUIRED_DB_ROLES.map(quoteSqlLiteral).join(',')}))::text || '|' || (SELECT count(*) FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace WHERE n.nspname NOT IN ('pg_catalog','information_schema') AND n.nspname NOT LIKE 'pg_toast%' AND c.relkind IN ('r','p'))::text;`;
   const [rolesText, tablesText] = execute('psql', [adminUrl.toString(), '-X', '-A', '-t', '-v', 'ON_ERROR_STOP=1', '-c', stateSql], { capture: true }).split('|');
