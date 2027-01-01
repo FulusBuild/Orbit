@@ -13,8 +13,8 @@ export function formatLocalAuthEmail(input: LocalAuthEmail): string {
   return [
     "",
     "========== ORBIT LOCAL EMAIL (NOT SENT) ==========",
-    \`To: \${singleLine(input.to)}\`,
-    \`Subject: \${singleLine(input.subject)}\`,
+    "To: " + singleLine(input.to),
+    "Subject: " + singleLine(input.subject),
     "",
     input.text.trim(),
     "========== END ORBIT LOCAL EMAIL =================",
