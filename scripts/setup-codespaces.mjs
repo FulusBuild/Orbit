@@ -20,16 +20,12 @@ export function resolveCodespacesOrigins(environment) {
     throw new Error("GitHub supplied an unexpected Codespaces forwarding domain; refusing to generate forwarding URLs.");
   }
 
-  const apiBaseUrl = `https://${name}-4000.${domain}`;
-  const webOrigin = `https://${name}-3000.${domain}`;
+  const apiBaseUrl = "https://" + name + "-4000." + domain;
+  const webOrigin = "https://" + name + "-3000." + domain;
   new URL(apiBaseUrl);
   new URL(webOrigin);
 
-  return {
-    apiBaseUrl,
-    webOrigin,
-    apiHost: "0.0.0.0",
-  };
+  return { apiBaseUrl, webOrigin, apiHost: "0.0.0.0" };
 }
 
 function writePrivate(path, content) {
@@ -45,7 +41,7 @@ function runLocalSetup() {
   });
   if (result.error) throw result.error;
   if (result.status !== 0) {
-    throw new Error(`The guarded local setup failed${result.status === null ? "" : ` (exit ${result.status})`}.`);
+    throw new Error("The guarded local setup failed" + (result.status === null ? "" : " (exit " + result.status + ")") + ".");
   }
 }
 
@@ -70,10 +66,10 @@ function main() {
     NEXT_PUBLIC_API_URL: origins.apiBaseUrl,
   }));
 
-  process.stdout.write("\\nORBIT is configured for private GitHub Codespaces ports.\\n");
-  process.stdout.write("Start the app with: npm run dev:local\\n");
-  process.stdout.write("Open the private ORBIT web port (3000) from the Ports panel.\\n");
-  process.stdout.write("Hosted AI remains disabled. No AWS, SMTP or paid API is configured.\\n");
+  process.stdout.write("\nORBIT is configured for private GitHub Codespaces ports.\n");
+  process.stdout.write("Start the app with: npm run dev:local\n");
+  process.stdout.write("Open the private ORBIT web port (3000) from the Ports panel.\n");
+  process.stdout.write("Hosted AI remains disabled. No AWS, SMTP or paid API is configured.\n");
 }
 
 const invokedPath = process.argv[1] ? pathToFileURL(resolve(process.argv[1])).href : "";
@@ -82,7 +78,7 @@ if (import.meta.url === invokedPath) {
     main();
   } catch (error) {
     const message = error instanceof Error ? error.message : "Unknown Codespaces setup error";
-    process.stderr.write(`ORBIT Codespaces setup stopped safely: ${message}\\n`);
+    process.stderr.write("ORBIT Codespaces setup stopped safely: " + message + "\n");
     process.exitCode = 1;
   }
 }
