@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { parseEnvFile, upsertEnvFile, validateLocalDatabaseUrl, quoteSqlLiteral } from './setup-local.mjs';
+import { parseEnvFile, upsertEnvFile, validateLocalDatabaseUrl, validateLocalClusterName, quoteSqlLiteral } from './setup-local.mjs';
 
 test('parses env values without treating comments as variables', () => {
   assert.deepEqual(parseEnvFile('# note\nA=one\nB="two words"\nC=three=parts\n'), { A: 'one', B: 'two words', C: 'three=parts' });
@@ -20,4 +20,9 @@ test('accepts only loopback orbit database URLs and expected role', () => {
 
 test('escapes SQL string literals', () => {
   assert.equal(quoteSqlLiteral("it's safe"), "'it''s safe'");
+});
+
+test('requires the dedicated local Compose PostgreSQL cluster', () => {
+  assert.equal(validateLocalClusterName('orbit-staging-local'), 'orbit-staging-local');
+  assert.throws(() => validateLocalClusterName('production'), /refusing to modify this database/);
 });
