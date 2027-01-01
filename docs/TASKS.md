@@ -63,7 +63,7 @@ The latest completed verification at the time of this update is ORBIT CI #773 on
 
 ## Developer experience
 
-- [x] Add `npm run setup:local` for a guarded, one-command local bootstrap. It installs dependencies only when absent, creates local-only credentials, starts only the Compose PostgreSQL service, refuses remote/non-`orbit` database URLs and partial schemas, preserves existing local data, and leaves hosted AI/email/cloud services disabled. Its safety helpers are covered by `scripts/setup-local.test.mjs` and the ORBIT CI workflow.
+- [x] Add `npm run setup:local` for a guarded, one-command local bootstrap. It installs dependencies only when absent, creates local-only credentials, starts only the Compose PostgreSQL service, refuses remote/non-`orbit` database URLs, verifies the local Compose cluster identity and rejects partial schemas, preserves existing local data, and leaves hosted AI/email/cloud services disabled. Its safety helpers are covered by `scripts/setup-local.test.mjs` and the ORBIT CI workflow.
 
 ## Long-term product roadmap (not V1 release gates)
 
