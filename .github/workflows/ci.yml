@@ -47,9 +47,12 @@ jobs:
       - name: Install dependencies
         run: npm ci --no-audit --no-fund
 
-      - name: Test local setup safety guards
+      - name: Test local and Codespaces setup safety guards
         run: |
           node --check scripts/setup-local.mjs
+          node --check scripts/setup-codespaces.mjs
+          node --check scripts/dev-local.mjs
+          node --check scripts/setup-codespaces.test.mjs
           npm run test:setup:local
 
       - name: Build shared workspace packages
