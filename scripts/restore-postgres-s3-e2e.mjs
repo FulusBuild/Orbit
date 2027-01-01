@@ -402,6 +402,70 @@ async function main() {
     delete restoreEnv.ORBIT_S3_KMS_KEY_ID;
     delete restoreEnv.ORBIT_DELETION_LEDGER_KMS_KEY_ID;
 
+    // Inject a queue purge failure after the restore command has fenced the
+    // owner and purged every object version. The database/auth rows and queue
+    // row must remain intact, and the failed manifest must be verifiable.
+    const failureFunction = "local_restore_test_block_queue_delete";
+    const failureTrigger = "local_restore_test_fail_queue_purge";
+    await adminPool.query(`
+      CREATE FUNCTION orbit.${failureFunction}()
+      RETURNS trigger
+      LANGUAGE plpgsql
+      AS $function$
+      BEGIN
+        RAISE EXCEPTION 'LOCAL_RESTORE_TEST_INJECTED_QUEUE_PURGE_FAILURE';
+      END
+      $function$
+    `);
+    await adminPool.query(
+      "CREATE TRIGGER " + quoteIdentifier(failureTrigger) +
+      " BEFORE DELETE ON pgboss.job FOR EACH ROW WHEN (OLD.data->>'userId' = '" +
+      deletedUserId + "') EXECUTE FUNCTION orbit." + quoteIdentifier(failureFunction) + "()",
+    );
+
+    assert.throws(
+      () => runRestore(restoreEnv),
+      /LOCAL_RESTORE_CHILD_FAILED/,
+      "the first production restore attempt must fail closed when queue purge fails",
+    );
+    const failedManifest = JSON.parse(await readFile(manifestPath, "utf8"));
+    assert.equal(failedManifest.status, "failed");
+    assert.equal(failedManifest.failureCount, 1);
+    assert.equal(failedManifest.resultDigest, digestManifest(failedManifest));
+
+    assert.equal(
+      (await adminPool.query("SELECT 1 FROM orbit.users WHERE id = $1::uuid", [deletedUserId])).rowCount,
+      1,
+      "database owner row must remain when queue purge fails",
+    );
+    assert.equal(
+      (await adminPool.query('SELECT 1 FROM authn."user" WHERE id = $1::uuid', [deletedUserId])).rowCount,
+      1,
+      "Better Auth identity must remain when queue purge fails",
+    );
+    assert.equal(
+      Number((await adminPool.query(
+        "SELECT count(*)::int AS count FROM pgboss.job WHERE data->>'userId' = $1",
+        [deletedUserId],
+      )).rows[0].count),
+      1,
+      "queue job must remain when its deletion fails",
+    );
+    assert.deepEqual(
+      await listVersions(dataClient, deletedUserId + "/"),
+      [],
+      "the already-completed object purge must remain complete after a later step fails",
+    );
+
+    await adminPool.query(
+      "DROP TRIGGER " + quoteIdentifier(failureTrigger) + " ON pgboss.job",
+    );
+    await adminPool.query(
+      "DROP FUNCTION orbit." + quoteIdentifier(failureFunction) + "()",
+    );
+
+    // Retry the actual production command after removing the injected failure.
+    // The retained owner fence and already-empty object prefix must be safe.
     runRestore(restoreEnv);
     const firstManifest = JSON.parse(await readFile(manifestPath, "utf8"));
     assert.equal(firstManifest.status, "reconciled");
@@ -430,6 +494,8 @@ async function main() {
       deletedAllObjectVersionsAndDeleteMarkers: true,
       deletedActiveQueueJob: true,
       unrelatedOwnerPreserved: true,
+      partialQueuePurgeFailureRecorded: true,
+      restoreRetryAfterPartialPurge: true,
       repeatedRestoreIsIdempotent: true,
       manifestDigestVerified: true,
       noAwsResourcesUsed: true,
