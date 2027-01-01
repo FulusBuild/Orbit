@@ -55,7 +55,7 @@ For the included local PostgreSQL service, run this once from the repository roo
 npm run setup:local
 ```
 
-The helper installs locked npm dependencies when needed, creates local environment files and random secrets, starts only the Compose PostgreSQL service, applies numbered migrations only when the `orbit` database is empty, configures restricted local roles, and prepares Better Auth and pg-boss. It uses local filesystem storage, console-only auth email and keeps hosted AI disabled. It refuses remote databases and database names other than `orbit`, stops on a partially initialized schema, and never deletes the Docker volume or existing database records.
+The helper installs locked npm dependencies when needed, creates local environment files and random secrets, starts only the Compose PostgreSQL service, applies numbered migrations only when the `orbit` database is empty, configures restricted local roles, and prepares Better Auth and pg-boss. It uses local filesystem storage, console-only auth email and keeps hosted AI disabled. It refuses remote databases, database names other than `orbit`, and PostgreSQL servers without the dedicated `orbit-staging-local` Compose cluster marker, stops on a partially initialized schema, and never deletes the Docker volume or existing database records.
 
 Then open three terminals at the repository root:
 
