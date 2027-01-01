@@ -67,6 +67,29 @@ export function validateLocalClusterName(value) {
   return value;
 }
 
+export function validateLocalSchemaState({
+  roleCount,
+  tableCount,
+  missingTables = [],
+  hasMemoryCurationColumn,
+  hasMemoryCategoryConstraint,
+}) {
+  if (roleCount === 0 && tableCount === 0) return 'fresh';
+
+  const isComplete = roleCount === REQUIRED_DB_ROLES.length
+    && tableCount > 0
+    && missingTables.length === 0
+    && hasMemoryCurationColumn
+    && hasMemoryCategoryConstraint;
+  if (isComplete) return 'existing';
+
+  throw new Error(
+    'The local orbit database appears partially initialized or is missing required ORBIT migrations. ' +
+    'No schema changes were made. Inspect it or create a new disposable local database, then run setup again. ' +
+    'The helper never drops volumes or deletes database data.',
+  );
+}
+
 export function quoteSqlLiteral(value) {
   return `'${String(value).replaceAll("'", "''")}'`;
 }
@@ -192,17 +215,38 @@ async function main() {
   const clusterName = execute('psql', [adminUrl.toString(), '-X', '-A', '-t', '-v', 'ON_ERROR_STOP=1', '-c', "SELECT current_setting('cluster_name', true);"], { capture: true });
   validateLocalClusterName(clusterName);
 
-  const stateSql = `SELECT (SELECT count(*) FROM pg_roles WHERE rolname IN (${REQUIRED_DB_ROLES.map(quoteSqlLiteral).join(',')}))::text || '|' || (SELECT count(*) FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace WHERE n.nspname NOT IN ('pg_catalog','information_schema') AND n.nspname NOT LIKE 'pg_toast%' AND c.relkind IN ('r','p'))::text;`;
-  const [rolesText, tablesText] = execute('psql', [adminUrl.toString(), '-X', '-A', '-t', '-v', 'ON_ERROR_STOP=1', '-c', stateSql], { capture: true }).split('|');
-  const roleCount = Number(rolesText);
-  const tableCount = Number(tablesText);
-  if (roleCount === 0 && tableCount === 0) {
+  const requiredTables = [
+    'orbit.users',
+    'orbit.memories',
+    'orbit.sources',
+    'orbit.ai_processing_consents',
+    'orbit.processing_attempts',
+    'orbit.ai_usage',
+    'orbit.ai_global_usage',
+    'orbit.file_purges',
+    'orbit.account_deletion_jobs',
+  ];
+  const requiredTableValues = requiredTables.map((table) => `(${quoteSqlLiteral(table)})`).join(',');
+  const stateSql = `SELECT
+    (SELECT count(*) FROM pg_roles WHERE rolname IN (${REQUIRED_DB_ROLES.map(quoteSqlLiteral).join(',')}))::text || '|' ||
+    (SELECT count(*) FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace WHERE n.nspname NOT IN ('pg_catalog','information_schema') AND n.nspname NOT LIKE 'pg_toast%' AND c.relkind IN ('r','p'))::text || '|' ||
+    COALESCE((SELECT string_agg(required.rel, ',') FROM (VALUES ${requiredTableValues}) AS required(rel) WHERE to_regclass(required.rel) IS NULL), '') || '|' ||
+    (EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema = 'orbit' AND table_name = 'memories' AND column_name = 'user_edited_at'))::text || '|' ||
+    (EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid = to_regclass('orbit.memories') AND conname = 'memories_category_check'))::text;`;
+  const [rolesText, tablesText, missingTablesText, hasMemoryCurationColumnText, hasMemoryCategoryConstraintText] =
+    execute('psql', [adminUrl.toString(), '-X', '-A', '-t', '-v', 'ON_ERROR_STOP=1', '-c', stateSql], { capture: true }).split('|');
+  const schemaState = validateLocalSchemaState({
+    roleCount: Number(rolesText),
+    tableCount: Number(tablesText),
+    missingTables: missingTablesText ? missingTablesText.split(',') : [],
+    hasMemoryCurationColumn: hasMemoryCurationColumnText === 'true',
+    hasMemoryCategoryConstraint: hasMemoryCategoryConstraintText === 'true',
+  });
+  if (schemaState === 'fresh') {
     console.log('Fresh local database detected; applying numbered migrations and RLS checks...');
     execute('npm', ['run', 'db'], { env: localEnvironment });
-  } else if (roleCount !== REQUIRED_DB_ROLES.length || tableCount === 0) {
-    throw new Error('The local orbit database appears partially initialized. No migrations were rerun. Inspect it or create a new disposable local database, then run setup again. The helper never drops volumes or deletes database data.');
   } else {
-    console.log('Existing local ORBIT schema detected; preserving its data and skipping numbered migrations.');
+    console.log('Complete local ORBIT schema detected; preserving data and skipping numbered migrations.');
   }
 
   const alterStatements = Object.entries(rolePasswords).map(([role, password]) =>
