@@ -141,17 +141,27 @@ No paid AWS service is needed for the development work described here. AWS-speci
 
 ## 7. Hosted AI configuration
 
-No provider is selected or configured in the repository. Hosted extraction remains disabled until all provider settings are deliberately supplied.
+Hosted AI is disabled by default in both the API and worker. Manual memory creation, search and export do not require an AI provider. Enable AI only after selecting a provider, verifying its current plan, and entering the required provider settings deliberately.
 
-Before enabling it, configure the following together in the root `.env`:
+### Suggested zero-cost evaluation: Groq Free
+
+ORBIT's current provider adapter uses the OpenAI Chat Completions JSON-object contract. Groq documents an OpenAI-compatible endpoint at `https://api.groq.com/openai/v1`; its `openai/gpt-oss-20b` model supports JSON Object Mode, which matches the request format ORBIT sends. See the [Groq OpenAI compatibility guide](https://console.groq.com/docs/openai), [model page](https://console.groq.com/docs/model/openai/gpt-oss-20b) and [structured-output guide](https://console.groq.com/docs/structured-outputs).
+
+Groq's published Free-plan table currently lists the GPT-OSS 20B model at 10 requests/minute, 100 requests/day, 8,000 tokens/minute and 200,000 tokens/day. These are ceilings, not a guaranteed allowance for every account; check the exact values in your own [Groq Limits page](https://console.groq.com/settings/limits) before activating the provider. Stay on the Free plan: Groq says a valid payment method is required to upgrade to its pay-as-you-go Developer plan. Do not add a payment method or upgrade for this zero-cost evaluation. See [Groq rate limits](https://console.groq.com/docs/rate-limits) and [billing FAQs](https://console.groq.com/docs/billing-faqs).
+
+Before sending personal context, enable **Global Zero Data Retention (ZDR)** in Groq Console → Data Controls. Groq's Trust Center says inputs and outputs may be retained for up to 30 days for reliability/abuse investigations unless ZDR is enabled; it also says customer data is not used to train Groq's own models. ZDR is available to all customers. See [Groq's data controls](https://console.groq.com/docs/your-data) and [Trust Center FAQ](https://trust.groq.com/faq). A provider still receives and processes the text during inference; ZDR is not local processing.
+
+Use the commented Groq profile in the root `.env.example` as a starting point. Its conservative caps (25 requests/day, 150,000 estimated input tokens/day, 4,000 input characters and 1,000 output tokens per request) leave headroom below the published Free-plan quotas. Start with short, non-sensitive test text. The zero token prices in that Free-plan-only example are for ORBIT's internal usage estimate; they must not be reused on a paid plan. ORBIT cannot override a provider's account tier or guarantee that an account remains on a free plan.
+
+### Other providers
+
+Before enabling any other OpenAI-compatible provider, configure these together in root `.env`:
 - `AI_API_BASE_URL`, `AI_API_KEY`, `AI_MODEL`.
 - `AI_PROVIDER_NAME`, `AI_PROVIDER_PRIVACY_URL`, `AI_PROVIDER_DATA_TERMS_URL`.
 - `AI_INPUT_COST_MICROUSD_PER_MILLION_TOKENS` and `AI_OUTPUT_COST_MICROUSD_PER_MILLION_TOKENS`.
 - `AI_GLOBAL_MAX_DAILY_COST_MICROUSD`.
 
-The provider must support the OpenAI Chat Completions JSON-object contract. Verify current pricing, free-quota limits, overage behavior and data-retention terms directly with the selected provider before entering these values. The API key is server-side only and must never be committed or exposed to the browser. Users must see the provider disclosure before consenting to external processing.
-
-For a provider plan that is genuinely free and cannot bill the account, the input/output rate values may both be `0`; the cost calculator will then record zero estimated cost. That is **not** a spend safeguard if the provider can start charging after a free quota or trial. For quota-based plans, enter the real overage rates, set a hard spending cap with the provider (or disable paid billing), and lower `AI_GLOBAL_MAX_DAILY_REQUESTS` / `AI_GLOBAL_MAX_DAILY_INPUT_TOKENS` below the free allowance. ORBIT's local counters cannot enforce a provider's billing policy or guarantee free access.
+Verify current pricing, free-quota limits, overage behavior and data-retention terms directly with the provider before entering these values. The API key is server-side only and must never be committed or exposed to the browser. Users must see the provider disclosure before consenting to external processing. For quota-based plans that can become billable, use the actual overage rates and provider-side spending controls; ORBIT's local counters cannot enforce a provider's billing policy.
 
 There is no requirement to run a local model. Building or training an ORBIT-owned mini model is out of the current product scope. The files in `benchmarks/extraction/` are parked optional research, not a required milestone.
 
@@ -218,7 +228,7 @@ Database tests require migrations and restricted role grants to have been applie
 
 ## 11. Verification status and release gates
 
-**ORBIT CI #765 passed** on commit `7bf5dbebe225002f970050464971261e50f33440` ([run](https://github.com/FulusBuild/Orbit/actions/runs/53058055399)). Along with database/RLS/grant/security checks, Terraform formatting and backend-free validation, package builds/tests, SeaweedFS protocol checks, parser sandbox checks and the full application lifecycle E2E, this run completed the new local PostgreSQL + S3 restore drill.
+**Latest verification: ORBIT CI #771 passed all 47 reported workflow steps** on 1 January 2027 at commit `cd05f1a60bbf40f7ba375dd5884ba7a754b81ae3` ([run](https://github.com/FulusBuild/Orbit/actions/runs/53075358580)). This includes the full API, worker and web builds, parser sandbox isolation, authentication/memory/import/export/account-deletion lifecycle E2E, database/RLS/security checks, local S3 integration and PostgreSQL + S3-compatible restore rehearsal. This CI uses disposable CI resources and local emulators only; it does not provision AWS.
 
 The restore drill cloned the disposable `orbit` database, used the dedicated restore-only worker and queue roles, created Better Auth identities and active pg-boss jobs, populated versioned private objects, wrote a signed deletion intent to a separate local ledger endpoint, and invoked the production `scripts/restore-reconcile.mjs` command twice. It verified deletion of the Better Auth identity, application user row, active queue job and every private-object version/delete marker; preservation of another user's identity, queue job and object; the completed deletion receipt; and the manifest digest. It also completed the full authentication/import/deletion lifecycle E2E, worker parser-child tests, web build and cleanup.
 
