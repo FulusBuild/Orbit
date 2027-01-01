@@ -8,3 +8,5 @@ benchmarks/extraction/private/
 benchmarks/extraction/runs/
 __pycache__/
 *.pyc
+
+.orbit-storage/

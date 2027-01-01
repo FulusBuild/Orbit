@@ -2,6 +2,8 @@
 
 Date: 2026-12-30
 
+> **Historical snapshot — superseded.** This audit records the starter repository and hosted execution environment as they stood on 30 December 2026. Its schema-gap and test-gap observations are historical, not the current implementation or verification status. Use [TASKS.md](TASKS.md), [ARCHITECTURE.md](ARCHITECTURE.md) and the latest CI run for current status. The benchmark notes below are historical experiment records; the local-model benchmark is now parked optional research, not a V1 gate.
+
 ## Environment checks
 
 - Node.js: v22.16.0 available.

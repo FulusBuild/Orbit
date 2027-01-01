@@ -7,18 +7,25 @@
   "properties": {
     "candidates": {
       "type": "array",
+      "maxItems": 30,
       "items": {
         "type": "object",
         "additionalProperties": false,
-        "required": ["content", "category", "origin", "confidence"],
+        "required": ["content", "category", "origin", "confidence", "source_passage_ids"],
         "properties": {
-          "content": {"type": "string", "minLength": 1},
+          "content": {"type": "string", "minLength": 8, "maxLength": 1200},
           "category": {
             "type": "string",
-            "enum": ["identity", "preference", "goal", "project", "relationship", "skill", "experience", "routine", "constraint", "other"]
+            "enum": ["Personal", "Preferences", "Goals", "Knowledge", "Decisions", "Projects", "Relationships"]
           },
           "origin": {"type": "string", "enum": ["stated", "inferred"]},
-          "confidence": {"type": "number", "minimum": 0, "maximum": 1}
+          "confidence": {"type": "number", "minimum": 0, "maximum": 1},
+          "source_passage_ids": {
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 5,
+            "items": {"type": "string", "format": "uuid"}
+          }
         }
       }
     }

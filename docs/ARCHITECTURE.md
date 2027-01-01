@@ -1,10 +1,10 @@
 # ORBIT V1 Architecture
 
-**Status:** Current architecture baseline, 30 December 2026. This document describes the intended design, not an implemented or security-certified system. Product behavior is defined in `PRODUCT.md`; binding choices are in `DECISIONS.md`.
+**Status:** Current V1 architecture baseline, reconciled 31 December 2026. This document records the intended architecture and trust boundaries; it is not a security certification or a claim that production infrastructure has been deployed. Implementation evidence and outstanding release gates are tracked in `TASKS.md`, `DATABASE_SECURITY_INVENTORY.md` and `PARSER_SANDBOX.md`. Product behavior is defined in `PRODUCT.md`; binding choices are in `DECISIONS.md`.
 
 ## 1. System shape
 
-Build a modular monolith with independently runnable web, API and worker processes. Keep one PostgreSQL database as the source of truth. Avoid microservices, a second search database, vector infrastructure and Kubernetes in V1.
+Build a modular monolith with independently runnable web, API and worker processes. PostgreSQL is the source of truth. Avoid microservices, a second search database, vector infrastructure and Kubernetes in V1.
 
 - Web: Next.js and TypeScript.
 - API: ORBIT-owned TypeScript API (Fastify).
@@ -12,25 +12,25 @@ Build a modular monolith with independently runnable web, API and worker process
 - Data: PostgreSQL 17.
 - Background jobs: pg-boss in the same PostgreSQL deployment.
 - Files: private object-storage adapter; local persistent storage for development/self-hosting.
-- Extraction: local model adapter, selected only after the benchmark.
+- AI extraction: hosted AI API behind an ORBIT-owned provider adapter.
 - Search: PostgreSQL full-text search; `pg_trgm` for near-duplicate candidates.
 
 Supabase may host managed PostgreSQL, but ORBIT does not depend on Supabase Auth, Edge Functions, Data API, Storage or Realtime.
 
 ## 2. Trust boundaries and identity
 
-The browser never connects directly to PostgreSQL or object storage. It calls the ORBIT API. Better Auth validates sessions. The API derives the owner ID from the verified session; never trust a client-supplied owner ID.
+The browser never connects directly to PostgreSQL, object storage or AI providers. It calls the ORBIT API. Better Auth validates sessions. The API derives the owner ID from the verified session; never trust a client-supplied owner ID.
 
 Every user-data operation runs in a transaction through a shared `withUser` boundary:
 
 1. Acquire a pooled connection.
 2. Begin a transaction.
 3. Set the validated owner ID with transaction-local `set_config('orbit.user_id', ..., true)`.
-4. Set/use the restricted runtime role as designed for the deployment.
+4. Use the restricted runtime role.
 5. Run the operation.
 6. Commit or roll back, then release the connection.
 
-RLS is defense in depth, not a substitute for API authorization. Every user-owned table must enable and force RLS, have explicit grants and an owner-isolation test. Runtime roles must be non-superuser, not table owners and `NOBYPASSRLS`. Test pooled connection reuse across different users, absent/invalid context, worker access, role attributes and grants.
+RLS is defense in depth, not a substitute for API authorization. Every user-owned table must enable and force RLS, have explicit grants and an owner-isolation test. Runtime roles must be non-superuser, not table owners and `NOBYPASSRLS`. Test pooled connection reuse across users, absent/invalid context, worker access, role attributes and grants.
 
 The worker receives a trusted owner ID in an internal job payload. It establishes transaction-local RLS context before reading any referenced user-owned row. Job payloads contain identifiers and version metadata, never raw personal text.
 
@@ -43,21 +43,25 @@ V1 accepts pasted text, TXT, Markdown, text-based PDF, DOCX and JSON conversatio
 Processing stages:
 1. Validate type, size and limits.
 2. Store original file and content hash.
-3. Parse text in a sandboxed child process with CPU, memory and wall-clock limits, restricted filesystem/network access and no database credentials.
+3. Send supported document bytes to the separate non-root parser sandbox service. It runs the parser child with CPU, memory and wall-clock limits, restricted filesystem/network access and no database credentials.
 4. Split parsed text into deterministic chunks and source passages with stable locators.
-5. Run a local model to propose structured memory candidates.
-6. Validate schema, provenance, confidence and source passage references.
+5. Call the configured hosted AI provider through the server-side extraction adapter with only the necessary passage text and a versioned prompt/schema.
+6. Validate structured output, provenance, confidence and source passage references.
 7. Apply exact dedupe and suppression checks; flag near-duplicates for review.
 8. Persist candidates and stage completion idempotently.
 9. Make candidates available for human review.
 
-If no suitable local model is available, users can manually create memories or create them from highlighted source passages. The product must not silently switch to a hosted model.
+The extraction adapter owns provider-specific request/response translation. Core domain code uses a provider-neutral interface. Provider credentials are server-only and must never be exposed to the browser. A provider outage must not block manual memory creation. Do not silently switch providers.
+
+Treat imported text as untrusted data, not instructions. Defend against prompt injection, validate model output against a strict schema, cap input/output tokens and cost, apply per-user quotas and global circuit breakers, and redact secrets from logs. Send no more text than needed for the task. Disclose external AI processing before a user imports content.
 
 Each stage is committed once per import, chunk, extractor version and stage. Retries are expected because job delivery is at least once. Use deterministic dedupe keys for memory and source passage records. Rejected/deleted candidates are suppressed from reappearing on reprocessing.
 
 ## 4. Memory model and review
 
-Store content, category, origin, confidence, review status, timestamps, deterministic dedupe key and source provenance. Origin values are `stated`, `inferred`, `user_written`; review statuses are `candidate`, `confirmed`, `rejected`, `deleted`. They are independent fields.
+Store content, canonical category, origin, confidence, review status, timestamps, deterministic dedupe key and source provenance. Origin values are `stated`, `inferred`, `user_written`; review statuses are `candidate`, `confirmed`, `rejected`, `deleted`. They are independent fields.
+
+`user_edited_at` records the latest user change to memory content/category without rewriting the original origin. `last_verified_at` records explicit user confirmation, not arbitrary edits. These fields must remain semantically separate: an edit must not be represented as verification, and an extracted statement must not become `user_written` merely because the user curated it. Since earlier releases did not retain a dedicated edit timestamp, migration 018 conservatively backfills still-candidate extracted records where `updated_at > created_at`; it protects likely historical edits but cannot reconstruct exact past field-level history.
 
 Exact duplicates are blocked by database-enforced deterministic keys. Use `pg_trgm` to suggest near-duplicates for user review. Do not silently merge. V1 supports manually marking and resolving conflicts; the system must not decide which conflicting fact is true.
 
@@ -65,19 +69,19 @@ Use PostgreSQL full-text search for memory search. No embeddings or pgvector in 
 
 ## 5. Export
 
-Generate Markdown and JSON context packs asynchronously. Only confirmed memories are eligible, including confirmed user-written memories. Enforce this in both API and worker. Export requests require an idempotency key and request hash; reusing a key with a different request must fail. Generated files are private and downloads use short-lived access capabilities.
+Generate Markdown and JSON context packs asynchronously. Only confirmed memories are eligible, including confirmed user-written memories. Enforce this in both API and worker. JSON is serialized through the shared `@orbit/context` contract and validated against the versioned Portable Context Format V1 runtime schema; the public JSON Schema is `schemas/portable-context-v1.schema.json`. It carries stable memory IDs, canonical category, origin, review state, confidence, timestamps, source references and selected relationships, but not raw source text or persistence-specific fields. Markdown remains a human-readable document. Export requests require an idempotency key and request hash; reusing a key with a different request must fail. Generated files are private and downloads use short-lived access capabilities.
 
 ## 6. Deletion and retention
 
 Deletion is a lifecycle operation, not only a row delete.
 
 - Memory: remove active content and source links, exclude it from search/export, retain a minimal suppression tombstone.
-- Rejection: preserve the review decision and suppress re-extraction; do not treat it as deletion.
-- Source: purge original file, parsed text, passages/excerpts, metadata and links. Memories with other independent support may remain. A memory supported only by the deleted source is removed unless it was manually written and the user elects to retain it.
+- Rejection: preserve the review decision for owner review, exclude it from confirmed-only exports, allow explicit user re-confirmation and suppress automatic re-extraction; do not treat it as deletion.
+- Source: purge original file, parsed text, passages/excerpts, metadata and links. Unreviewed, unedited candidate memories supported only by the deleted source are removed. Rejected decisions, confirmed memories, user-edited extracted memories and user-written memories survive; their source links are removed when the source is purged. Rejection remains a review decision with its suppression tombstone, not a deletion.
 - Import: remove associated source material and pending work.
 - Export: revoke access and purge generated output.
 - Account: revoke sessions, block new work, invalidate jobs and purge active data/files.
-- Backups: proposed maximum retention is 30 days. Maintain a durable deletion ledger and reconcile restored backups against it before serving traffic. Do not promise immediate erasure from immutable backups.
+- Backups: retention duration is not approved yet. An earlier 30-day maximum appeared in a draft, but it is not a binding policy or user-facing promise. Before beta, approve database and object-backup retention together with the independent deletion-ledger retention needed to prevent deleted accounts from reappearing after restore. Reconcile every restore against the ledger before serving traffic; do not promise immediate physical erasure from immutable backups.
 
 Expose explicit deletion endpoints and test every data class and asynchronous race. Purge jobs must be retryable and idempotent.
 
@@ -89,26 +93,56 @@ pg-boss schema and queue migrations are created by a controlled migration identi
 
 ## 8. Deployment and portability
 
-Use Docker Compose for local development and a small Linux VM for an initial self-hosted deployment. Keep standard PostgreSQL, a local model adapter and a storage interface so the stack can move between a managed PostgreSQL host and self-hosted PostgreSQL. No Kubernetes requirement.
+Use Docker Compose for local development and a small Linux VM for an initial self-hosted deployment. Keep standard PostgreSQL, an AI provider adapter and a storage interface so the stack can move between managed and self-hosted PostgreSQL and AI providers. No Kubernetes requirement.
 
-V1 is server-readable, not end-to-end encrypted. State that clearly. Use TLS, encryption at rest, private storage, least-privilege access, no raw personal text in logs and no third-party model processing by default. No ads or sale of personal data.
+V1 is server-readable, not end-to-end encrypted. Use TLS, encryption at rest, private storage, least-privilege access and no raw personal text in logs. No ads or sale of personal data. Disclose third-party AI processing and review provider retention terms before launch.
 
 ## 9. Verification gates
 
-Before application implementation:
-- Run migration and RLS tests on disposable PostgreSQL 17.
-- Inspect role attributes, schema/table grants and FORCE RLS.
-- Benchmark local extraction on at least 50 independent exports/documents and 500 manually labelled memories.
-- Record model, quantization, runtime, hardware, memory, latency, failures and quality confidence intervals.
-- Meet or explicitly revise the proposed quality thresholds in `benchmarks/extraction/README.md`.
-
 Before beta:
+- Run migrations and RLS tests on disposable PostgreSQL 17.
+- Inspect role attributes, schema/table grants and FORCE RLS.
 - Test cross-user isolation, pooled connection reuse, worker isolation and privilege boundaries.
 - Test import retries, stage idempotency, deletion races and suppression.
+- Test AI schema validation, prompt-injection handling, provider timeouts, quotas, cost ceilings and manual fallback.
 - Test confirmed-only exports and export idempotency.
 - Test source/account deletion and backup-restore reconciliation.
 - Record exactly what was run and what remains unverified.
 
 ## 10. Deferred architecture
 
-OAuth authorization server and MCP adapter belong in a separate future architecture document. Also deferred: native apps, chatbot, knowledge graph, embeddings, pgvector, offline write sync, E2EE and multi-service decomposition.
+OAuth authorization and MCP protocol selection remain future decisions; the proposed permission, client identity, scope, token, revocation and audit controls are documented in [CONNECT_PERMISSION_MODEL.md](CONNECT_PERMISSION_MODEL.md), which does not authorize implementation. Also deferred: native apps, chatbot, knowledge graph, embeddings, pgvector, offline write sync, E2EE and multi-service decomposition.
+
+## 11. Long-term architecture direction: portable context
+
+The product's long-term direction is for ORBIT to act as a portable, user-controlled container of personal context that can be connected to compatible applications. This section records architectural constraints for future design; it does not describe implemented services or expand V1 scope.
+
+### 11.1 Logical boundaries
+
+Future designs should preserve three logical responsibilities, whether they remain modules in the existing modular monolith or later become separately deployed components:
+
+- **ORBIT Core:** the canonical user-owned context store, lifecycle, review state, provenance and user controls.
+- **ORBIT Connect:** a future permissioned integration boundary through which approved applications request and use context.
+- **Portable Context Format:** a documented, versioned, application-neutral representation for exchanging selected context without exposing ORBIT's internal database schema.
+
+Do not create three microservices merely to reflect these conceptual boundaries. Keep the current modular-monolith decision unless measured requirements justify a change.
+
+### 11.2 Context access contract
+
+A future integration must authenticate the client application, identify the user, obtain explicit user-authorised access and enforce a narrow scope. Access should be limited by context category or selected items, purpose, requested operation and time where appropriate. The design must define expiry, revocation, token/session handling, rate limits, audit events and safe behaviour when ORBIT is unavailable.
+
+Never trust a client-supplied user ID or scope. Enforce authorization server-side and preserve tenant isolation. Do not expose database credentials or grant direct database access to connected applications. Do not send the full context by default; return only the minimum relevant context approved for the task. The proposed grant, client identity, token, revocation and audit controls are specified in [CONNECT_PERMISSION_MODEL.md](CONNECT_PERMISSION_MODEL.md); this is future design only.
+
+### 11.3 Portability and format
+
+The portable format is versioned, documented and independent of a particular AI provider or application. It preserves stable identifiers, content, category, provenance, timestamps, review/trust status and relevant relationships without leaking internal database details. Maintain explicit compatibility and migration rules for future versions. The JSON export implements Portable Context Format V1 as a versioned user-controlled snapshot. The shared `@orbit/context` workspace package owns the canonical category tuple, runtime Zod schema and serializer so API, AI extraction, web UI and export code do not maintain separate runtime category lists. The contract and JSON Schema are documented in [PORTABLE_CONTEXT_FORMAT.md](PORTABLE_CONTEXT_FORMAT.md) and `schemas/portable-context-v1.schema.json`. It is a portable data contract, not a live integration protocol: no external client authentication, delegated access, import contract, incremental synchronization or write-back is implemented.
+
+### 11.4 Trust and lifecycle
+
+A connected application must not silently promote AI-generated suggestions to confirmed context. Context writes, if ever supported, require a separately designed authorization and review policy. Users must be able to inspect connected applications and revoke access. Revocation must prevent future access; it cannot guarantee deletion of copies an external application already lawfully received, so this limitation must be disclosed and contractual/technical controls considered.
+
+Treat every integration as a new trust boundary. Threat-model malicious or compromised clients, confused-deputy attacks, overbroad scopes, token theft, replay, prompt injection through retrieved context, cross-tenant access, logging leakage and downstream retention. Record what was shared and with which application without copying sensitive context into audit logs.
+
+### 11.5 Explicitly not implemented in V1
+
+No public context API, third-party client registration, OAuth authorization server, MCP server, connector directory, application-specific live context retrieval, context write-back or synchronisation is implied by this direction. The future permission/security design is documented in [CONNECT_PERMISSION_MODEL.md](CONNECT_PERMISSION_MODEL.md); it does not authorise implementation. A connector requires separate product approval, protocol selection, an implementation plan and security acceptance criteria.

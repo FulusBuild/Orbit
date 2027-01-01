@@ -1,0 +1,83 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "ORBIT Portable Context Format",
+  "description": "Application-neutral, read-only exchange representation for user-selected ORBIT context. A pack may contain only confirmed memories in current ORBIT exports.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["format", "schemaVersion", "product", "generatedAt", "memories", "relationships"],
+  "properties": {
+    "format": {
+      "const": "application/vnd.orbit.context+json"
+    },
+    "schemaVersion": {
+      "const": 1
+    },
+    "product": {
+      "const": "ORBIT"
+    },
+    "generatedAt": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "memories": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "id", "content", "category", "origin", "reviewStatus", "confidence",
+          "createdAt", "updatedAt", "lastVerifiedAt", "userEditedAt", "sources"
+        ],
+        "properties": {
+          "id": {"type": "string", "format": "uuid"},
+          "content": {"type": "string", "minLength": 1},
+          "category": {
+            "type": "string",
+            "enum": ["Personal", "Preferences", "Goals", "Knowledge", "Decisions", "Projects", "Relationships"]
+          },
+          "origin": {"type": "string", "enum": ["stated", "inferred", "user_written"]},
+          "reviewStatus": {"type": "string", "enum": ["candidate", "confirmed", "rejected"]},
+          "confidence": {"type": ["number", "null"], "minimum": 0, "maximum": 1},
+          "createdAt": {"type": "string", "format": "date-time"},
+          "updatedAt": {"type": "string", "format": "date-time"},
+          "lastVerifiedAt": {"type": ["string", "null"], "format": "date-time"},
+          "userEditedAt": {"type": ["string", "null"], "format": "date-time"},
+          "sources": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["id", "title", "passageId", "locator"],
+              "properties": {
+                "id": {"type": "string", "format": "uuid"},
+                "title": {"type": "string", "minLength": 1},
+                "passageId": {"type": "string", "format": "uuid"},
+                "locator": {}
+              }
+            }
+          }
+        }
+      }
+    },
+    "relationships": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["memoryIds", "kind", "status", "resolvedAt"],
+        "properties": {
+          "memoryIds": {
+            "type": "array",
+            "minItems": 2,
+            "maxItems": 2,
+            "uniqueItems": true,
+            "items": {"type": "string", "format": "uuid"}
+          },
+          "kind": {"type": "string", "enum": ["duplicate", "conflict"]},
+          "status": {"type": "string", "enum": ["open", "resolved"]},
+          "resolvedAt": {"type": ["string", "null"], "format": "date-time"}
+        }
+      }
+    }
+  }
+}

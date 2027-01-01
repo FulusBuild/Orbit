@@ -1,0 +1,218 @@
+name: ORBIT CI
+
+on:
+  push:
+    branches:
+      - main
+      - "product/**"
+  pull_request:
+    branches:
+      - main
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: orbit
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -d orbit"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 20
+
+    env:
+      DATABASE_URL: postgresql://postgres:postgres@localhost:5432/orbit
+      NEXT_PUBLIC_API_URL: http://localhost:4000
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Install dependencies
+        run: npm ci --no-audit --no-fund
+
+      - name: Build shared workspace packages
+        run: |
+          npm run build --workspace @orbit/context
+          npm run build --workspace @orbit/db
+          npm run build --workspace @orbit/ai
+          npm run build --workspace @orbit/storage
+
+      - name: Apply database migrations and run RLS tests
+        run: npm run db
+
+      - name: Verify memory curation migration against legacy data
+        timeout-minutes: 5
+        run: node scripts/test-memory-upgrade-migration.mjs
+
+      - name: Provision auth migration test roles
+        run: |
+          psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -c "ALTER ROLE orbit_migrator WITH LOGIN PASSWORD 'migrator-test'; ALTER ROLE orbit_auth WITH LOGIN PASSWORD 'auth-test'; ALTER ROLE orbit_api WITH LOGIN PASSWORD 'api-test'; ALTER ROLE orbit_worker WITH LOGIN PASSWORD 'worker-test'; ALTER ROLE orbit_queue WITH LOGIN PASSWORD 'queue-test';"
+
+      - name: Apply Better Auth schema with restricted migrator
+        env:
+          AUTH_MIGRATION_URL: postgresql://orbit_migrator:migrator-test@localhost:5432/orbit
+          APP_DATABASE_URL: postgresql://orbit_api:api-test@localhost:5432/orbit
+          AUTH_DATABASE_URL: postgresql://orbit_auth:auth-test@localhost:5432/orbit
+          AUTH_SECRET: ci-test-secret-must-be-unique-and-at-least-thirty-two-characters
+          AUTH_BASE_URL: http://localhost:4000
+          WEB_ORIGIN: http://localhost:3000
+          SMTP_HOST: smtp.example.com
+          SMTP_PORT: "587"
+          SMTP_SECURE: "false"
+          SMTP_USER: ci-test
+          SMTP_PASSWORD: ci-test
+          SMTP_FROM: "ORBIT <no-reply@example.com>"
+        run: npm run auth:migrate
+
+      - name: Verify Better Auth schema using runtime credentials
+        env:
+          APP_DATABASE_URL: postgresql://orbit_api:api-test@localhost:5432/orbit
+          AUTH_DATABASE_URL: postgresql://orbit_auth:auth-test@localhost:5432/orbit
+          AUTH_SECRET: ci-test-secret-must-be-unique-and-at-least-thirty-two-characters
+          AUTH_BASE_URL: http://localhost:4000
+          WEB_ORIGIN: http://localhost:3000
+          SMTP_HOST: smtp.example.com
+          SMTP_PORT: "587"
+          SMTP_SECURE: "false"
+          SMTP_USER: ci-test
+          SMTP_PASSWORD: ci-test
+          SMTP_FROM: "ORBIT <no-reply@example.com>"
+        run: npx --yes auth@1.7.32 check schema --config apps/api/src/auth.ts
+
+      - name: Migrate pg-boss schema with restricted migrator
+        env:
+          QUEUE_MIGRATION_URL: postgresql://orbit_migrator:migrator-test@localhost:5432/orbit
+        run: npm run queue:migrate
+
+      - name: Provision extraction queue with restricted migrator
+        env:
+          QUEUE_MIGRATION_URL: postgresql://orbit_migrator:migrator-test@localhost:5432/orbit
+        run: npm run queue:provision
+
+      - name: Grant least-privilege queue runtime access
+        run: psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f scripts/queue-runtime-grants.sql
+
+      - name: Verify database grants and role boundaries
+        run: psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f db/tests/grants.sql
+
+      - name: Inventory database roles, ownership, RLS and all ACLs
+        run: psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f db/tests/security_inventory.sql
+
+      - name: Verify transaction-local RLS context across pooled connection reuse
+        env:
+          APP_DATABASE_URL: postgresql://orbit_api:api-test@localhost:5432/orbit
+        run: npm run test:db:pool
+
+      - name: Verify queue runtime permissions
+        env:
+          QUEUE_DATABASE_URL: postgresql://orbit_queue:queue-test@localhost:5432/orbit
+        run: npm run queue:smoke
+
+      - name: Test shared database package
+        run: npm run test:db
+
+      - name: Test canonical context schema and portable serializer
+        run: npm run test:context
+
+      - name: Test hosted AI adapter and cost calculator
+        run: npm run test:ai
+
+      - name: Test private storage adapter
+        run: npm run test:storage
+
+      - name: Build private storage adapter
+        run: npm run build:storage
+
+      - name: Build API
+        run: npm run build:api
+
+      - name: Test API upload validation
+        run: npm run test:api
+
+      - name: Build worker for background lifecycle E2E
+        run: npm run build:worker
+
+      - name: Build isolated parser sandbox image
+        timeout-minutes: 10
+        run: docker build -f apps/parser-sandbox/Dockerfile -t orbit-parser-sandbox-ci .
+
+      - name: Test parser sandbox child cancellation
+        run: node --test apps/parser-sandbox/server.test.mjs
+
+      - name: Start restricted parser sandbox
+        env:
+          PARSER_SANDBOX_AUTH_TOKEN: orbit-ci-parser-token-0123456789abcdef0123456789abcdef
+        run: |
+          docker network create --internal orbit-parser-ci
+          docker run -d --name orbit-parser-ci --network orbit-parser-ci --read-only --tmpfs /tmp:rw,noexec,nosuid,nodev,size=32m,mode=1777 --memory=384m --memory-swap=384m --cpus=1 --pids-limit=32 --cap-drop=ALL --security-opt=no-new-privileges:true --user 65532:65532 --env NODE_ENV=production --env PARSER_SANDBOX_AUTH_TOKEN="$PARSER_SANDBOX_AUTH_TOKEN" orbit-parser-sandbox-ci
+          echo "PARSER_SANDBOX_CONTAINER=orbit-parser-ci" >> "$GITHUB_ENV"
+          echo "PARSER_SANDBOX_NETWORK=orbit-parser-ci" >> "$GITHUB_ENV"
+
+      - name: Verify parser sandbox runtime isolation
+        timeout-minutes: 3
+        run: node scripts/parser-sandbox-e2e.mjs
+
+      - name: Test auth, memory, upload lifecycle and source-purge recovery end to end
+        timeout-minutes: 10
+        env:
+          NODE_ENV: test
+          APP_DATABASE_URL: postgresql://orbit_api:api-test@localhost:5432/orbit
+          AUTH_DATABASE_URL: postgresql://orbit_auth:auth-test@localhost:5432/orbit
+          AUTH_SECRET: ci-test-secret-must-be-unique-and-at-least-thirty-two-characters
+          AUTH_BASE_URL: http://127.0.0.1:4000
+          WEB_ORIGIN: http://localhost:3000
+          API_HOST: 127.0.0.1
+          API_PORT: "4000"
+          SMTP_HOST: 127.0.0.1
+          SMTP_PORT: "1025"
+          SMTP_SECURE: "false"
+          SMTP_USER: ci-test
+          SMTP_PASSWORD: ci-test
+          SMTP_FROM: "ORBIT <no-reply@example.com>"
+          QUEUE_DATABASE_URL: postgresql://orbit_queue:queue-test@localhost:5432/orbit
+          WORKER_DATABASE_URL: postgresql://orbit_worker:worker-test@localhost:5432/orbit
+          ORBIT_STORAGE_DIR: /tmp/orbit-ci-storage
+          IMPORT_MAX_FILE_BYTES: "1024"
+          AI_PROCESSING_ENABLED: "true"
+          AI_API_BASE_URL: https://ai-ci.example.test/v1
+          AI_API_KEY: ci-no-request-key
+          AI_MODEL: ci-no-request-model
+          AI_PROVIDER_NAME: ORBIT CI stub
+          AI_PROVIDER_PRIVACY_URL: https://example.test/privacy
+          AI_PROVIDER_DATA_TERMS_URL: https://example.test/data-terms
+          AI_INPUT_COST_MICROUSD_PER_MILLION_TOKENS: "1"
+          AI_OUTPUT_COST_MICROUSD_PER_MILLION_TOKENS: "1"
+          AI_GLOBAL_MAX_DAILY_COST_MICROUSD: "1000000"
+          PARSER_SANDBOX_CONTAINER: orbit-parser-ci
+          PARSER_SANDBOX_NETWORK: orbit-parser-ci
+          PARSER_SANDBOX_AUTH_TOKEN: orbit-ci-parser-token-0123456789abcdef0123456789abcdef
+        run: node scripts/auth-e2e.mjs
+
+      - name: Test worker parser child
+        run: npm run test:worker
+
+      - name: Build web application
+        run: npm run build:web
+
+      - name: Remove parser sandbox CI resources
+        if: always()
+        run: |
+          docker rm -f orbit-parser-ci >/dev/null 2>&1 || true
+          docker network rm orbit-parser-ci >/dev/null 2>&1 || true

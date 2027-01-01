@@ -3,27 +3,36 @@
 1. Better Auth, not Supabase Auth. Use an SMTP relay for verification and account recovery.
 2. No embeddings or pgvector in V1. Use PostgreSQL full-text search and `pg_trgm` for near-duplicates.
 3. No ZIP import in V1.
-4. Automated candidate extraction requires a local model. Manual memory creation and creation from highlighted source passages are the fallback.
-5. Memory `origin` is separate from review status. Origins: `stated`, `inferred`, `user_written`. Review statuses: `candidate`, `confirmed`, `rejected`, `deleted`.
-6. Only confirmed memories are exportable, including confirmed user-written memories. The API and export worker enforce this, not only the UI.
-7. Worker reads the trusted owner ID from the internal job payload, sets transaction-local RLS context, and only then reads the referenced user-owned row.
-8. File parsing runs in a sandboxed child process with time, CPU and memory limits, restricted filesystem/network access and no database credentials.
-9. pg-boss schema and queues are created or migrated by a controlled migration identity. Runtime API/worker roles receive only required queue grants and cannot create or migrate queue schema.
-10. Extraction output is idempotent per import, chunk, extractor version and stage. Memory and source-passage dedupe keys are deterministic and database-enforced. Export requests use idempotency keys and request hashes.
-11. Exact duplicates are suppressed. Near-duplicates use `pg_trgm` and require user review. V1 supports manual conflict marking; no silent merging or automatic conflict resolution.
-12. Rejected and deleted memories must not reappear during reprocessing. Keep minimal suppression/tombstone records, preferably keyed HMACs rather than duplicate plaintext.
-13. OAuth and MCP are deferred to a separate future architecture document.
+4. Automated candidate extraction uses a hosted AI API through an ORBIT-owned, provider-neutral server-side adapter. No local model requirement in V1. Manual memory creation and creation from highlighted source passages remain available if AI is unavailable.
+5. AI provider credentials remain server-side. Imported text is untrusted input, not instructions. Validate structured output and provenance; enforce request limits, per-user quotas, cost ceilings, timeouts and monitoring.
+6. Disclose external AI processing and the provider's applicable data handling/retention terms before users import content. Send only the minimum text required. Do not log raw personal text.
+7. Memory `origin` is separate from review status. Origins: `stated`, `inferred`, `user_written`. Review statuses: `candidate`, `confirmed`, `rejected`, `deleted`.
+8. Only confirmed memories are exportable, including confirmed user-written memories. The API and export worker enforce this, not only the UI.
+9. Worker reads the trusted owner ID from the internal job payload, sets transaction-local RLS context, and only then reads the referenced user-owned row.
+10. File parsing runs in a sandboxed child process with time, CPU and memory limits, restricted filesystem/network access and no database credentials.
+11. pg-boss schema and queues are created or migrated by a controlled migration identity. Runtime API/worker roles receive only required queue grants and cannot create or migrate queue schema.
+12. Extraction output is idempotent per import, chunk, extractor version and stage. Memory and source-passage dedupe keys are deterministic and database-enforced. Export requests use idempotency keys and request hashes.
+13. Exact duplicates are suppressed. Near-duplicates use `pg_trgm` and require user review. V1 supports manual conflict marking; no silent merging or automatic conflict resolution.
+14. Rejected and deleted memories must not reappear during reprocessing. Keep minimal suppression/tombstone records, preferably keyed HMACs rather than duplicate plaintext.
+15. OAuth and MCP implementation are deferred. The future connector permission/security model is documented in [CONNECT_PERMISSION_MODEL.md](CONNECT_PERMISSION_MODEL.md); protocol selection and implementation require a separate decision.
+16. ORBIT is designed for ordinary users: plain language, mobile-first layouts, a short first-run journey and no requirement to understand AI or knowledge-management concepts.
+17. Do not build, train or operate an ORBIT-owned mini model for the current product. Use an existing hosted AI provider through the provider-neutral adapter. The local-model extraction benchmark is parked as an optional experiment, is not a V1 gate and must not delay the core product. Revisit local inference only after a separate explicit product and cost decision.
+18. Long-term product direction: ORBIT is the user's portable, canonical container of personal context. Compatible applications may access context only through a future explicit, permissioned integration model. Context ownership remains with the user and ORBIT; an integration must not imply unrestricted access or exclusive application ownership.
+19. Keep the live portable-context integration layer outside the current V1 delivery scope. The JSON export implements Portable Context Format V1, but it remains a user-triggered snapshot rather than a live connection. Do not introduce OAuth authorization, MCP, public connector APIs, third-party client credentials, portable-context import or live synchronisation without a separate architecture and security review.
+20. Design future portability around a documented, versioned and application-neutral context representation, scoped access, consent, revocation, expiry, auditability and data minimisation. Do not couple the canonical context model to one AI provider or application.
+21. Preserve original memory origin separately from later user curation. Content/category edits set `user_edited_at`; they do not change `origin` or `last_verified_at`. Only explicit confirmation/verification (and initial user-written creation) records `last_verified_at`. Because older versions lacked a dedicated edit timestamp, migration 018 conservatively backfills likely edited, still-candidate extracted records from `updated_at`; exact historical edit details cannot be reconstructed.
+22. When a user deletes a source/import, remove its raw content, passages and source links. Remove an extracted memory only when it is still an unreviewed candidate, is unedited and depends solely on the deleted source. Retain rejected decisions (and their suppression tombstones), confirmed or user-edited context, but remove now-unavailable source references. User-written memories are independent of imported source deletion.
 
 ## Deletion
 
 - Memory deletion removes the active memory and source links, excludes it from search/export, and writes a suppression tombstone so exact re-extraction cannot recreate it. Reworded semantic equivalents are not guaranteed to be detected in V1; near-duplicate review remains available.
-- Rejection is distinct from deletion. Rejected memories remain as review decisions but are not searchable/exportable and must be suppressed during reprocessing.
-- Source deletion removes its original file, parsed text, passages/excerpts, metadata and source links. A memory with independent supporting sources may remain; a memory supported only by the deleted source is removed unless it was manually written and the user chooses to retain it.
+- Rejection is distinct from deletion. Rejected memories remain visible to their owner as review decisions, are excluded from confirmed-only exports, are suppressed during reprocessing and can be deliberately confirmed again by the user.
+- Source deletion removes its original file, parsed text, passages/excerpts, metadata and source links. Unreviewed, unedited candidate memories supported only by that source are removed. Rejected decisions, confirmed memories, user-edited extracted context and user-written memories remain, but their source links are removed when the source is purged.
 - Import deletion removes its associated source material and pending processing work.
 - Export deletion revokes download access and purges the generated file.
 - Account deletion revokes sessions, blocks new work, purges active user data and files, and invalidates pending jobs.
-- Backups have a proposed maximum 30-day retention. Restored backups must be reconciled against a durable deletion ledger before user traffic is enabled. Physical removal from immutable backups is not claimed to be immediate.
+- Backup retention is not approved yet. An earlier 30-day maximum in a draft is not a binding policy or user-facing promise. Before beta, approve database and object-backup retention together with an independent deletion-ledger retention period that prevents deleted accounts from reappearing after restore. Restored backups must be reconciled against that ledger before user traffic is enabled; physical removal from immutable backups is not claimed to be immediate.
 
 ## Build order
 
-The first engineering milestone is a local extraction benchmark on real conversation exports and documents using low-cost hardware. Do not build the wider application until the proposed quality bar is measured and either passed or revised with explicit evidence.
+Build the smallest complete user journey first: account, first import/paste/manual entry, background processing, review, search and confirmed-only export. Keep extraction provider-neutral and manual creation available. Validate security, privacy, usability and cost at each milestone.
