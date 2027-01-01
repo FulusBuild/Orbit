@@ -231,8 +231,8 @@ async function main() {
     (SELECT count(*) FROM pg_roles WHERE rolname IN (${REQUIRED_DB_ROLES.map(quoteSqlLiteral).join(',')}))::text || '|' ||
     (SELECT count(*) FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace WHERE n.nspname NOT IN ('pg_catalog','information_schema') AND n.nspname NOT LIKE 'pg_toast%' AND c.relkind IN ('r','p'))::text || '|' ||
     COALESCE((SELECT string_agg(required.rel, ',') FROM (VALUES ${requiredTableValues}) AS required(rel) WHERE to_regclass(required.rel) IS NULL), '') || '|' ||
-    (EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema = 'orbit' AND table_name = 'memories' AND column_name = 'user_edited_at'))::text || '|' ||
-    (EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid = to_regclass('orbit.memories') AND conname = 'memories_category_check'))::text;`;
+    (CASE WHEN EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema = 'orbit' AND table_name = 'memories' AND column_name = 'user_edited_at') THEN '1' ELSE '0' END) || '|' ||
+    (CASE WHEN EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid = to_regclass('orbit.memories') AND conname = 'memories_category_check') THEN '1' ELSE '0' END);`;
   const [rolesText, tablesText, missingTablesText, hasMemoryCurationColumnText, hasMemoryCategoryConstraintText] =
     execute('psql', [adminUrl.toString(), '-X', '-A', '-t', '-v', 'ON_ERROR_STOP=1', '-c', stateSql], { capture: true }).split('|');
   const schemaState = validateLocalSchemaState({
