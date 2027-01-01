@@ -50,7 +50,13 @@ async function runParser(extension: string, content: string | Buffer) {
       cwd: process.cwd(),
       encoding: "utf8",
       timeout: 10_000,
-      env: { PATH: process.env.PATH ?? "", NODE_ENV: "test", HOME: directory, TMPDIR: tmpdir() },
+      env: {
+        PATH: process.env.PATH ?? "",
+        NODE_ENV: "test",
+        HOME: directory,
+        TMPDIR: tmpdir(),
+        ...(process.env.LD_PRELOAD === undefined ? {} : { LD_PRELOAD: process.env.LD_PRELOAD }),
+      },
     });
     return result;
   } finally {
