@@ -117,6 +117,8 @@ async function main() {
     throw new Error('Node.js 22.16 or later is required.');
   }
   if (!available('npm', ['--version'])) throw new Error('npm 10 or later is required.');
+  const npmVersion = execute('npm', ['--version'], { capture: true });
+  if (Number(npmVersion.split('.')[0]) < 10) throw new Error(`npm 10 or later is required; found ${npmVersion}.`);
   if (!available('docker', ['compose', 'version'])) throw new Error('Docker Compose v2 is required. Install Docker Desktop/Engine and enable the Compose plugin.');
   if (!available('psql', ['--version'])) throw new Error('The PostgreSQL client (psql) is required on PATH.');
 
