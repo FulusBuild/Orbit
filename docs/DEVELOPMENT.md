@@ -77,7 +77,7 @@ Configure separate connection strings:
 - `QUEUE_DATABASE_URL`: `orbit_queue` runtime connection.
 - `AUTH_MIGRATION_URL` and `QUEUE_MIGRATION_URL`: `orbit_migrator` connection for their named scripts.
 
-Set a unique `AUTH_SECRET` of at least 32 characters, `AUTH_BASE_URL`, `WEB_ORIGIN`, and working SMTP relay credentials. Never use the administrator or migration URL as an application runtime credential.
+Set a unique `AUTH_SECRET` of at least 32 characters, `AUTH_BASE_URL` and `WEB_ORIGIN`. For cost-free local development, keep `AUTH_EMAIL_MODE=console` and leave all `SMTP_*` variables unset; the API prints verification and password-reset links to its terminal instead of sending email. For real outbound delivery, set `AUTH_EMAIL_MODE=smtp` and configure `SMTP_HOST`, `SMTP_USER`, `SMTP_PASSWORD` and `SMTP_FROM`. Production rejects console mode and requires SMTP. Never use the administrator or migration URL as an application runtime credential.
 
 The API and worker use the same `ORBIT_STORAGE_DIR` for private source files and generated exports. Keep it outside public/static web directories and on persistent storage.
 
@@ -93,7 +93,7 @@ The local setup uses PostgreSQL 17 and the filesystem storage adapter. Start Pos
 docker compose up -d postgres
 ```
 
-Configure the root `.env` with local PostgreSQL URLs, restricted local runtime roles, `ORBIT_STORAGE_DRIVER=local`, and an `ORBIT_STORAGE_DIR` outside all public/static directories. Keep the API and worker pointed at the same persistent local storage directory. Existing storage, worker, database and build checks do not require AWS credentials.
+Configure the root `.env` with local PostgreSQL URLs, restricted local runtime roles, `ORBIT_STORAGE_DRIVER=local`, an `ORBIT_STORAGE_DIR` outside all public/static directories and `AUTH_EMAIL_MODE=console`. Keep the API and worker pointed at the same persistent local storage directory. This uses no AWS resources or outbound email service. The hosted AI adapter remains available: it makes no provider calls until an endpoint, key and model are configured together. Before connecting a free-tier endpoint, verify its quota, billing behavior and provider terms; ORBIT requires token pricing and a global spend ceiling when hosted AI is configured. Manual memory creation does not require an AI provider.
 
 **Local verification boundary:** filesystem tests cover private local writes/reads, create-only retries, owner write fencing and deletion of orphaned files. They do not prove S3 version listing, delete-marker removal, AWS IAM/account separation, KMS encryption, Object Lock retention or S3 consistency behavior. The local filesystem adapter is not versioned.
 

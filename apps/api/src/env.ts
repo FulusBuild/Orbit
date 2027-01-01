@@ -34,12 +34,14 @@ const schema = z.object({
   API_HOST: z.string().default("127.0.0.1"),
   API_PORT: z.coerce.number().int().min(1).max(65535).default(4000),
   IMPORT_MAX_FILE_BYTES: z.coerce.number().int().min(1024).max(10 * 1024 * 1024).default(10 * 1024 * 1024),
-  SMTP_HOST: z.string().min(1),
+  // Local development can capture auth links in the API terminal without an SMTP relay.
+  AUTH_EMAIL_MODE: z.enum(["console", "smtp"]).optional(),
+  SMTP_HOST: z.string().min(1).optional(),
   SMTP_PORT: z.coerce.number().int().min(1).max(65535).default(587),
   SMTP_SECURE: z.enum(["true", "false"]).default("false").transform((value) => value === "true"),
-  SMTP_USER: z.string().min(1),
-  SMTP_PASSWORD: z.string().min(1),
-  SMTP_FROM: z.string().min(3),
+  SMTP_USER: z.string().min(1).optional(),
+  SMTP_PASSWORD: z.string().min(1).optional(),
+  SMTP_FROM: z.string().min(3).optional(),
   AI_PROCESSING_ENABLED: z.enum(["true", "false"]).default("true").transform((value) => value === "true"),
   AI_API_BASE_URL: z.string().url().optional(),
   AI_API_KEY: z.string().min(1).optional(),
@@ -57,6 +59,36 @@ const schema = z.object({
   AI_OUTPUT_COST_MICROUSD_PER_MILLION_TOKENS: z.coerce.number().int().min(1).max(1_000_000_000).optional(),
   AI_GLOBAL_MAX_DAILY_COST_MICROUSD: z.coerce.number().int().min(1).max(1_000_000_000_000).optional(),
 }).superRefine((value, context) => {
+  const smtpFieldCount = [
+    value.SMTP_HOST,
+    value.SMTP_USER,
+    value.SMTP_PASSWORD,
+    value.SMTP_FROM,
+  ].filter(Boolean).length;
+  const emailMode = value.AUTH_EMAIL_MODE ?? (smtpFieldCount === 4 ? "smtp" : "console");
+
+  if (smtpFieldCount > 0 && smtpFieldCount < 4) {
+    context.addIssue({
+      code: "custom",
+      path: ["SMTP_HOST"],
+      message: "Configure SMTP_HOST, SMTP_USER, SMTP_PASSWORD and SMTP_FROM together, or leave them all unset for local console capture.",
+    });
+  }
+  if (emailMode === "smtp" && smtpFieldCount !== 4) {
+    context.addIssue({
+      code: "custom",
+      path: ["AUTH_EMAIL_MODE"],
+      message: "SMTP email mode requires SMTP_HOST, SMTP_USER, SMTP_PASSWORD and SMTP_FROM.",
+    });
+  }
+  if (value.NODE_ENV === "production" && emailMode !== "smtp") {
+    context.addIssue({
+      code: "custom",
+      path: ["AUTH_EMAIL_MODE"],
+      message: "Production requires SMTP email delivery; local console capture is development-only.",
+    });
+  }
+
   if (value.NODE_ENV === "production" && (
     !value.ORBIT_DELETION_LEDGER_BUCKET ||
     !value.ORBIT_DELETION_LEDGER_REGION ||
@@ -175,7 +207,13 @@ if (!parsed.success) {
   throw new Error(`Invalid ORBIT API environment. Check these settings: ${fields}`);
 }
 
-export const env = parsed.data;
+export const env = {
+  ...parsed.data,
+  AUTH_EMAIL_MODE: parsed.data.AUTH_EMAIL_MODE ??
+    (parsed.data.SMTP_HOST && parsed.data.SMTP_USER && parsed.data.SMTP_PASSWORD && parsed.data.SMTP_FROM
+      ? "smtp"
+      : "console"),
+};
 export const aiConfigured = env.AI_PROCESSING_ENABLED && Boolean(env.AI_API_BASE_URL && env.AI_API_KEY && env.AI_MODEL);
 export const aiDisclosure = {
   enabled: aiConfigured,

@@ -23,7 +23,7 @@ This is a product direction, not a claim that application connectors, an API sta
 
 ## Product and AI direction
 
-Automated extraction uses an existing hosted AI provider through an ORBIT-owned, provider-neutral server-side adapter. ORBIT stores the user's memories in its own PostgreSQL database; the AI provider is used for processing, not as the memory store. Provider credentials remain server-side, external processing requires user disclosure and consent, and usage/cost limits guard the service.
+When deliberately configured, automated extraction uses a hosted AI provider through an ORBIT-owned, provider-neutral server-side adapter. A fresh local setup has no provider endpoint, key or model configured, so it makes no external model calls. ORBIT stores the user's memories in its own PostgreSQL database; an AI provider is used only for processing, not as the memory store. Provider credentials remain server-side, external processing requires user disclosure and consent, and usage/cost limits guard the service.
 
 We are not building or training an ORBIT-owned mini model for the current product. The local-model benchmark in `benchmarks/extraction/` is parked optional research, not a V1 milestone or release gate. Manual memory creation remains available when AI processing is unavailable.
 
@@ -31,10 +31,10 @@ We are not building or training an ORBIT-owned mini model for the current produc
 
 - Web: Next.js and TypeScript.
 - API: Fastify and TypeScript.
-- Authentication: Better Auth with a dedicated PostgreSQL schema and SMTP email delivery.
+- Authentication: Better Auth with a dedicated PostgreSQL schema, local console email capture for development and SMTP delivery when deployed.
 - Data: PostgreSQL 17 with owner-scoped row-level security.
 - Background work: pg-boss and a separately runnable worker.
-- Files: private local storage adapter for development/tests and an S3 production adapter with version-aware deletion; AWS buckets, KMS keys, IAM roles and deployment have not been provisioned.
+- Files: private local filesystem storage by default for development/tests and an S3 production adapter with version-aware deletion; AWS buckets, KMS keys, IAM roles and deployment have not been provisioned.
 - Search: PostgreSQL full-text search and `pg_trgm` duplicate suggestions.
 
 The app is a modular monolith, not a collection of microservices.
