@@ -211,6 +211,89 @@ jobs:
       - name: Build web application
         run: npm run build:web
 
+      - name: Build production application images
+        timeout-minutes: 20
+        run: |
+          docker build --target api -t orbit-api:ci .
+          docker build --target worker -t orbit-worker:ci .
+          docker build --target web --build-arg NEXT_PUBLIC_API_URL=http://127.0.0.1:4000 -t orbit-web:ci .
+
+      - name: Verify non-root images and worker parser fail-closed startup
+        run: |
+          set -eu
+          for image in orbit-api:ci orbit-worker:ci orbit-web:ci; do
+            user="$(docker image inspect --format '{{.Config.User}}' "$image")"
+            test "$user" = "node"
+          done
+
+          set +e
+          worker_output="$(docker run --rm --entrypoint node \
+            --env NODE_ENV=production \
+            --env WORKER_DATABASE_URL=postgresql://orbit_worker:worker-test@127.0.0.1:5432/orbit \
+            --env QUEUE_DATABASE_URL=postgresql://orbit_queue:queue-test@127.0.0.1:5432/orbit \
+            --env AI_PROCESSING_ENABLED=false \
+            orbit-worker:ci ./apps/worker/dist/worker.js 2>&1)"
+          worker_status=$?
+          set -e
+          if [ "$worker_status" -eq 0 ]; then
+            echo "Worker unexpectedly started without the required production parser configuration."
+            exit 1
+          fi
+          printf '%s\n' "$worker_output" | grep -F "PARSER_SANDBOX_URL"
+
+      - name: Smoke-test production API container
+        run: |
+          set -eu
+          cleanup() {
+            docker logs orbit-api-image-ci 2>/dev/null || true
+            docker rm -f orbit-api-image-ci >/dev/null 2>&1 || true
+          }
+          trap cleanup EXIT
+          docker run -d --name orbit-api-image-ci --network host \
+            --env NODE_ENV=production \
+            --env API_HOST=0.0.0.0 \
+            --env API_PORT=4000 \
+            --env APP_DATABASE_URL=postgresql://orbit_api:api-test@127.0.0.1:5432/orbit \
+            --env AUTH_DATABASE_URL=postgresql://orbit_auth:auth-test@127.0.0.1:5432/orbit \
+            --env QUEUE_DATABASE_URL=postgresql://orbit_queue:queue-test@127.0.0.1:5432/orbit \
+            --env AUTH_SECRET=ci-test-secret-must-be-unique-and-at-least-thirty-two-characters \
+            --env AUTH_BASE_URL=http://127.0.0.1:4000 \
+            --env WEB_ORIGIN=http://localhost:3000 \
+            --env SMTP_HOST=127.0.0.1 \
+            --env SMTP_PORT=1025 \
+            --env SMTP_SECURE=false \
+            --env SMTP_USER=ci-test \
+            --env SMTP_PASSWORD=ci-test \
+            --env 'SMTP_FROM=ORBIT <no-reply@example.com>' \
+            --env AI_PROCESSING_ENABLED=false \
+            orbit-api:ci
+          for attempt in $(seq 1 30); do
+            if curl --fail --silent http://127.0.0.1:4000/healthz >/dev/null; then
+              exit 0
+            fi
+            sleep 2
+          done
+          echo "API container did not become healthy."
+          exit 1
+
+      - name: Smoke-test production web container
+        run: |
+          set -eu
+          cleanup() {
+            docker logs orbit-web-image-ci 2>/dev/null || true
+            docker rm -f orbit-web-image-ci >/dev/null 2>&1 || true
+          }
+          trap cleanup EXIT
+          docker run -d --name orbit-web-image-ci --network host orbit-web:ci
+          for attempt in $(seq 1 30); do
+            if curl --fail --silent http://127.0.0.1:3000/ >/dev/null; then
+              exit 0
+            fi
+            sleep 2
+          done
+          echo "Web container did not become healthy."
+          exit 1
+
       - name: Remove parser sandbox CI resources
         if: always()
         run: |
