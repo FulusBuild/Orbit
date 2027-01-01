@@ -69,6 +69,26 @@ Open [http://localhost:3000](http://localhost:3000). Verification and password-r
 
 This local workflow does not provision AWS, send email through SMTP or call a hosted AI provider. Do not use a production database for local setup or tests.
 
+## Run ORBIT from an Android phone with GitHub Codespaces
+
+You do not need a laptop. The repository includes a browser-based Codespaces environment with Node.js 22, Docker Compose and PostgreSQL client tools. It forwards the web and API ports privately to your signed-in GitHub account.
+
+1. Open [the ORBIT Codespaces setup branch](https://codespaces.new/FulusBuild/Orbit?ref=chore/cost-safe-local-development) while PR #3 is open.
+2. Choose the **2-core** machine. Do not choose a larger machine. Your personal GitHub Free allowance is 120 compute core-hours and 15 GB-month of storage; a 2-core Codespace uses two core-hours per hour it runs.
+3. Let the browser finish creating the Codespace and installing dependencies.
+4. Open the integrated terminal and run:
+
+   ```sh
+   npm run dev:local
+   ```
+
+   This command configures the private Codespaces URLs, starts only the disposable local PostgreSQL service, runs the guarded setup, builds shared packages and starts the API, worker and web app.
+5. Open the **Ports** panel and select **ORBIT web** (port 3000). Keep both forwarded ports private. Signup verification and password-reset links are printed in the terminal's API output.
+
+Hosted AI stays disabled. This setup does not provision AWS, send SMTP, require an AI key or use a paid API. It is a development/test environment, not a public deployment; do not enter sensitive personal data.
+
+**Protect your free allowance:** set your Codespaces idle timeout to 5 minutes in [GitHub Codespaces settings](https://github.com/settings/codespaces). When finished, explicitly stop the Codespace from [your Codespaces list](https://github.com/codespaces); closing the browser tab does not stop it. Delete the Codespace when you no longer need it, because stopped Codespaces still use storage allowance. Without a payment method, GitHub blocks further Codespaces usage after your included quota is exhausted rather than charging overage.
+
 ## Read in this order
 
 1. [AGENTS.md](AGENTS.md): engineering rules and security boundaries.
