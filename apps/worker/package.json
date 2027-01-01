@@ -3,7 +3,7 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "dev": "npm run build --workspace @orbit/context && npm run build --workspace @orbit/db && npm run build --workspace @orbit/ai && tsx watch src/worker.ts",
+    "dev": "tsx watch src/worker.ts",
     "build": "tsc -p tsconfig.json",
     "start": "node dist/worker.js",
     "test": "tsx --test src/*.test.ts"

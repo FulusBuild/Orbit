@@ -1,0 +1,27 @@
+{
+  "name": "ORBIT phone-first Codespaces",
+  "features": {
+    "ghcr.io/devcontainers/features/node:2": {
+      "version": "22.16.0"
+    },
+    "ghcr.io/devcontainers/features/docker-in-docker:4": {
+      "moby": true,
+      "dockerDashComposeVersion": "v2"
+    },
+    "ghcr.io/rails/devcontainer/features/postgres-client:1": {}
+  },
+  "postCreateCommand": "npm ci --no-audit --no-fund",
+  "forwardPorts": [3000, 4000],
+  "portsAttributes": {
+    "3000": {
+      "label": "ORBIT web",
+      "onAutoForward": "openBrowser",
+      "visibility": "private"
+    },
+    "4000": {
+      "label": "ORBIT API",
+      "onAutoForward": "silent",
+      "visibility": "private"
+    }
+  }
+}

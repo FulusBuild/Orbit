@@ -23,7 +23,7 @@ This is a product direction, not a claim that application connectors, an API sta
 
 ## Product and AI direction
 
-Automated extraction uses an existing hosted AI provider through an ORBIT-owned, provider-neutral server-side adapter. ORBIT stores the user's memories in its own PostgreSQL database; the AI provider is used for processing, not as the memory store. Provider credentials remain server-side, external processing requires user disclosure and consent, and usage/cost limits guard the service.
+Automated extraction uses an ORBIT-owned, provider-neutral adapter for hosted AI, but processing is **disabled by default in both the API and worker**. It runs only after the operator deliberately enables and configures a provider. ORBIT stores the user's memories in its own PostgreSQL database; an AI provider is used only for processing, not as the memory store. Provider credentials remain server-side, external processing requires disclosure and consent, and usage/cost limits guard the service. Manual memory creation does not need AI.
 
 We are not building or training an ORBIT-owned mini model for the current product. The local-model benchmark in `benchmarks/extraction/` is parked optional research, not a V1 milestone or release gate. Manual memory creation remains available when AI processing is unavailable.
 
@@ -31,7 +31,7 @@ We are not building or training an ORBIT-owned mini model for the current produc
 
 - Web: Next.js and TypeScript.
 - API: Fastify and TypeScript.
-- Authentication: Better Auth with a dedicated PostgreSQL schema and SMTP email delivery.
+- Authentication: Better Auth with a dedicated PostgreSQL schema, local console email capture for development and SMTP delivery when deployed.
 - Data: PostgreSQL 17 with owner-scoped row-level security.
 - Background work: pg-boss and a separately runnable worker.
 - Files: private local storage adapter for development; production object-storage integration remains outstanding.
@@ -47,29 +47,47 @@ The last completed full product-code verification before this documentation-only
 
 ## Getting started
 
-Requirements: Node.js 22.16 or later, npm 10 or later, and PostgreSQL 17.
+Requirements: Node.js 22.16 or later, npm 10 or later, Docker Compose v2 and the PostgreSQL client (`psql`). Run from Linux, macOS or WSL.
 
-1. Install dependencies from the repository root:
+From the repository root, run the local setup once:
+
+```sh
+npm run setup:local
+```
+
+The helper installs locked npm dependencies when needed, creates private local environment files and random secrets, starts **only** the Compose PostgreSQL service, applies numbered migrations only to an empty local `orbit` database, configures restricted local roles, and prepares Better Auth and pg-boss. It uses local filesystem storage, prints email verification/reset links in the API terminal, and keeps hosted AI disabled. It refuses remote database URLs, other database names, production mode, a PostgreSQL server without the dedicated local cluster marker, and partially initialized schemas. It never drops Docker volumes or deletes database records.
+
+Then open three terminals at the repository root:
+
+```sh
+npm run dev:api
+npm run dev:worker
+npm run dev:web
+```
+
+Open [http://localhost:3000](http://localhost:3000). Verification and password-reset links appear in the API terminal. For manual PostgreSQL configuration and advanced development details, see [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md).
+
+This local workflow does not provision AWS, send email through SMTP or call a hosted AI provider. Do not use a production database for local setup or tests.
+
+## Run ORBIT from an Android phone with GitHub Codespaces
+
+You do not need a laptop. The repository includes a browser-based Codespaces environment with Node.js 22, Docker Compose and PostgreSQL client tools. It forwards the web and API ports privately to your signed-in GitHub account.
+
+1. Open [the ORBIT Codespaces setup branch](https://codespaces.new/FulusBuild/Orbit?ref=chore/cost-safe-local-development) while PR #3 is open.
+2. Choose the **2-core** machine. Do not choose a larger machine. Your personal GitHub Free allowance is 120 compute core-hours and 15 GB-month of storage; a 2-core Codespace uses two core-hours per hour it runs.
+3. Let the browser finish creating the Codespace and installing dependencies.
+4. Open the integrated terminal and run:
 
    ```sh
-   npm ci
+   npm run dev:local
    ```
 
-2. Start a fresh, disposable PostgreSQL 17 database. Docker users can start the included service with:
+   This command configures the private Codespaces URLs, starts only the disposable local PostgreSQL service, runs the guarded setup, builds shared packages and starts the API, worker and web app.
+5. Open the **Ports** panel and select **ORBIT web** (port 3000). Keep both forwarded ports private. Signup verification and password-reset links are printed in the terminal's API output.
 
-   ```sh
-   docker compose up -d
-   ```
+Hosted AI stays disabled. This setup does not provision AWS, send SMTP, require an AI key or use a paid API. It is a development/test environment, not a public deployment; do not enter sensitive personal data.
 
-3. Copy `.env.example` to `.env`, configure the separate database roles and credentials, then apply the numbered migrations:
-
-   ```sh
-   DATABASE_URL=postgresql://postgres:YOUR_PASSWORD@127.0.0.1:5432/orbit npm run db
-   ```
-
-4. Complete the restricted Better Auth and pg-boss schema/queue setup, configure the web environment and start the API, worker and web app using the instructions in [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md).
-
-Do not use a production database for local setup or tests.
+**Protect your free allowance:** set your Codespaces idle timeout to 5 minutes in [GitHub Codespaces settings](https://github.com/settings/codespaces). When finished, explicitly stop the Codespace from [your Codespaces list](https://github.com/codespaces); closing the browser tab does not stop it. Delete the Codespace when you no longer need it, because stopped Codespaces still use storage allowance. Without a payment method, GitHub blocks further Codespaces usage after your included quota is exhausted rather than charging overage.
 
 ## Read in this order
 
