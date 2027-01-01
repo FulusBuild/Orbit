@@ -2,12 +2,12 @@ import { config as loadDotEnv } from "dotenv";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { z } from "zod";
+import { getSmtpConfig, smtpEnvironmentSchema } from "./smtp-env.js";
 
 const repoEnvPath = resolve(dirname(fileURLToPath(import.meta.url)), "../../../.env");
 loadDotEnv({ path: repoEnvPath, override: false });
 
 const schema = z.object({
-  NODE_ENV: z.enum(["development", "test", "production"]).default("development"),
   APP_DATABASE_URL: z.string().url(),
   ORBIT_STORAGE_DIR: z.string().min(1).optional(),
   AUTH_DATABASE_URL: z.string().url(),
@@ -18,12 +18,6 @@ const schema = z.object({
   API_HOST: z.string().default("127.0.0.1"),
   API_PORT: z.coerce.number().int().min(1).max(65535).default(4000),
   IMPORT_MAX_FILE_BYTES: z.coerce.number().int().min(1024).max(20 * 1024 * 1024).default(10 * 1024 * 1024),
-  SMTP_HOST: z.string().min(1),
-  SMTP_PORT: z.coerce.number().int().min(1).max(65535).default(587),
-  SMTP_SECURE: z.enum(["true", "false"]).default("false").transform((value) => value === "true"),
-  SMTP_USER: z.string().min(1),
-  SMTP_PASSWORD: z.string().min(1),
-  SMTP_FROM: z.string().min(3),
   AI_PROCESSING_ENABLED: z.enum(["true", "false"]).default("true").transform((value) => value === "true"),
   AI_API_BASE_URL: z.string().url().optional(),
   AI_API_KEY: z.string().min(1).optional(),
@@ -40,7 +34,7 @@ const schema = z.object({
   AI_INPUT_COST_MICROUSD_PER_MILLION_TOKENS: z.coerce.number().int().min(1).max(1_000_000_000).optional(),
   AI_OUTPUT_COST_MICROUSD_PER_MILLION_TOKENS: z.coerce.number().int().min(1).max(1_000_000_000).optional(),
   AI_GLOBAL_MAX_DAILY_COST_MICROUSD: z.coerce.number().int().min(1).max(1_000_000_000_000).optional(),
-}).superRefine((value, context) => {
+}).and(smtpEnvironmentSchema).superRefine((value, context) => {
   const aiFields = [value.AI_API_BASE_URL, value.AI_API_KEY, value.AI_MODEL];
   const configured = aiFields.filter(Boolean).length;
   if (configured !== 0 && configured !== aiFields.length) {
@@ -84,6 +78,8 @@ if (!parsed.success) {
 }
 
 export const env = parsed.data;
+export const smtpConfig = getSmtpConfig(env);
+export const smtpConfigured = smtpConfig !== null;
 export const aiConfigured = env.AI_PROCESSING_ENABLED && Boolean(env.AI_API_BASE_URL && env.AI_API_KEY && env.AI_MODEL);
 export const aiDisclosure = {
   enabled: aiConfigured,

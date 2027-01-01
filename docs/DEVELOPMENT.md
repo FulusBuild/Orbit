@@ -77,7 +77,17 @@ Configure separate connection strings:
 - `QUEUE_DATABASE_URL`: `orbit_queue` runtime connection.
 - `AUTH_MIGRATION_URL` and `QUEUE_MIGRATION_URL`: `orbit_migrator` connection for their named scripts.
 
-Set a unique `AUTH_SECRET` of at least 32 characters, `AUTH_BASE_URL`, `WEB_ORIGIN`, and working SMTP relay credentials. Never use the administrator or migration URL as an application runtime credential.
+Set a unique `AUTH_SECRET` of at least 32 characters, `AUTH_BASE_URL` and `WEB_ORIGIN`. Never use the administrator or migration URL as an application runtime credential.
+
+### SMTP and local authentication
+
+SMTP is optional when `NODE_ENV=development` or `NODE_ENV=test`. To run locally without a mail provider, leave `SMTP_HOST`, `SMTP_USER`, `SMTP_PASSWORD` and `SMTP_FROM` unset. `SMTP_PORT` defaults to 587 and `SMTP_SECURE` defaults to false. A partial SMTP configuration is rejected rather than treated as working.
+
+The API can start and existing verified users can sign in without SMTP. Until all required SMTP values are configured, the API returns an explicit `503 AUTH_EMAIL_UNAVAILABLE` for email-dependent account creation, verification-email and password-recovery requests, without checking whether the submitted address belongs to an account. It does not automatically verify accounts or pretend that a message was sent.
+
+Production startup requires all four SMTP values. Configure them from an actual SMTP relay; ORBIT does not select a provider or generate credentials. When a configured relay fails, verification delivery fails explicitly. Password-reset responses remain generic to prevent account enumeration, while a safe server log records that delivery failed without logging the address, message content or SMTP credentials.
+
+The API's `/v1/public-config` response includes `authEmailDelivery.available` so clients can distinguish configured email delivery from the local no-SMTP state.
 
 The API and worker use the same `ORBIT_STORAGE_DIR` for private source files and generated exports. Keep it outside public/static web directories and on persistent storage.
 
@@ -114,7 +124,7 @@ The API listens on `http://127.0.0.1:4000`; the web application listens on `http
 Authentication:
 - `/api/auth/*`: Better Auth signup, sign-in, email verification and password recovery.
 - `GET /v1/me`: authenticated user details.
-- `GET /v1/public-config`: safe public AI provider name, terms and availability only.
+- `GET /v1/public-config`: SMTP availability and safe public AI provider name, terms and availability only.
 
 Memories:
 - `GET /v1/memories?q=&status=&limit=`: owner-scoped search and listing with source provenance.
@@ -147,6 +157,7 @@ npm run test:db:pool
 npm run test:ai
 npm run test:storage
 npm run test:worker
+npm run test:api
 npm run build:storage
 npm run build:api
 # Requires the disposable migrated PostgreSQL database and test environment described below.
@@ -155,7 +166,9 @@ npm run build:worker
 npm run build:web
 ```
 
-Database tests require migrations and restricted role grants to have been applied first. The Better Auth/API E2E harness is run by CI after `npm run build:api`; it requires `NODE_ENV=test`, the disposable administrator `DATABASE_URL`, restricted `APP_DATABASE_URL` and `AUTH_DATABASE_URL`, the test `AUTH_SECRET` and origins, and the SMTP variables. It starts a local SMTP capture server and the built API itself. It exercises signup, verification, login/logout, password recovery, session expiry/revocation, rate limits and two-user memory-route ownership. Never run it against production.
+API unit tests include SMTP configuration validation for development/test and production, missing SMTP sender behavior, safe SMTP failure handling and email-dependent auth route gating. The Better Auth/API E2E harness runs by CI after `npm run build:api`; it requires `NODE_ENV=test`, the disposable administrator `DATABASE_URL`, restricted `APP_DATABASE_URL` and `AUTH_DATABASE_URL`, the test `AUTH_SECRET` and origins, and a local SMTP capture server. It starts the capture server and built API itself. It exercises signup, verification, login/logout, password recovery, session expiry/revocation, rate limits and two-user memory-route ownership. Never run it against production.
+
+Database tests require migrations and restricted role grants to have been applied first.
 
 ## 10. Verification status and release gates
 
