@@ -32,3 +32,13 @@ test("rejects negative or unsafe billing inputs", () => {
     outputMicroUsdPerMillionTokens: 20,
   }), RangeError);
 });
+
+test("supports a provider whose published usage price is genuinely zero", () => {
+  assert.equal(
+    estimateTokenCostMicroUsd(1_000_000, 500_000, {
+      inputMicroUsdPerMillionTokens: 0,
+      outputMicroUsdPerMillionTokens: 0,
+    }),
+    0n,
+  );
+});

@@ -149,7 +149,9 @@ Before enabling it, configure the following together in the root `.env`:
 - `AI_INPUT_COST_MICROUSD_PER_MILLION_TOKENS` and `AI_OUTPUT_COST_MICROUSD_PER_MILLION_TOKENS`.
 - `AI_GLOBAL_MAX_DAILY_COST_MICROUSD`.
 
-The provider must support the OpenAI Chat Completions JSON-object contract. Verify current pricing and data-retention terms directly with the selected provider before entering these values. The API key is server-side only and must never be committed or exposed to the browser. Users must see the provider disclosure before consenting to external processing.
+The provider must support the OpenAI Chat Completions JSON-object contract. Verify current pricing, free-quota limits, overage behavior and data-retention terms directly with the selected provider before entering these values. The API key is server-side only and must never be committed or exposed to the browser. Users must see the provider disclosure before consenting to external processing.
+
+For a provider plan that is genuinely free and cannot bill the account, the input/output rate values may both be `0`; the cost calculator will then record zero estimated cost. That is **not** a spend safeguard if the provider can start charging after a free quota or trial. For quota-based plans, enter the real overage rates, set a hard spending cap with the provider (or disable paid billing), and lower `AI_GLOBAL_MAX_DAILY_REQUESTS` / `AI_GLOBAL_MAX_DAILY_INPUT_TOKENS` below the free allowance. ORBIT's local counters cannot enforce a provider's billing policy or guarantee free access.
 
 There is no requirement to run a local model. Building or training an ORBIT-owned mini model is out of the current product scope. The files in `benchmarks/extraction/` are parked optional research, not a required milestone.
 
