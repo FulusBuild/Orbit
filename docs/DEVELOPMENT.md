@@ -7,7 +7,12 @@ This guide describes the current development branch. It is not a statement that 
 - Node.js 22.16 or later.
 - npm 10 or later.
 - PostgreSQL 17.
-- Docker is optional if PostgreSQL is installed another way.
+- Docker Compose v2 and PostgreSQL client tools (`psql`) for the one-command local setup.
+- Linux, macOS or WSL for the helper (the manual setup below can be adapted to a separately managed disposable PostgreSQL instance).
+
+For the included local database, run `npm run setup:local` from the repository root. It creates `.env` and `apps/web/.env.local` with private file permissions, generates missing local secrets, installs dependencies when needed, starts only `docker compose up -d postgres`, and applies numbered migrations only to an empty local `orbit` database. It refuses remote database URLs, other database names, production mode, the wrong PostgreSQL cluster marker and partially initialized schemas. It does not remove Docker volumes or database records. Local setup uses filesystem storage, console auth email and `AI_PROCESSING_ENABLED=false`; it makes no AWS, SMTP or hosted AI calls.
+
+After setup, open three separate terminals and run `npm run dev:api`, `npm run dev:worker` and `npm run dev:web`. Then open `http://localhost:3000`. Verification and password-reset links are printed in the API terminal. The manual steps below remain available for custom local PostgreSQL installations.
 
 Install workspace dependencies from the repository root:
 
@@ -77,7 +82,7 @@ Configure separate connection strings:
 - `QUEUE_DATABASE_URL`: `orbit_queue` runtime connection.
 - `AUTH_MIGRATION_URL` and `QUEUE_MIGRATION_URL`: `orbit_migrator` connection for their named scripts.
 
-Set a unique `AUTH_SECRET` of at least 32 characters, `AUTH_BASE_URL`, `WEB_ORIGIN`, and working SMTP relay credentials. Never use the administrator or migration URL as an application runtime credential.
+Set a unique `AUTH_SECRET` of at least 32 characters, `AUTH_BASE_URL` and `WEB_ORIGIN`. In local development set `AUTH_EMAIL_MODE=console` and leave all `SMTP_*` values unset; verification and password-reset links are printed in the API terminal. For real outbound delivery, set `AUTH_EMAIL_MODE=smtp` and configure `SMTP_HOST`, `SMTP_USER`, `SMTP_PASSWORD` and `SMTP_FROM`. Production requires SMTP. Never use the administrator or migration URL as an application runtime credential.
 
 The API and worker use the same `ORBIT_STORAGE_DIR` for private source files and generated exports. Keep it outside public/static web directories and on persistent storage.
 
@@ -85,7 +90,7 @@ Set `NEXT_PUBLIC_API_URL=http://localhost:4000` in `apps/web/.env.local` for loc
 
 ## 6. Hosted AI configuration
 
-No provider is selected or configured in the repository. Hosted extraction remains disabled until all provider settings are deliberately supplied.
+No provider is selected or configured in the repository. Hosted extraction is disabled by default in both the API and worker and stays off until the operator explicitly sets `AI_PROCESSING_ENABLED=true` and supplies all provider settings. A provider configuration must include pricing and a global spend ceiling; zero token rates are permitted only for a provider plan that cannot incur charges. Verify quotas, billing controls and data-retention terms directly with the provider before enabling it.
 
 Before enabling it, configure the following together in the root `.env`:
 - `AI_API_BASE_URL`, `AI_API_KEY`, `AI_MODEL`.
