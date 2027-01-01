@@ -239,8 +239,8 @@ async function main() {
     roleCount: Number(rolesText),
     tableCount: Number(tablesText),
     missingTables: missingTablesText ? missingTablesText.split(',') : [],
-    hasMemoryCurationColumn: hasMemoryCurationColumnText === 'true',
-    hasMemoryCategoryConstraint: hasMemoryCategoryConstraintText === 'true',
+    hasMemoryCurationColumn: hasMemoryCurationColumnText === '1',
+    hasMemoryCategoryConstraint: hasMemoryCategoryConstraintText === '1',
   });
   if (schemaState === 'fresh') {
     console.log('Fresh local database detected; applying numbered migrations and RLS checks...');
