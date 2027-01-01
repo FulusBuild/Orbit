@@ -7,6 +7,8 @@
   ],
   "scripts": {
     "db": "sh scripts/db.sh",
+    "setup:local": "node scripts/setup-local.mjs",
+    "test:setup:local": "node --test scripts/setup-local.test.mjs",
     "auth:migrate": "sh scripts/auth-schema.sh",
     "queue:migrate": "sh scripts/queue-schema.sh",
     "queue:provision": "tsx scripts/provision-queues.ts",
