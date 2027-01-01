@@ -1,5 +1,11 @@
 services:
   postgres:
     image: postgres:17
+    command: ["postgres", "-c", "cluster_name=orbit-staging-local"]
     environment: { POSTGRES_PASSWORD: dev, POSTGRES_DB: orbit }
     ports: ["127.0.0.1:5432:5432"]
+    volumes:
+      - orbit-postgres-data:/var/lib/postgresql/data
+
+volumes:
+  orbit-postgres-data:
