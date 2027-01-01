@@ -23,7 +23,7 @@ This is a product direction, not a claim that application connectors, an API sta
 
 ## Product and AI direction
 
-Automated extraction uses an existing hosted AI provider through an ORBIT-owned, provider-neutral server-side adapter. ORBIT stores the user's memories in its own PostgreSQL database; the AI provider is used for processing, not as the memory store. Provider credentials remain server-side, external processing requires user disclosure and consent, and usage/cost limits guard the service.
+Automated extraction uses an ORBIT-owned, provider-neutral adapter for hosted AI, but processing is disabled by default in both the API and worker. It runs only after the operator explicitly enables it and configures a provider. Manual memory creation remains available without AI. ORBIT stores the user's memories in its own PostgreSQL database; an AI provider is used only for processing, not as the memory store. Provider credentials remain server-side, external processing requires user disclosure and consent, and usage/cost limits guard the service.
 
 We are not building or training an ORBIT-owned mini model for the current product. The local-model benchmark in `benchmarks/extraction/` is parked optional research, not a V1 milestone or release gate. Manual memory creation remains available when AI processing is unavailable.
 
@@ -31,43 +31,41 @@ We are not building or training an ORBIT-owned mini model for the current produc
 
 - Web: Next.js and TypeScript.
 - API: Fastify and TypeScript.
-- Authentication: Better Auth with a dedicated PostgreSQL schema and SMTP email delivery.
+- Authentication: Better Auth with a dedicated PostgreSQL schema, local console email capture for development and SMTP delivery when deployed.
 - Data: PostgreSQL 17 with owner-scoped row-level security.
 - Background work: pg-boss and a separately runnable worker.
-- Files: private local storage adapter for development; production object-storage integration remains outstanding.
+- Files: private local filesystem storage by default for development/tests and an S3 production adapter with version-aware deletion; AWS buckets, KMS keys, IAM roles and deployment have not been provisioned.
 - Search: PostgreSQL full-text search and `pg_trgm` duplicate suggestions.
 
 The app is a modular monolith, not a collection of microservices.
 
 ## Development status
 
-ORBIT is actively under development. The production worker code requires a private, bearer-authenticated parser service and fails closed when it is not configured; the production service deployment, private network and secret provisioning have not yet been completed. Development and tests may use the local parser child. CI builds the dedicated non-root container and verifies its authentication, filesystem/network boundaries, effective cgroup v2 limits, CPU/PID/memory-pressure behavior, cancellation cleanup and recovery. The worker-through-sandbox success, timeout and unavailable-service paths, worker restart/recovery, in-flight source deletion and AI-consent cancellation have also been exercised in CI. The current branch includes memory curation/provenance fixes and the versioned Portable Context Format V1 JSON snapshot contract; it does not implement third-party connectors, OAuth, MCP, portable-context import or live synchronization. Production deployment of the private parser service, external deletion-ledger/backup-restore reconciliation, an approved backup-retention policy, production object storage, a configured hosted AI provider and novice first-use usability research remain open. ORBIT is not production-ready.
+ORBIT is actively under development. The production worker code requires a private, bearer-authenticated parser service and fails closed when it is not configured; the production service deployment, private network and secret provisioning have not yet been completed. Development and tests may use the local parser child. CI builds the dedicated non-root container and verifies its authentication, filesystem/network boundaries, effective cgroup v2 limits, CPU/PID/memory-pressure behavior, cancellation cleanup and recovery. The worker-through-sandbox success, timeout and unavailable-service paths, worker restart/recovery, in-flight source deletion and AI-consent cancellation have also been exercised in CI. The current branch includes memory curation/provenance fixes and the versioned Portable Context Format V1 JSON snapshot contract; it does not implement third-party connectors, OAuth, MCP, portable-context import or live synchronization. Production deployment of the private parser service, live AWS S3/IAM/KMS validation, the separate-account Object Lock ledger bucket, fenced backup-restore runner and approved backup-retention policy, configured hosted AI provider and novice first-use usability research remain open. ORBIT is not production-ready.
 
-The last completed full product-code verification before this documentation-only reconciliation is ORBIT CI #579 on 31 December 2026 at branch head `c076f0666acde60c27d94d5197817edb12fe12a0` ([run](https://github.com/FulusBuild/Orbit/actions/runs/52975082943)). Its single `verify` job passed all 38 reported steps on a fresh disposable PostgreSQL 17 database. Verification covered migrations and RLS, legacy migration upgrade behavior, grants and role/ownership/ACL inventory, pooled tenant isolation, Better Auth and pg-boss provisioning, shared database/context/AI/storage tests, API upload validation, authentication and memory/import/upload/source lifecycle E2E, parser sandbox image/runtime isolation, worker parser tests, and API/worker/web builds. The disposable CI environment does not validate a separately deployed environment, external deletion-ledger restore reconciliation, backup restoration, production object storage or a configured production AI provider. See [the task and verification record](docs/TASKS.md), [the portable format](docs/PORTABLE_CONTEXT_FORMAT.md), [the connector security model](docs/CONNECT_PERMISSION_MODEL.md), [the parser sandbox contract](docs/PARSER_SANDBOX.md) and [development setup](docs/DEVELOPMENT.md). Do not treat this branch as production-ready.
+The latest completed verification is ORBIT CI #773 on 1 January 2027 at commit `28885455cc1af66f02d8952f670fda78cf57b280` ([run](https://github.com/FulusBuild/Orbit/actions/runs/53076803025)); all 47 reported workflow steps passed, including migrations/RLS/security inventory, local storage and deletion-ledger integration, the PostgreSQL + S3-compatible restore rehearsal, API/worker/web builds, parser sandbox isolation and the full lifecycle E2E. CI uses disposable local infrastructure and emulators; it does not prove live AWS configuration or production backup-restore acceptance. Do not treat this branch as production-ready.
 
 ## Getting started
 
-Requirements: Node.js 22.16 or later, npm 10 or later, and PostgreSQL 17.
+Requirements: Node.js 22.16 or later, npm 10 or later, Docker Compose v2, and the PostgreSQL client (`psql`). Run from Linux, macOS or WSL.
 
-1. Install dependencies from the repository root:
+For the included local PostgreSQL service, run this once from the repository root:
 
-   ```sh
-   npm ci
-   ```
+```sh
+npm run setup:local
+```
 
-2. Start a fresh, disposable PostgreSQL 17 database. Docker users can start the included service with:
+The helper installs locked npm dependencies when needed, creates local environment files and random secrets, starts only the Compose PostgreSQL service, applies numbered migrations only when the `orbit` database is empty, configures restricted local roles, and prepares Better Auth and pg-boss. It uses local filesystem storage, console-only auth email and keeps hosted AI disabled. It refuses remote databases, database names other than `orbit`, and PostgreSQL servers without the dedicated `orbit-staging-local` Compose cluster marker, stops on a partially initialized schema, and never deletes the Docker volume or existing database records.
 
-   ```sh
-   docker compose up -d
-   ```
+Then open three terminals at the repository root:
 
-3. Copy `.env.example` to `.env`, configure the separate database roles and credentials, then apply the numbered migrations:
+```sh
+npm run dev:api
+npm run dev:worker
+npm run dev:web
+```
 
-   ```sh
-   DATABASE_URL=postgresql://postgres:YOUR_PASSWORD@127.0.0.1:5432/orbit npm run db
-   ```
-
-4. Complete the restricted Better Auth and pg-boss schema/queue setup, configure the web environment and start the API, worker and web app using the instructions in [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md).
+Open [http://localhost:3000](http://localhost:3000). Verification and password-reset links are printed in the API terminal. For manual PostgreSQL configuration, prerequisites and advanced local storage/restore tests, see [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md).
 
 Do not use a production database for local setup or tests.
 

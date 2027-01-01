@@ -64,6 +64,20 @@ function importStatusLabel(status: ImportStatus): string {
 }
 
 
+function getPendingIdempotencyKey(keys: Map<string, string>, fingerprint: string): string {
+  const existing = keys.get(fingerprint);
+  if (existing) return existing;
+  const key = crypto.randomUUID();
+  keys.set(fingerprint, key);
+  return key;
+}
+
+async function fileImportFingerprint(file: File): Promise<string> {
+  const digest = await crypto.subtle.digest("SHA-256", await file.arrayBuffer());
+  const hash = Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, "0")).join("");
+  return JSON.stringify({ name: file.name, hash });
+}
+
 export default function HomePage() {
   const sessionState = authClient.useSession();
   const user = sessionState.data?.user;
@@ -71,6 +85,7 @@ export default function HomePage() {
   const [section, setSection] = useState<Section>("Home");
   const [query, setQuery] = useState("");
   const [debouncedQuery, setDebouncedQuery] = useState("");
+  const [memoryCategoryFilter, setMemoryCategoryFilter] = useState<MemoryCategory | "all">("all");
   const [memories, setMemories] = useState<Memory[]>([]);
   const [loadingMemories, setLoadingMemories] = useState(false);
   const [loadError, setLoadError] = useState("");
@@ -115,6 +130,9 @@ export default function HomePage() {
   const [aiConsent, setAiConsent] = useState(false);
   const [importSaving, setImportSaving] = useState(false);
   const [activeImportId, setActiveImportId] = useState<string | null>(null);
+  const pendingTextImportKeysRef = useRef(new Map<string, string>());
+  const pendingFileImportKeysRef = useRef(new Map<string, string>());
+  const pendingExportKeysRef = useRef(new Map<string, string>());
   const [importStatus, setImportStatus] = useState<ImportStatus | null>(null);
   const [importStatusMessage, setImportStatusMessage] = useState("");
 
@@ -170,6 +188,9 @@ export default function HomePage() {
       try {
         const params = new URLSearchParams();
         if (debouncedQuery.trim()) params.set("q", debouncedQuery.trim());
+        if (section === "Memories" && memoryCategoryFilter !== "all") {
+          params.set("category", memoryCategoryFilter);
+        }
         const response = await fetch(`${API_URL}/v1/memories?${params.toString()}`, {
           credentials: "include",
           cache: "no-store",
@@ -186,7 +207,7 @@ export default function HomePage() {
     };
     void load();
     return () => controller.abort();
-  }, [user?.id, query, debouncedQuery, refreshKey]);
+  }, [user?.id, query, debouncedQuery, refreshKey, section, memoryCategoryFilter]);
 
   useEffect(() => {
     if (!user?.id) { setConflicts([]); return; }
@@ -391,12 +412,17 @@ export default function HomePage() {
     setActiveImportId(null);
 
     try {
+      const fingerprint = JSON.stringify({
+        title: importTitle.trim() || "Pasted text",
+        text: importText.trim(),
+      });
+      const idempotencyKey = getPendingIdempotencyKey(pendingTextImportKeysRef.current, fingerprint);
       const response = await fetch(API_URL + "/v1/imports/text", {
         method: "POST",
         credentials: "include",
         headers: {
           "Content-Type": "application/json",
-          "Idempotency-Key": crypto.randomUUID(),
+          "Idempotency-Key": idempotencyKey,
         },
         body: JSON.stringify({
           title: importTitle.trim() || undefined,
@@ -412,6 +438,7 @@ export default function HomePage() {
       if (!response.ok) throw new Error(result.error ?? "We couldn't import this text.");
       if (!result.import) throw new Error("The import was accepted but no status was returned.");
 
+      pendingTextImportKeysRef.current.delete(fingerprint);
       setActiveImportId(result.import.id);
       setImportStatus(result.import.status);
       setImportText("");
@@ -436,12 +463,14 @@ export default function HomePage() {
     setActiveImportId(null);
 
     try {
+      const fingerprint = await fileImportFingerprint(selectedFile);
+      const idempotencyKey = getPendingIdempotencyKey(pendingFileImportKeysRef.current, fingerprint);
       const form = new FormData();
       form.append("file", selectedFile);
       const response = await fetch(API_URL + "/v1/imports/file", {
         method: "POST",
         credentials: "include",
-        headers: { "Idempotency-Key": crypto.randomUUID(), "X-ORBIT-AI-Consent": "true" },
+        headers: { "Idempotency-Key": idempotencyKey, "X-ORBIT-AI-Consent": "true" },
         body: form,
       });
       const result = await response.json() as {
@@ -452,6 +481,7 @@ export default function HomePage() {
       if (!response.ok) throw new Error(result.error ?? "We couldn't upload this file.");
       if (!result.import) throw new Error("ORBIT accepted the file but did not return its status.");
 
+      pendingFileImportKeysRef.current.delete(fingerprint);
       setActiveImportId(result.import.id);
       setImportStatus(result.import.status);
       setSelectedFile(null);
@@ -684,12 +714,20 @@ export default function HomePage() {
     setActiveExportId(null);
     setActiveExportStatus(null);
     try {
+      const normalizedMemoryIds = selectedOnly
+        ? [...new Set(selectedMemoryIds)].sort()
+        : undefined;
+      const fingerprint = JSON.stringify({
+        format: exportFormat,
+        selection: normalizedMemoryIds ? { mode: "selected", memoryIds: normalizedMemoryIds } : { mode: "all_confirmed" },
+      });
+      const idempotencyKey = getPendingIdempotencyKey(pendingExportKeysRef.current, fingerprint);
       const response = await fetch(API_URL + "/v1/exports", {
         method: "POST",
         credentials: "include",
         headers: {
           "Content-Type": "application/json",
-          "Idempotency-Key": crypto.randomUUID(),
+          "Idempotency-Key": idempotencyKey,
         },
         body: JSON.stringify({
           format: exportFormat,
@@ -699,6 +737,7 @@ export default function HomePage() {
       const result = await response.json() as { error?: string; export?: { id: string; status: ExportStatus } };
       if (!response.ok) throw new Error(result.error ?? "We couldn't start your export.");
       if (!result.export) throw new Error("ORBIT accepted the export but did not return its status.");
+      pendingExportKeysRef.current.delete(fingerprint);
       setActiveExportId(result.export.id);
       setActiveExportStatus(result.export.status);
       setActiveExportFormat(exportFormat);
@@ -855,7 +894,14 @@ export default function HomePage() {
         {section === "Memories" && <>
           <div className="page-intro"><p className="eyebrow">YOUR INFORMATION</p><h1>Memories</h1><p className="intro">The details, ideas and decisions you choose to keep.</p></div>
           <label className="search-wrap"><span aria-hidden="true">⌕</span><input value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Search memories..." aria-label="Search memories"/></label>
-          <div className="memory-toolbar"><span>{memories.length} {query.trim() ? "matching " : ""}{memories.length === 1 ? "memory" : "memories"}</span><button className="text-button" onClick={() => setSection("Import")}>＋ Add memory</button></div>
+          <div className="export-options memory-filter">
+            <label htmlFor="memory-category-filter">Filter by category</label>
+            <select id="memory-category-filter" value={memoryCategoryFilter} onChange={(event) => setMemoryCategoryFilter(event.target.value as MemoryCategory | "all")}>
+              <option value="all">All categories</option>
+              {CATEGORIES.map((item) => <option key={item} value={item}>{item}</option>)}
+            </select>
+          </div>
+          <div className="memory-toolbar"><span>{memories.length} {query.trim() || memoryCategoryFilter !== "all" ? "matching " : ""}{memories.length === 1 ? "memory" : "memories"}</span><button className="text-button" onClick={() => setSection("Import")}>＋ Add memory</button></div>
           <div className="export-controls">
             <div className="export-options">
               <label htmlFor="export-format">Export format</label>
@@ -902,7 +948,7 @@ export default function HomePage() {
             <span>{activeExportStatus === "completed" ? "Your confirmed memories are ready." : activeExportStatus === "failed" ? "This export could not be prepared. You can try again." : "You can continue using ORBIT while it is prepared."}</span>
             {activeExportStatus === "completed" && activeExportId && <button className="primary-button" onClick={() => void downloadExport(activeExportId, activeExportFormat)}>Download export</button>}
           </div>}
-          {loadingMemories ? <p className="empty-state" role="status">Loading your memories...</p> : memories.length > 0 ? <MemoryList memories={memories} onEdit={(memory) => { setEditingId(memory.id); setEditingContent(memory.content); }} onUpdate={updateMemory} onDelete={removeMemory} onCancelEdit={() => setEditingId(null)} editingId={editingId} editingContent={editingContent} setEditingContent={setEditingContent} selectable selectedIds={selectedMemoryIds} onToggleSelection={toggleMemorySelection} reviewSelectable selectedReviewIds={selectedCandidateIds} onToggleReviewSelection={toggleCandidateSelection} conflictSelectable={conflictSelectionMode} selectedConflictIds={selectedConflictIds} onToggleConflictSelection={toggleConflictSelection} onViewSource={viewSource}/> : query.trim() ? <div className="empty-state" role="status"><p>No memories match “{query.trim()}”. Try another word or clear your search.</p><button className="text-button" onClick={() => setQuery("")}>Clear search</button></div> : <p className="empty-state">Nothing here yet. Add your first memory or bring in some information.</p>}
+          {loadingMemories ? <p className="empty-state" role="status">Loading your memories...</p> : memories.length > 0 ? <MemoryList memories={memories} onEdit={(memory) => { setEditingId(memory.id); setEditingContent(memory.content); }} onUpdate={updateMemory} onDelete={removeMemory} onCancelEdit={() => setEditingId(null)} editingId={editingId} editingContent={editingContent} setEditingContent={setEditingContent} selectable selectedIds={selectedMemoryIds} onToggleSelection={toggleMemorySelection} reviewSelectable selectedReviewIds={selectedCandidateIds} onToggleReviewSelection={toggleCandidateSelection} conflictSelectable={conflictSelectionMode} selectedConflictIds={selectedConflictIds} onToggleConflictSelection={toggleConflictSelection} onViewSource={viewSource}/> : query.trim() || memoryCategoryFilter !== "all" ? <div className="empty-state" role="status"><p>No memories match your search and category filters.</p><button className="text-button" onClick={() => { setQuery(""); setMemoryCategoryFilter("all"); }}>Clear filters</button></div> : <p className="empty-state">Nothing here yet. Add your first memory or bring in some information.</p>}
           {conflicts.length > 0 && <section className="conflict-review-panel">
             <div className="section-heading"><div><p className="eyebrow">YOUR REVIEW</p><h2>Memories to compare</h2></div></div>
             <p>These pairs were linked by you. ORBIT will not decide which fact is correct or combine the memories.</p>

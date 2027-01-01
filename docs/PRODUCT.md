@@ -49,7 +49,7 @@ Keep the primary navigation to four destinations:
 - **Home:** a clear search entry point, recent activity and items waiting for review.
 - **Memories:** confirmed and reviewable information, with simple category filters.
 - **Import:** upload, paste or create information.
-- **Settings:** account, privacy, security, exports and data controls.
+- **Settings:** account details, AI-processing consent, sign-out and account deletion. Privacy information is available from the dedicated privacy page; export and data-management actions are available in Memories.
 
 Navigation must work well on small phone screens. Avoid dashboard clutter, technical jargon and nested menus.
 
@@ -74,7 +74,7 @@ A memory is a concise piece of information the user may want to find or reuse la
 
 V1 supports pasted text, TXT, Markdown, text-based PDF, DOCX and JSON conversation exports. ZIP is not supported.
 
-Imports run in the background and show understandable states: Uploaded, Processing, Ready for review, Partially completed or Failed.
+Imports run in the background and show the implemented V1 states: Uploaded, Processing, Ready for review or Failed. Partial completion is reserved in the database model but is not emitted by the current worker pipeline.
 
 Automated candidate extraction uses a hosted AI API through an ORBIT-owned provider adapter. The API key remains server-side. Provider selection must not leak into the user experience or core product logic.
 

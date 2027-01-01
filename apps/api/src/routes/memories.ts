@@ -12,6 +12,7 @@ const statuses = ["candidate", "confirmed", "rejected"] as const;
 const listQuerySchema = z.object({
   q: z.string().max(200).optional(),
   status: z.enum(statuses).optional(),
+  category: z.enum(categories).optional(),
   limit: z.coerce.number().int().min(1).max(100).default(30),
 });
 const createSchema = z.object({
@@ -34,7 +35,7 @@ const createMemoryConflictSchema = memoryPairSchema.extend({
   kind: z.enum(["duplicate", "conflict"]),
 });
 
-type MemoryQuery = { q?: string; status?: (typeof statuses)[number]; limit?: string };
+type MemoryQuery = { q?: string; status?: (typeof statuses)[number]; category?: (typeof categories)[number]; limit?: string };
 type MemoryParams = { id: string };
 const memoryIdSchema = z.string().uuid();
 type Session = NonNullable<Awaited<ReturnType<typeof auth.api.getSession>>>;
@@ -128,9 +129,10 @@ export async function registerMemoryRoutes(app: FastifyInstance): Promise<void> 
          WHERE m.status <> 'deleted'
            AND ($1::text IS NULL OR to_tsvector('simple', m.content) @@ plainto_tsquery('simple', $1))
            AND ($2::text IS NULL OR m.status = $2)
+           AND ($3::text IS NULL OR m.category = $3)
          ORDER BY m.created_at DESC, m.id DESC
-         LIMIT $3`,
-        [q, parsed.data.status ?? null, parsed.data.limit],
+         LIMIT $4`,
+        [q, parsed.data.status ?? null, parsed.data.category ?? null, parsed.data.limit],
       ),
     );
     return reply.send({ memories: result.rows });

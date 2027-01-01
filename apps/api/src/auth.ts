@@ -6,6 +6,7 @@ import { appPool } from "./database.js";
 import { enqueueAccountDeletion } from "./queue.js";
 import { env } from "./env.js";
 import { sendAuthEmail } from "./email.js";
+import { deletionLedger } from "./deletion-ledger.js";
 
 export const authPool = new Pool({
   connectionString: env.AUTH_DATABASE_URL,
@@ -39,6 +40,16 @@ export const auth = betterAuth({
     deleteUser: {
       enabled: true,
       beforeDelete: async (user) => {
+        // The independent append-only ledger is the irreversible write-ahead
+        // commit point. Do this before Better Auth or ORBIT deletes anything;
+        // an unavailable or invalid ledger must fail the request closed.
+        const intent = deletionLedger
+          ? await deletionLedger.appendDeletionIntent(user.id)
+          : null;
+        if (env.NODE_ENV === "production" && !intent) {
+          throw new Error("ACCOUNT_DELETION_LEDGER_UNAVAILABLE");
+        }
+
         // Revoke processing authority in the same transaction that records
         // deletion intent. Active workers poll this state and abort provider
         // or parser requests before the slower private-file purge completes.
@@ -53,12 +64,29 @@ export const auth = betterAuth({
             "UPDATE orbit.processing_attempts SET status = 'cancelled', error_code = 'ACCOUNT_DELETION_REQUESTED', updated_at = now() " +
             "WHERE user_id = orbit.current_user_id() AND status IN ('queued','running')",
           );
-          await db.query(
-            "INSERT INTO orbit.account_deletion_jobs (user_id, status) " +
-            "VALUES (orbit.current_user_id(), 'pending_auth_delete') " +
-            "ON CONFLICT (user_id) WHERE status <> 'completed' " +
-            "DO UPDATE SET updated_at = now()",
+          const inserted = await db.query<{ id: string }>(
+            "INSERT INTO orbit.account_deletion_jobs " +
+            "(id, user_id, status, ledger_sequence, ledger_digest) " +
+            "VALUES (COALESCE($1::uuid, gen_random_uuid()), orbit.current_user_id(), " +
+            "'pending_auth_delete', $2::bigint, $3::text) " +
+            "ON CONFLICT (user_id) WHERE status <> 'completed' DO NOTHING " +
+            "RETURNING id",
+            [intent?.eventId ?? null, intent?.sequence ?? null, intent?.digest ?? null],
           );
+          if (inserted.rowCount !== 1) {
+            // Better Auth may retry before removing the auth identity. Rebind
+            // only the user's still-pending hook row, without granting API
+            // table-level UPDATE or read access to worker claim metadata.
+            const updated = await db.query<{ id: string }>(
+              "UPDATE orbit.account_deletion_jobs SET id = COALESCE($1::uuid, id), " +
+              "ledger_sequence = $2::bigint, ledger_digest = $3::text, " +
+              "error_code = NULL, updated_at = now() " +
+              "WHERE user_id = orbit.current_user_id() AND status = 'pending_auth_delete' " +
+              "RETURNING id",
+              [intent?.eventId ?? null, intent?.sequence ?? null, intent?.digest ?? null],
+            );
+            if (updated.rowCount !== 1) throw new Error("ACCOUNT_DELETION_JOB_NOT_REBINDABLE");
+          }
         });
       },
       afterDelete: async (user) => {

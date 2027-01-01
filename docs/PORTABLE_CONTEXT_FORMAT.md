@@ -2,7 +2,7 @@
 
 **Status:** Version 1 contract for read-only JSON context exports. It is not an integration API, import format or approval to build third-party connectors.
 
-The normative machine-readable schema is [`schemas/portable-context-v1.schema.json`](../schemas/portable-context-v1.schema.json). The shared runtime Zod contract and serializer live in `packages/context/src/portable-context.ts`; their round-trip and rejection tests live beside them.
+The published [JSON Schema](../schemas/portable-context-v1.schema.json) is normative for the V1 structure and all constraints expressible in standard JSON Schema 2020-12. The semantic profile below adds cross-record rules that a portable standard schema cannot express by itself. Consumers must enforce both layers. The shared runtime Zod contract and serializer in `packages/context/src/portable-context.ts` enforce the full profile; round-trip and rejection tests live beside them.
 
 ## Purpose
 
@@ -83,6 +83,6 @@ Consumers must handle unknown future schema versions as unsupported. They must n
 
 ## Validation
 
-The shared runtime schema rejects unknown object properties, invalid categories/origins/statuses, duplicate memory IDs, dangling or repeated relationships, unsorted relationship IDs and inconsistent resolved timestamps. CI runs the shared context-package serializer tests and the end-to-end export lifecycle.
+The JSON Schema rejects unknown fields, invalid field values, malformed relationship tuples and a mismatch between relationship status and `resolvedAt`. It also rejects identical duplicate objects within the memories and relationships arrays. The runtime semantic profile additionally rejects duplicate memory IDs, dangling relationships, repeated memory pairs and unsorted relationship IDs. Standard JSON Schema 2020-12 cannot express those cross-record/property invariants without non-standard extensions, so consumers must perform the same semantic checks before accepting a pack. CI runs the runtime serializer tests and end-to-end export lifecycle.
 
 A passing schema test proves conformance to this repository's V1 contract. It does not prove interoperability with an external application; that requires a separately reviewed consumer implementation and test fixtures.

@@ -3,10 +3,11 @@ import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { fromNodeHeaders } from "better-auth/node";
 import { z } from "zod";
 import { withUser } from "@orbit/db";
-import { createLocalFileStorage, StorageError } from "@orbit/storage";
+import { StorageError } from "@orbit/storage";
 import { auth } from "../auth.js";
 import { appPool } from "../database.js";
 import { env } from "../env.js";
+import { storage } from "../storage.js";
 import { enqueueExport, enqueueExportPurge } from "../queue.js";
 
 const exportSchema = z.object({
@@ -15,7 +16,7 @@ const exportSchema = z.object({
 });
 type ExportParams = { id: string };
 
-const storage = createLocalFileStorage(env.ORBIT_STORAGE_DIR);
+
 
 async function requireSession(request: FastifyRequest, reply: FastifyReply) {
   const session = await auth.api.getSession({ headers: fromNodeHeaders(request.headers) });

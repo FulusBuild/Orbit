@@ -228,20 +228,37 @@ BEGIN
   ASSERT NOT (SELECT rolcanlogin FROM pg_roles WHERE rolname = 'orbit_owner'),
     'orbit_owner must remain NOLOGIN';
 
+  -- The only reviewed ORBIT role memberships are the isolated restore
+  -- identities inheriting their corresponding runtime grants. The restore
+  -- group roles cannot assume the worker/queue roles with SET ROLE.
   SELECT count(*) INTO v_count
   FROM pg_auth_members membership
   JOIN pg_roles member ON member.oid = membership.member
   JOIN pg_roles granted ON granted.oid = membership.roleid
   WHERE member.rolname LIKE 'orbit\_%' ESCAPE '\'
      OR granted.rolname LIKE 'orbit\_%' ESCAPE '\';
-  ASSERT v_count = 0, 'ORBIT roles must not gain privileges through unreviewed role memberships';
+  ASSERT v_count = 2, 'Only the two explicit restore-to-runtime privilege memberships may exist';
+
+  SELECT count(*) INTO v_count
+  FROM pg_auth_members membership
+  JOIN pg_roles member ON member.oid = membership.member
+  JOIN pg_roles granted ON granted.oid = membership.roleid
+  WHERE (
+      (member.rolname = 'orbit_restore_worker' AND granted.rolname = 'orbit_worker')
+      OR
+      (member.rolname = 'orbit_restore_queue' AND granted.rolname = 'orbit_queue')
+    )
+    AND NOT membership.admin_option
+    AND membership.inherit_option
+    AND NOT membership.set_option;
+  ASSERT v_count = 2, 'Restore privilege memberships must be inherit-only, non-admin and non-settable';
 
   SELECT count(*) INTO v_count
   FROM pg_class relation
   JOIN pg_namespace namespace ON namespace.oid = relation.relnamespace
   WHERE namespace.nspname = 'orbit'
     AND relation.relkind IN ('r','p')
-    AND relation.relname <> 'ai_global_usage';
+    AND relation.relname NOT IN ('ai_global_usage','deletion_ledger_checkpoint');
   ASSERT v_count = 15, 'The user-owned table inventory changed; classify every added or removed table';
 
   SELECT count(*) INTO v_count
@@ -249,7 +266,7 @@ BEGIN
   JOIN pg_namespace namespace ON namespace.oid = relation.relnamespace
   WHERE namespace.nspname = 'orbit'
     AND relation.relkind IN ('r','p')
-    AND relation.relname <> 'ai_global_usage'
+    AND relation.relname NOT IN ('ai_global_usage','deletion_ledger_checkpoint')
     AND (NOT relation.relrowsecurity OR NOT relation.relforcerowsecurity);
   ASSERT v_count = 0, 'Every user-owned ORBIT table must ENABLE and FORCE ROW LEVEL SECURITY';
 
@@ -258,7 +275,7 @@ BEGIN
   JOIN pg_namespace namespace ON namespace.oid = relation.relnamespace
   WHERE namespace.nspname = 'orbit'
     AND relation.relkind IN ('r','p')
-    AND relation.relname <> 'ai_global_usage'
+    AND relation.relname NOT IN ('ai_global_usage','deletion_ledger_checkpoint')
     AND relation.relowner <> 'orbit_owner'::regrole;
   ASSERT v_count = 0, 'Every user-owned ORBIT table must be owned by orbit_owner, not a runtime role';
 
@@ -267,7 +284,7 @@ BEGIN
   JOIN pg_namespace namespace ON namespace.oid = relation.relnamespace
   WHERE namespace.nspname = 'orbit'
     AND relation.relkind IN ('r','p')
-    AND relation.relname <> 'ai_global_usage'
+    AND relation.relname NOT IN ('ai_global_usage','deletion_ledger_checkpoint')
     AND NOT EXISTS (
       SELECT 1 FROM pg_attribute attribute
       WHERE attribute.attrelid = relation.oid
@@ -292,7 +309,7 @@ BEGIN
   JOIN pg_namespace namespace ON namespace.oid = relation.relnamespace
   WHERE namespace.nspname = 'orbit'
     AND relation.relkind IN ('r','p')
-    AND relation.relname <> 'ai_global_usage'
+    AND relation.relname NOT IN ('ai_global_usage','deletion_ledger_checkpoint')
     AND (
       NOT EXISTS (
         SELECT 1 FROM pg_policies policy
@@ -314,6 +331,49 @@ BEGIN
     FROM pg_class
     WHERE oid = 'orbit.ai_global_usage'::regclass
   ), 'ai_global_usage is global service-control state, not tenant data';
+
+
+  SELECT count(*) INTO v_count
+  FROM pg_class relation
+  JOIN pg_namespace namespace ON namespace.oid = relation.relnamespace
+  WHERE namespace.nspname = 'orbit'
+    AND relation.relname = 'deletion_ledger_checkpoint'
+    AND relation.relkind IN ('r','p');
+  ASSERT v_count = 1, 'The worker online deletion-ledger checkpoint table must exist exactly once';
+
+  ASSERT (
+    SELECT relation.relowner = 'orbit_owner'::regrole
+       AND NOT relation.relrowsecurity
+       AND NOT relation.relforcerowsecurity
+    FROM pg_class relation
+    WHERE relation.oid = 'orbit.deletion_ledger_checkpoint'::regclass
+  ), 'The global worker checkpoint must remain owner-controlled system state, not tenant data';
+  ASSERT has_table_privilege('orbit_worker','orbit.deletion_ledger_checkpoint','SELECT')
+     AND has_column_privilege('orbit_worker','orbit.deletion_ledger_checkpoint','committed_sequence','UPDATE')
+     AND has_column_privilege('orbit_worker','orbit.deletion_ledger_checkpoint','last_digest','UPDATE'),
+    'Only the worker requires read/update access to the online checkpoint';
+  ASSERT NOT has_table_privilege('orbit_api','orbit.deletion_ledger_checkpoint','SELECT')
+     AND NOT has_table_privilege('orbit_api','orbit.deletion_ledger_checkpoint','UPDATE'),
+    'API must not read or modify the worker checkpoint';
+  ASSERT NOT has_table_privilege('orbit_auth','orbit.deletion_ledger_checkpoint','SELECT')
+     AND NOT has_table_privilege('orbit_queue','orbit.deletion_ledger_checkpoint','SELECT'),
+    'Auth and queue runtimes must not read worker checkpoint state';
+
+  ASSERT has_column_privilege('orbit_worker','orbit.account_deletion_jobs','storage_fence_verified_at','UPDATE')
+     AND NOT has_column_privilege('orbit_api','orbit.account_deletion_jobs','storage_fence_verified_at','UPDATE'),
+    'Only the worker may mark the delayed final deletion-fence purge as verified';
+  ASSERT has_column_privilege('orbit_worker','orbit.account_deletion_jobs','storage_fence_last_attempt_at','UPDATE')
+     AND NOT has_column_privilege('orbit_api','orbit.account_deletion_jobs','storage_fence_last_attempt_at','UPDATE'),
+    'Only the worker may schedule retries for failed final deletion-fence purges';
+  ASSERT EXISTS (
+    SELECT 1 FROM pg_index idx
+    JOIN pg_class index_relation ON index_relation.oid = idx.indexrelid
+    WHERE idx.indrelid = 'orbit.account_deletion_jobs'::regclass
+      AND index_relation.relname = 'account_deletion_jobs_fence_recheck_idx'
+      AND idx.indisvalid
+      AND pg_get_expr(idx.indpred, idx.indrelid) LIKE '%storage_fence_verified_at IS NULL%'
+      AND pg_get_expr(idx.indexprs, idx.indrelid) LIKE '%storage_fence_last_attempt_at%'
+  ), 'Unverified final deletion-fence purges must have a valid partial work index';
 
   ASSERT has_schema_privilege('orbit_api', 'orbit', 'USAGE'),
     'API runtime must use the application schema';

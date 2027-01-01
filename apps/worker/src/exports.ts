@@ -1,4 +1,4 @@
-import { createLocalFileStorage } from "@orbit/storage";
+import { storage } from "./storage.js";
 import { withUser } from "@orbit/db";
 import type { PgBoss } from "pg-boss";
 import { z } from "zod";
@@ -60,7 +60,7 @@ type ExportRecord = {
   updated_at: string;
 };
 
-const storage = createLocalFileStorage(env.ORBIT_STORAGE_DIR);
+
 
 function buildMarkdownExport(generatedAt: string, memories: ExportMemory[], sources: ExportSource[]): string {
   const sourceMap = groupSources(sources);
