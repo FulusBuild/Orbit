@@ -15,7 +15,6 @@ tmp
 .DS_Store
 .orbit-storage
 **/.orbit-storage
-**/storage
 **/tmp
 .aws
 .ssh
