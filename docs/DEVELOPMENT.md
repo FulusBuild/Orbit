@@ -7,7 +7,12 @@ This guide describes the current development branch. It is not a statement that 
 - Node.js 22.16 or later.
 - npm 10 or later.
 - PostgreSQL 17.
-- Docker is optional if PostgreSQL is installed another way.
+- Docker Compose v2 for the one-command local setup (optional when using a separately managed disposable PostgreSQL instance).
+- PostgreSQL client tools (`psql`).
+
+For the included local database, run `npm run setup:local` from the repository root. It creates `.env` and `apps/web/.env.local` without overwriting unrelated settings, generates missing local secrets, installs dependencies when needed, starts only `docker compose up -d postgres`, and applies numbered migrations only to an empty local `orbit` database. It refuses remote database URLs, non-`orbit` database names, production mode and partially initialized schemas. It does not remove Docker volumes or database records. The helper configures local filesystem storage, console auth email and `AI_PROCESSING_ENABLED=false`; it does not call AWS, SMTP or hosted AI providers.
+
+After setup, start `npm run dev:api`, `npm run dev:worker` and `npm run dev:web` in three separate terminals, then open `http://localhost:3000`. Auth verification and password-reset links appear in the API terminal. The manual steps below remain available for custom local PostgreSQL installations.
 
 Install workspace dependencies from the repository root:
 
@@ -228,7 +233,7 @@ Database tests require migrations and restricted role grants to have been applie
 
 ## 11. Verification status and release gates
 
-**Latest verification: ORBIT CI #771 passed all 47 reported workflow steps** on 1 January 2027 at commit `cd05f1a60bbf40f7ba375dd5884ba7a754b81ae3` ([run](https://github.com/FulusBuild/Orbit/actions/runs/53075358580)). This includes the full API, worker and web builds, parser sandbox isolation, authentication/memory/import/export/account-deletion lifecycle E2E, database/RLS/security checks, local S3 integration and PostgreSQL + S3-compatible restore rehearsal. This CI uses disposable CI resources and local emulators only; it does not provision AWS.
+**Latest completed verification: ORBIT CI #773 passed all 47 reported workflow steps** on 1 January 2027 at commit `28885455cc1af66f02d8952f670fda78cf57b280` ([run](https://github.com/FulusBuild/Orbit/actions/runs/53076803025)). This includes the full API, worker and web builds, parser sandbox isolation, authentication/memory/import/export/account-deletion lifecycle E2E, database/RLS/security checks, local S3 integration and PostgreSQL + S3-compatible restore rehearsal. This CI uses disposable CI resources and local emulators only; it does not provision AWS.
 
 The restore drill cloned the disposable `orbit` database, used the dedicated restore-only worker and queue roles, created Better Auth identities and active pg-boss jobs, populated versioned private objects, wrote a signed deletion intent to a separate local ledger endpoint, and invoked the production `scripts/restore-reconcile.mjs` command twice. It verified deletion of the Better Auth identity, application user row, active queue job and every private-object version/delete marker; preservation of another user's identity, queue job and object; the completed deletion receipt; and the manifest digest. It also completed the full authentication/import/deletion lifecycle E2E, worker parser-child tests, web build and cleanup.
 
