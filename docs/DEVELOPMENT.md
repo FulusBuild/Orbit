@@ -14,6 +14,22 @@ For the included local database, run `npm run setup:local` from the repository r
 
 After setup, open three separate terminals and run `npm run dev:api`, `npm run dev:worker` and `npm run dev:web`. Then open `http://localhost:3000`. Verification and password-reset links are printed in the API terminal. The manual steps below remain available for custom local PostgreSQL installations.
 
+## 1.1 GitHub Codespaces from an Android phone
+
+The repository includes a Codespaces development container for browser-based work without a laptop. It installs Node.js 22.16, Docker Compose and PostgreSQL client tools, and forwards ports 3000 and 4000 as private ports. It uses the repository's existing guarded local setup; no remote database is accepted.
+
+While the Codespaces configuration is being reviewed in PR #3, create the environment from [the setup branch](https://codespaces.new/FulusBuild/Orbit?ref=chore/cost-safe-local-development). Choose a **2-core** machine. After the Codespace opens, run this once from the repository root:
+
+```sh
+npm run dev:local
+```
+
+The command chooses the correct local or Codespaces configuration, starts the disposable PostgreSQL service, builds shared packages and starts the API, worker and web app. Open the **Ports** panel and select the private **ORBIT web** port (3000). Verification and password-reset URLs appear in the API terminal output.
+
+The web and API ports must remain private. Hosted AI stays disabled, email is captured in the terminal, storage remains local to the Codespace, and no AWS or paid API is provisioned.
+
+For cost safety, choose the smallest 2-core machine, set a 5-minute idle timeout in [GitHub Codespaces settings](https://github.com/settings/codespaces), and explicitly stop the Codespace when you finish. Closing the browser tab does not stop it. Delete Codespaces you no longer need; stopped instances still consume storage allowance. A personal GitHub Free account includes 120 compute core-hours and 15 GB-month storage. If no payment method is on file, Codespaces is blocked after included usage is exhausted instead of billing overage.
+
 Install workspace dependencies from the repository root:
 
 ```sh
@@ -175,4 +191,4 @@ Still outstanding before beta/production:
 - **Hosted AI operations:** select and approve a provider; verify its current privacy, retention and pricing terms; configure the endpoint, provider identity, model token rates and global daily spend cap before enabling hosted processing. Until then hosted processing must remain disabled.
 - **First-use validation:** conduct the moderated study in [the usability research plan](USABILITY_RESEARCH_PLAN.md) with people unfamiliar with ORBIT, including mobile and low-bandwidth evaluation. The API acceptance journey is automated, but there has been no browser-based novice usability study.
 
-The active development branch is `product/core-experience-api-ai`. It is not merged into `main`, deployed or connected to production data. Do not describe ORBIT as production-ready.
+The V1 application has been integrated into `main`. ORBIT is not deployed or connected to production data, and the production release gates listed above remain open. Do not describe ORBIT as production-ready.
