@@ -55,11 +55,15 @@ These implementation markers record that code has been added to the development 
 
 ## Current blockers and release gates
 
-The latest completed verification is ORBIT CI #771 on 1 January 2027 at commit `cd05f1a60bbf40f7ba375dd5884ba7a754b81ae3` ([run](https://github.com/FulusBuild/Orbit/actions/runs/53075358580)); all 47 reported workflow steps passed, including the migration/RLS/grant/security inventory, queue checks, package tests, local S3/deletion-ledger integration, PostgreSQL + S3-compatible restore rehearsal, API/worker/web builds, parser sandbox image/runtime/cancellation, full auth/memory/upload/account-deletion E2E and CI resource cleanup. CI #765 remains the detailed historical record of the local restore rehearsal. ORBIT CI #579 remains the first-use API-journey verification record. No AWS resources are provisioned or validated by CI.
+The latest completed verification at the time of this update is ORBIT CI #773 on 1 January 2027 at commit `28885455cc1af66f02d8952f670fda78cf57b280` ([run](https://github.com/FulusBuild/Orbit/actions/runs/53076803025)); all 47 reported workflow steps passed, including the migration/RLS/grant/security inventory, queue checks, package tests, local S3/deletion-ledger integration, PostgreSQL + S3-compatible restore rehearsal, API/worker/web builds, parser sandbox image/runtime/cancellation, full auth/memory/upload/account-deletion E2E and CI resource cleanup. CI #765 remains the detailed historical record of the local restore rehearsal. ORBIT CI #579 remains the first-use API-journey verification record. No AWS resources are provisioned or validated by CI.
 - A hosted AI provider has not been selected or configured. Hosted AI remains disabled until the operator supplies the model endpoint, provider identity and policies, model token rates and a global spend cap.
 - Remaining release gates are production deployment/verification of the private parser service; live AWS conformance and provisioning of the private S3 data bucket; separate-account Object Lock ledger bucket provisioning after approved retention; a live pre-deletion restore drill and published retention/RPO/RTO policy; configured hosted AI operations; production IAM/KMS deployment validation; and moderated first-use usability research with people unfamiliar with technical/knowledge-management tools. The first-use API journey is covered and a moderated study plan is documented, but no novice browser-based study has been run. A successful CI run does not establish production readiness.
 - The local-model benchmark under `benchmarks/extraction/` is a parked experiment only. It is not part of the active V1 build plan and does not block the hosted-AI path.
 - The branch is not merged into `main`, deployed or connected to production data.
+
+## Developer experience
+
+- [x] Add `npm run setup:local` for a guarded, one-command local bootstrap. It installs dependencies only when absent, creates local-only credentials, starts only the Compose PostgreSQL service, refuses remote/non-`orbit` database URLs and partial schemas, preserves existing local data, and leaves hosted AI/email/cloud services disabled. Its safety helpers are covered by `scripts/setup-local.test.mjs` and the ORBIT CI workflow.
 
 ## Long-term product roadmap (not V1 release gates)
 
