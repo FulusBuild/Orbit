@@ -106,6 +106,33 @@ test("maps safe categories directly and preserves ambiguous ORBIT categories as 
   );
 });
 
+test("maps every ORBIT category without assigning an unsafe built-in meaning", () => {
+  const categories = [
+    "Personal", "Preferences", "Goals", "Knowledge", "Decisions", "Projects", "Relationships",
+  ];
+  const context = buildPortableContextV1(
+    generatedAt,
+    categories.map((category, index) => inputMemory(
+      "80000000-0000-4000-8000-" + String(index + 1).padStart(12, "0"),
+      category,
+      "user_written",
+      "confirmed",
+    )),
+    [],
+    [],
+  );
+  const pam = buildPamV1FromPortableContext(context, fixedOptions);
+  assert.deepEqual(pam.memories.map((memory) => [memory.type, memory.custom_type]), [
+    ["custom", "orbit_personal"],
+    ["preference", null],
+    ["goal", null],
+    ["custom", "orbit_knowledge"],
+    ["custom", "orbit_decision"],
+    ["project", null],
+    ["relationship", null],
+  ]);
+});
+
 test("does not promote candidates or reintroduce rejected memories", () => {
   const context = sampleContext();
   const pam = buildPamV1FromPortableContext(context, fixedOptions);
@@ -134,12 +161,19 @@ test("preserves ORBIT origin, review state, timestamps and source references in 
   };
 
   assert.equal(preference.provenance.platform, "orbit");
-  assert.equal(preference.provenance.extraction_method, "explicit_user_input");
+  assert.equal(preference.provenance.extraction_method, undefined,
+    "Source-supported stated memories are not necessarily explicit user input.");
   assert.equal(orbit.category, "Preferences");
   assert.equal(orbit.origin, "stated");
   assert.equal(orbit.review_status, "confirmed");
   assert.equal(orbit.last_verified_at, generatedAt);
   assert.equal(orbit.user_edited_at, null);
+  const goal = pam.memories.find((memory) => memory.id === ids.goal)!;
+  assert.equal(
+    (goal.metadata.orbit as { user_edited_at: string | null }).user_edited_at,
+    generatedAt,
+    "A user edit remains distinct from explicit verification.",
+  );
   assert.deepEqual(orbit.sources[0], {
     id: ids.source,
     title: "Planning notes",
@@ -170,12 +204,12 @@ test("maps ORBIT relationships to reciprocal PAM edges and preserves ORBIT resol
   });
 });
 
-test("PAM content hash follows the v1 normalisation pipeline", () => {
+test("PAM content hash follows the v1 normalisation pipeline and reference digest", () => {
   assert.equal(
     pamContentHash("  HÉLLO   WORLD  "),
-    pamContentHash("héllo world"),
+    "sha256:27c965a4110f97162bc6c0d4a35857c3165747e656b88b14d45469a148390a75",
   );
-  assert.match(pamContentHash("ORBIT"), /^sha256:[a-f0-9]{64}$/u);
+  assert.equal(pamContentHash("  HÉLLO   WORLD  "), pamContentHash("héllo world"));
 });
 
 test("requires an explicit opaque owner ID and validates export metadata", () => {
