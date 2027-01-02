@@ -16,6 +16,7 @@ export type LocalPostgresDeletionLedgerOptions = {
 };
 
 type LedgerHeadRow = {
+  schema_version: number;
   committed_sequence: string;
   last_digest: string;
 };
@@ -134,6 +135,7 @@ function verifyRow(row: LedgerEventRow, key: Buffer, namespace: string): Deletio
 }
 
 function validateHead(row: LedgerHeadRow): { sequence: number; digest: string } {
+  if (row.schema_version !== 1) throw new StorageError("io_error");
   const sequence = safeSequence(row.committed_sequence);
   if (!/^(?:[a-f0-9]{64})$/u.test(row.last_digest)) throw new StorageError("io_error");
   if ((sequence === 0) !== (row.last_digest === ZERO_DIGEST)) throw new StorageError("io_error");
@@ -190,7 +192,7 @@ export class LocalPostgresDeletionLedger {
       await client.query("BEGIN");
       transactionOpen = true;
       const headResult = await client.query<LedgerHeadRow>(
-        `SELECT committed_sequence::text, last_digest
+        `SELECT schema_version, committed_sequence::text, last_digest
          FROM ${this.headTable}
          WHERE singleton = true
          FOR UPDATE`,
