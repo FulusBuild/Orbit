@@ -70,6 +70,7 @@ function sampleContext(): PortableContextV1 {
 }
 
 const fixedOptions = {
+  snapshotScope: "all_confirmed" as const,
   ownerId: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
   exportId: "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb",
   exportDate: generatedAt,
@@ -276,20 +277,30 @@ test("PAM content hash follows the v1 normalisation pipeline and reference diges
   assert.equal(pamContentHash("A\t\n B \r\n C"), pamContentHash("a b c"));
 });
 
+test("requires a complete confirmed snapshot before declaring a PAM full export", () => {
+  assert.throws(
+    () => buildPamV1FromPortableContext(sampleContext(), {
+      ...fixedOptions,
+      snapshotScope: "selected" as "all_confirmed",
+    }),
+    /selected subsets cannot be labelled full/u,
+  );
+});
+
 test("requires an explicit opaque owner ID and validates export metadata", () => {
   assert.throws(
-    () => buildPamV1FromPortableContext(sampleContext(), { ownerId: "   " }),
+    () => buildPamV1FromPortableContext(sampleContext(), { ...fixedOptions, ownerId: "   " }),
     /opaque PAM owner ID/u,
   );
   assert.throws(
     () => buildPamV1FromPortableContext(sampleContext(), {
-      ownerId: fixedOptions.ownerId,
+      ...fixedOptions,
       exportId: "not-a-uuid",
     }),
   );
   assert.throws(
     () => buildPamV1FromPortableContext(sampleContext(), {
-      ownerId: fixedOptions.ownerId,
+      ...fixedOptions,
       exportDate: "not-a-date",
     }),
   );
