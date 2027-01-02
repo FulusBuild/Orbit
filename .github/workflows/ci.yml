@@ -71,6 +71,7 @@ jobs:
           node --check scripts/restore-reconcile-database.mjs
           node --check scripts/restore-reconcile-core.mjs
           node --check scripts/restore-owner-local-configuration.mjs
+          node --check scripts/restore-owner-local-e2e.test.mjs
           node --check scripts/restore-s3-configuration.mjs
           node --test scripts/restore-target-verification.test.mjs scripts/restore-reconcile-core.test.mjs scripts/restore-s3-configuration.test.mjs scripts/restore-owner-local-configuration.test.mjs
       - name: Set up Terraform
@@ -208,6 +209,20 @@ jobs:
           ORBIT_TEST_LEDGER_RUNTIME_URL: postgresql://orbit_ledger_api_test:ci-ledger-api-password@localhost:5432/orbit_owner_ledger_test
           ORBIT_TEST_LEDGER_READER_URL: postgresql://orbit_ledger_worker_test:ci-ledger-worker-password@localhost:5432/orbit_owner_ledger_test
         run: npm run test:storage
+
+      - name: Create separate owner-local restore ledger database
+        run: psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -c "CREATE DATABASE orbit_owner_restore_test"
+
+      - name: Apply owner-local restore ledger schema
+        env:
+          ORBIT_TEST_OWNER_RESTORE_ADMIN_URL: postgresql://postgres:postgres@localhost:5432/orbit_owner_restore_test
+        run: psql "$ORBIT_TEST_OWNER_RESTORE_ADMIN_URL" -v ON_ERROR_STOP=1 -f db/owner-ledger/001_owner_deletion_ledger.sql
+
+      - name: Rehearse owner-local ledger, file and deletion reconciliation
+        env:
+          ORBIT_TEST_OWNER_RESTORE_WRITER_URL: postgresql://orbit_ledger_api_test:ci-ledger-api-password@localhost:5432/orbit_owner_restore_test
+          ORBIT_TEST_OWNER_RESTORE_READER_URL: postgresql://orbit_ledger_worker_test:ci-ledger-worker-password@localhost:5432/orbit_owner_restore_test
+        run: node --test scripts/restore-owner-local-e2e.test.mjs
 
       - name: Check S3 integration script syntax
         run: node --check scripts/s3-compatible-storage-integration.mjs
