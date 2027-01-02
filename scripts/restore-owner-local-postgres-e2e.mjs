@@ -238,6 +238,9 @@ async function main() {
 
     const workerPassword = randomBytes(32).toString("base64url");
     const queuePassword = randomBytes(32).toString("base64url");
+    // Set the cleanup flag before either global role is enabled so a partial
+    // setup failure still restores both roles to NOLOGIN in the finally block.
+    restoreRolesEnabled = true;
     for (const [role, password] of [
       ["orbit_restore_worker", workerPassword],
       ["orbit_restore_queue", queuePassword],
@@ -248,7 +251,6 @@ async function main() {
       );
       await maintenancePool.query(statement.rows[0].sql);
     }
-    restoreRolesEnabled = true;
 
     const stagingAdminUrl = makeDatabaseUrl(databaseUrl, stagingDatabase);
     adminPool = new Pool({ connectionString: stagingAdminUrl, max: 2 });
