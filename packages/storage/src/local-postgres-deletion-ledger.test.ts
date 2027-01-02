@@ -130,6 +130,15 @@ test("owner-local PostgreSQL ledger serializes, verifies, survives restart and r
       ["10000000-0000-4000-8000-000000000099"],
     );
     await assert.rejects(ledger.listDeletionIntents());
+    await admin.query(
+      `UPDATE ${quotedSchema}.ledger_events SET user_id = $1::uuid WHERE sequence = 1`,
+      [userA],
+    );
+    assert.equal((await ledger.listDeletionIntents()).length, 14);
+
+    // Even a suffix read must reject gaps before the worker's checkpoint.
+    await admin.query(`DELETE FROM ${quotedSchema}.ledger_events WHERE sequence = 1`);
+    await assert.rejects(ledger.listDeletionIntents(second.sequence, second.digest));
   } finally {
     await closeLedger?.().catch(() => undefined);
     await admin.query(`DROP SCHEMA IF EXISTS ${quotedSchema} CASCADE`).catch(() => undefined);
