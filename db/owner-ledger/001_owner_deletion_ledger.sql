@@ -97,12 +97,15 @@ COMMIT;
 
 -- Create distinct LOGIN roles with protected, unique passwords:
 --
---   orbit_ledger_api    IN ROLE orbit_ledger_writer
---   orbit_ledger_worker IN ROLE orbit_ledger_reader
+--   orbit_ledger_api     IN ROLE orbit_ledger_writer
+--   orbit_ledger_worker  IN ROLE orbit_ledger_reader
+--   orbit_restore_ledger IN ROLE orbit_ledger_reader
 --
--- Use separate credentials in API and worker environment variables. Do not
--- reuse ORBIT app, worker, queue or migration credentials. The API is the only
--- runtime writer; the worker can only read/verify deletion events.
+-- The restore identity is a separate, read-only login on the isolated staging
+-- ledger database. It must have an orbit-staging-* cluster_name and must not
+-- be reused by the API, application worker or queue. Keep credentials separate.
+-- The API is the only runtime writer; workers and restore can only read/verify
+-- deletion events.
 --
 -- Keep this database on its own persistent database/backup unit, separate
 -- from the primary ORBIT app database. Protect ledger backup material and its
