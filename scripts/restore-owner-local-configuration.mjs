@@ -135,6 +135,7 @@ export async function verifyOwnerRestoreStorageDirectory(path) {
   if (
     metadata.isSymbolicLink() ||
     !metadata.isDirectory() ||
+    (metadata.mode & 0o700) !== 0o700 ||
     (metadata.mode & 0o077) !== 0
   ) {
     throw new Error("OWNER_RESTORE_STORAGE_DIRECTORY_UNSAFE");
