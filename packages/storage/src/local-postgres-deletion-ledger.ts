@@ -377,12 +377,10 @@ export class LocalPostgresDeletionLedger {
 
       for (const row of eventsResult.rows) {
         const event = verifyRow(row, this.key, this.namespace);
-        if (
-          event.sequence !== expectedSequence ||
-          event.previousDigest !== digest ||
-          seenUsers.has(event.userId) ||
-          seenEventIds.has(event.eventId)
-        ) throw new StorageError("io_error");
+        if (event.sequence !== expectedSequence) throw new StorageError("io_error");
+        if (event.previousDigest !== digest) throw new StorageError("io_error");
+        if (seenUsers.has(event.userId)) throw new StorageError("io_error");
+        if (seenEventIds.has(event.eventId)) throw new StorageError("io_error");
         seenUsers.add(event.userId);
         seenEventIds.add(event.eventId);
         events.push(event);
