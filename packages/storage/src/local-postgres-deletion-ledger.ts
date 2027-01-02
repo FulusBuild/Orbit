@@ -360,11 +360,11 @@ export class LocalPostgresDeletionLedger {
       }
 
       const eventsResult = await client.query<LedgerEventRow>(
-        `SELECT sequence::text, event_id::text, user_id::text, event_type,
-                created_at, previous_digest, digest, signature
-         FROM ${this.eventsTable}
-         WHERE sequence > $1 AND sequence <= $2
-         ORDER BY sequence ASC`,
+        `SELECT event.sequence::text, event.event_id::text, event.user_id::text, event.event_type,
+                event.created_at, event.previous_digest, event.digest, event.signature
+         FROM ${this.eventsTable} AS event
+         WHERE event.sequence > $1 AND event.sequence <= $2
+         ORDER BY event.sequence ASC`,
         [afterSequence, head.sequence],
       );
       if (eventsResult.rows.length !== expectedRemaining) throw new StorageError("io_error");
