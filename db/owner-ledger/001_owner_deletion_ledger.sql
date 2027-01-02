@@ -38,7 +38,8 @@ REVOKE ALL ON orbit_deletion_ledger.ledger_head FROM PUBLIC;
 REVOKE ALL ON orbit_deletion_ledger.ledger_events FROM PUBLIC;
 
 GRANT USAGE ON SCHEMA orbit_deletion_ledger TO orbit_ledger_runtime;
-GRANT SELECT, UPDATE ON orbit_deletion_ledger.ledger_head TO orbit_ledger_runtime;
+GRANT SELECT ON orbit_deletion_ledger.ledger_head TO orbit_ledger_runtime;
+GRANT UPDATE (committed_sequence, last_digest) ON orbit_deletion_ledger.ledger_head TO orbit_ledger_runtime;
 GRANT SELECT, INSERT ON orbit_deletion_ledger.ledger_events TO orbit_ledger_runtime;
 
 COMMIT;
