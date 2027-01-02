@@ -82,3 +82,15 @@ These guardrails constrain future design but do not authorise implementation or 
 - Require documented, tested owner-controlled migration between Personal ORBIT and Self-hosted ORBIT.
 - Treat any company-hosted deployment as optional and removable, not as the authority for canonical memory ownership.
 - See [OWNER_OPERATED_PRODUCT_MODEL.md](OWNER_OPERATED_PRODUCT_MODEL.md).
+
+## Owner-operated deployment rules
+
+- Personal ORBIT and Self-hosted ORBIT are the two primary product modes; an ORBIT-company-hosted service is optional. They must not acquire a mandatory central-service dependency.
+- The current server-backed V1 and its managed-production profile remain intact. An owner-operated deployment profile must be explicit, documented and separately tested. Never bypass production safeguards by setting `NODE_ENV=development` or by silently omitting required storage, deletion, parser or authentication controls.
+- The first self-hosted target is proposed as a private single-owner installation on a modest Linux host with Docker Compose. This is a target for implementation and testing, not a supported release claim.
+- Owner-local private-file storage and a local deletion ledger require their own security, durability, concurrency, backup and isolated-restore acceptance. The existing local file adapter is not automatically production-approved, and the current S3 deletion ledger remains the managed-production implementation.
+- A local deletion ledger is not equivalent to an independently administered S3 Object Lock ledger. The deployment documentation must state the different failure and compromise boundaries and require a separately protected ledger backup.
+- Owner-operated authentication must use a first-owner, one-time bootstrap and closed registration by default if SMTP is not configured. Do not globally disable email verification or open public sign-up to make local installation work.
+- Hosted AI remains optional and disabled by default. Basic manual memory operations must not require a model provider or external ORBIT service.
+- Parser isolation remains mandatory for imported documents. A self-hosted Compose profile must provide a private authenticated TLS boundary and preserve resource/filesystem/network limits; it must not connect an untrusted parser directly to application credentials.
+- A Compose stack is not accepted as self-hosted-ready until clean-install, restart, deletion, backup, isolated-restore, deletion-replay and blocked-egress tests pass.
