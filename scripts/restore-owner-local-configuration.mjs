@@ -145,28 +145,47 @@ export async function verifyOwnerRestoreStorageDirectory(path) {
 export async function verifyOwnerLedgerReaderPermissions(pool) {
   const result = await pool.query(
     "SELECT " +
+    "role.rolsuper AS is_superuser, " +
+    "role.rolcreatedb AS can_create_database, " +
+    "role.rolcreaterole AS can_create_roles, " +
+    "role.rolbypassrls AS bypasses_rls, " +
+    "pg_has_role(current_user, 'orbit_ledger_reader', 'USAGE') AS can_use_reader_role, " +
+    "pg_has_role(current_user, 'orbit_ledger_writer', 'MEMBER') AS member_of_writer_role, " +
+    "pg_has_role(current_user, 'orbit_ledger_writer', 'USAGE') AS can_use_writer_role, " +
+    "has_database_privilege(current_user, current_database(), 'CREATE') AS can_create_database_objects, " +
     "has_schema_privilege(current_user, 'orbit_deletion_ledger', 'USAGE') AS can_use_schema, " +
+    "has_schema_privilege(current_user, 'orbit_deletion_ledger', 'CREATE') AS can_create_schema_objects, " +
     "has_table_privilege(current_user, 'orbit_deletion_ledger.ledger_head', 'SELECT') AS can_read_head, " +
-    "has_table_privilege(current_user, 'orbit_deletion_ledger.ledger_events', 'SELECT') AS can_read_events, " +
     "has_table_privilege(current_user, 'orbit_deletion_ledger.ledger_head', 'INSERT') AS can_insert_head, " +
     "has_table_privilege(current_user, 'orbit_deletion_ledger.ledger_head', 'UPDATE') AS can_update_head, " +
     "has_table_privilege(current_user, 'orbit_deletion_ledger.ledger_head', 'DELETE') AS can_delete_head, " +
     "has_table_privilege(current_user, 'orbit_deletion_ledger.ledger_head', 'TRUNCATE') AS can_truncate_head, " +
+    "has_table_privilege(current_user, 'orbit_deletion_ledger.ledger_events', 'SELECT') AS can_read_events, " +
     "has_table_privilege(current_user, 'orbit_deletion_ledger.ledger_events', 'INSERT') AS can_insert_events, " +
     "has_table_privilege(current_user, 'orbit_deletion_ledger.ledger_events', 'UPDATE') AS can_update_events, " +
     "has_table_privilege(current_user, 'orbit_deletion_ledger.ledger_events', 'DELETE') AS can_delete_events, " +
-    "has_table_privilege(current_user, 'orbit_deletion_ledger.ledger_events', 'TRUNCATE') AS can_truncate_events",
+    "has_table_privilege(current_user, 'orbit_deletion_ledger.ledger_events', 'TRUNCATE') AS can_truncate_events " +
+    "FROM pg_roles AS role WHERE role.rolname = current_user",
   );
   const permissions = result.rows[0];
   if (
     !permissions ||
+    permissions.is_superuser ||
+    permissions.can_create_database ||
+    permissions.can_create_roles ||
+    permissions.bypasses_rls ||
+    !permissions.can_use_reader_role ||
+    permissions.member_of_writer_role ||
+    permissions.can_use_writer_role ||
+    permissions.can_create_database_objects ||
     !permissions.can_use_schema ||
+    permissions.can_create_schema_objects ||
     !permissions.can_read_head ||
-    !permissions.can_read_events ||
     permissions.can_insert_head ||
     permissions.can_update_head ||
     permissions.can_delete_head ||
     permissions.can_truncate_head ||
+    !permissions.can_read_events ||
     permissions.can_insert_events ||
     permissions.can_update_events ||
     permissions.can_delete_events ||
