@@ -218,3 +218,25 @@ Explain the consequence of a lost device and forgotten sole recovery key before 
 ### 12.7 Explicitly not in current V1
 
 No local encrypted vault, offline memory CRUD, USB-volume integration, native mobile application, end-to-end encryption, client-side-encrypted backup, multi-device sync or hardware product is implemented by this proposal. These remain future capabilities and do not displace current production release gates.
+
+## 10. Target owner-operated architecture (future direction)
+
+The current sections above describe the server-backed V1. The target product has two primary operating modes that share the same domain rules and canonical memory/vault contracts:
+
+- **Personal ORBIT:** a local application with an app-private working vault. Local memory operations do not call an ORBIT-operated central service.
+- **Self-hosted ORBIT:** the existing server-oriented application evolved into a documented owner-operated deployment, with the owner controlling the server, database, storage, credentials, network exposure, backups and updates.
+
+A future optional managed service may reuse the self-hosted deployment model, but must not become a mandatory control plane, identity provider, licensing check or data dependency for Personal ORBIT or Self-hosted ORBIT.
+
+### Architectural constraints
+
+1. Keep ORBIT Core independent of a specific deployment location. Domain rules must not require Next.js, Fastify, PostgreSQL, a hosted AI provider, PAM, MCP or an ORBIT-operated API.
+2. Keep storage behind explicit adapters. The same canonical memory semantics must survive local-vault storage and server-backed storage.
+3. Treat Personal ORBIT and Self-hosted ORBIT as operating modes of one product, not divergent forks with different memory formats.
+4. Define documented, tested migration between local vaults and owner-operated servers. Do not require a proprietary central migration service.
+5. Make network services optional to local memory use. Remote AI, hosted backup, remote access and third-party AI integrations each have explicit network and consent boundaries.
+6. Make self-hosting operationally honest: publish supported deployment requirements, secure defaults, update procedures, backup/restore instructions, resource expectations and known limitations.
+7. Do not add mandatory telemetry, central account callbacks, remote kill switches or license checks that can disable an owner's local memory access.
+8. Preserve the current server-backed V1 while the local vault and self-hosted product experience are built and validated.
+
+This is a target architecture, not a claim that the current V1 already meets these constraints. See [OWNER_OPERATED_PRODUCT_MODEL.md](OWNER_OPERATED_PRODUCT_MODEL.md) and [PORTABLE_VAULT_ARCHITECTURE.md](PORTABLE_VAULT_ARCHITECTURE.md).
