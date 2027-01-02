@@ -151,3 +151,15 @@ Do not weaken RLS, parser isolation, deletion fencing, encryption or restore req
 - Parser HTTPS/mTLS deployment validation: **not performed**.
 - Personal ORBIT local vault: **not implemented**.
 - Production-ready Self-hosted ORBIT release: **not demonstrated**.
+
+## 10. Follow-up implementation activity on the research branch
+
+The static inventory above records the repository as reviewed at commit `17a70a5`. Subsequent research-branch changes have started the first owner-local persistence prototype:
+
+- The existing local filesystem adapter now flushes staged file contents before atomic no-replace publication and flushes directory metadata after writes, deletions and owner write-fence creation. This improves process/host interruption behavior, but the adapter remains development/test only pending supported-filesystem, permission, symlink, disk-full, multi-process race and power-loss acceptance.
+- A separate PostgreSQL deletion-ledger prototype now exists in `packages/storage/src/local-postgres-deletion-ledger.ts`. It is designed for a dedicated owner-controlled database, not the primary ORBIT application database. It commits each signed event and sequence/digest head atomically, serializes writers with a locked head row, and verifies the HMAC/hash chain on reads.
+- The owner-ledger schema defines distinct reader and writer privilege roles, prevents runtime modification/deletion of committed event rows, and guards the head so it advances only one event at a time along the appended digest chain.
+- The adapter is not connected to the API or worker startup. The managed-production S3 ledger remains unchanged. A local ledger is not equivalent to S3 Object Lock in a separately administered security account and cannot protect against loss or compromise of the owner-controlled host.
+- CI coverage has been added for separate admin/API-writer/worker-reader identities, concurrent append, idempotency, rollback after a simulated interrupted transaction, restart persistence, tamper detection and chain verification. The current CI result must be checked against the latest branch commit before these tests are described as passing.
+
+These additions do not change the baseline conclusions: Personal ORBIT is not implemented, a complete self-hosted install is not available, and the owner-local storage/ledger prototype is not production-approved. See [SELF_HOSTED_INSTALL_DESIGN.md](SELF_HOSTED_INSTALL_DESIGN.md) for the revised acceptance gates.
