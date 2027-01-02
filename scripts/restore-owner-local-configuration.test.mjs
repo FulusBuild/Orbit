@@ -66,6 +66,17 @@ test("refuses S3 profile settings and a restore path that aliases live storage",
   }, "/srv/orbit"), { message: "OWNER_RESTORE_STORAGE_DIRECTORY_MUST_NOT_BE_LIVE" });
 });
 
+test("rejects malformed database URL paths", () => {
+  assert.throws(() => resolveOwnerLocalRestoreConfig({
+    ...baseEnv,
+    ORBIT_RESTORE_LEDGER_DATABASE_URL: "postgresql://restore_ledger:secret@127.0.0.1:5432/%ZZ",
+  }, repositoryRoot), { message: "OWNER_RESTORE_DATABASE_URL_INVALID_LEDGER" });
+  assert.throws(() => resolveOwnerLocalRestoreConfig({
+    ...baseEnv,
+    ORBIT_RESTORE_LEDGER_DATABASE_URL: "postgresql://restore_ledger:secret@127.0.0.1:5432/",
+  }, repositoryRoot), { message: "OWNER_RESTORE_DATABASE_URL_INVALID_LEDGER" });
+});
+
 test("refuses ledger database reuse and role reuse", () => {
   assert.throws(() => resolveOwnerLocalRestoreConfig({
     ...baseEnv,
