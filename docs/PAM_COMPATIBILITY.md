@@ -58,4 +58,4 @@ The converter writes the PAM JSON document to stdout and a count summary to stde
 
 ## Decision gate
 
-CI validates the generated sample with the official PAM Python SDK 1.0.0, including its schema and deep-consistency checks. Do not adopt PAM as ORBIT's canonical format on the basis of this prototype alone. Before adoption, test import and round-trip behaviour with a separate consumer, define and persist a stable opaque owner identifier, and agree how ORBIT-specific provenance/review metadata should survive non-ORBIT round trips. Keep ORBIT Portable Context V1 as the canonical current export until those checks pass.
+CI now includes a step to validate the generated sample with the official PAM Python SDK 1.0.0, including its schema and deep-consistency checks. Do not adopt PAM as ORBIT's canonical format on the basis of this prototype alone. Before adoption, test import and round-trip behaviour with a separate consumer, define and persist a stable opaque owner identifier, and agree how ORBIT-specific provenance/review metadata should survive non-ORBIT round trips. Keep ORBIT Portable Context V1 as the canonical current export until those checks pass.
