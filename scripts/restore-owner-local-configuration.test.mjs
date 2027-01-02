@@ -114,10 +114,14 @@ test("requires read-only deletion ledger permissions", async () => {
     can_use_schema: true,
     can_read_head: true,
     can_read_events: true,
+    can_insert_head: false,
     can_update_head: false,
+    can_delete_head: false,
+    can_truncate_head: false,
     can_insert_events: false,
     can_update_events: false,
     can_delete_events: false,
+    can_truncate_events: false,
   };
   await verifyOwnerLedgerReaderPermissions({
     async query(sql) {
@@ -125,9 +129,20 @@ test("requires read-only deletion ledger permissions", async () => {
       return { rows: [allowed] };
     },
   });
-  await assert.rejects(verifyOwnerLedgerReaderPermissions({
-    async query() {
-      return { rows: [{ ...allowed, can_insert_events: true }] };
-    },
-  }), { message: "OWNER_RESTORE_LEDGER_READER_PRIVILEGES_INVALID" });
+  for (const forbidden of [
+    "can_insert_head",
+    "can_update_head",
+    "can_delete_head",
+    "can_truncate_head",
+    "can_insert_events",
+    "can_update_events",
+    "can_delete_events",
+    "can_truncate_events",
+  ]) {
+    await assert.rejects(verifyOwnerLedgerReaderPermissions({
+      async query() {
+        return { rows: [{ ...allowed, [forbidden]: true }] };
+      },
+    }), { message: "OWNER_RESTORE_LEDGER_READER_PRIVILEGES_INVALID" });
+  }
 });
