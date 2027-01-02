@@ -61,6 +61,14 @@ The latest full verification is PR #9's ORBIT CI #810 on 2 January 2027, run aga
 - The local-model benchmark under `benchmarks/extraction/` is a parked experiment only. It is not part of the active V1 build plan and does not block the hosted-AI path.
 - The S3 storage and deletion-ledger implementation is merged into `main`; it is not deployed to AWS or connected to production data.
 
+### Interoperability research (outside V1 release gates)
+
+- [x] Evaluate a narrow ORBIT Portable Context V1 → PAM v1.0 compatibility adapter on `research/pam-compatibility-prototype` (draft PR #11). The prototype preserves ORBIT memory IDs and ORBIT-specific provenance/review/source/relationship metadata, exports confirmed memories only, requires a separately supplied opaque PAM owner ID, and refuses to label a selected subset as PAM `full`. It is an experimental one-way converter; no PAM import, round-trip promise, database/API runtime change, external sharing, OAuth or MCP endpoint was added. See [PAM_COMPATIBILITY.md](PAM_COMPATIBILITY.md).
+- [x] Verify the prototype at branch head `84b019c77560bd60d2b5672a6de362214b962fa1` with ORBIT CI #829 on 2 January 2027 ([run](https://github.com/FulusBuild/Orbit/actions/runs/53253958334)). All workflow jobs completed successfully, including context package tests/build, sample conversion and official PAM Python SDK 1.0.0 validation. This is disposable-CI evidence for the prototype commit only; it does not merge the PR, establish production readiness or prove interoperability with an independently implemented consumer.
+- [ ] Before any product adoption, test import and round-trip behavior with an independent consumer, define the lifecycle of stable opaque owner identifiers, assess metadata preservation/loss across non-ORBIT systems, and make a separate product/architecture/security decision. Keep ORBIT Portable Context V1 canonical unless that decision explicitly changes it.
+
+This research is not a V1 release gate and must not displace the production release blockers listed above.
+
 ## Developer experience
 
 - [x] Add `npm run setup:local` for a guarded, one-command local bootstrap. It installs dependencies only when absent, creates local-only credentials, starts only the Compose PostgreSQL service, refuses remote/non-`orbit` database URLs, verifies the local Compose cluster identity and rejects partial schemas, preserves existing local data, and leaves hosted AI/email/cloud services disabled. Its safety helpers are covered by `scripts/setup-local.test.mjs` and the ORBIT CI workflow.
