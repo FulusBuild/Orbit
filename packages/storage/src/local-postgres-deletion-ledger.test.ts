@@ -111,12 +111,12 @@ test("owner-local PostgreSQL ledger serializes, verifies, survives restart and r
     assert.equal(afterRestart.length, 14);
     const restartRetry = await ledger.appendDeletionIntent(userA);
     assert.equal(restartRetry.digest, first.digest);
-    await assert.rejects(
-      new LocalPostgresDeletionLedger({
-        ...options,
-        integrityKey: Buffer.from("wrong-owner-local-ledger-integrity-key-with-32-bytes", "utf8"),
-      }).listDeletionIntents(),
-    );
+    const wrongKeyLedger = new LocalPostgresDeletionLedger({
+      ...options,
+      integrityKey: Buffer.from("wrong-owner-local-ledger-integrity-key-with-32-bytes", "utf8"),
+    });
+    await assert.rejects(wrongKeyLedger.listDeletionIntents());
+    await wrongKeyLedger.close();
 
     // An administrator-level modification must be detected by signature and
     // chain verification. Runtime credentials receive no UPDATE/DELETE grant.
