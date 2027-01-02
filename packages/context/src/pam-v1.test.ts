@@ -281,8 +281,8 @@ test("requires a complete confirmed snapshot before declaring a PAM full export"
   assert.throws(
     () => buildPamV1FromPortableContext(sampleContext(), {
       ...fixedOptions,
-      snapshotScope: "selected" as "all_confirmed",
-    }),
+      snapshotScope: "selected",
+    } as unknown as typeof fixedOptions),
     /selected subsets cannot be labelled full/u,
   );
 });
