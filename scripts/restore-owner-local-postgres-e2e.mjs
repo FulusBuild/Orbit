@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { randomBytes, randomUUID } from "node:crypto";
 import { execFileSync } from "node:child_process";
-import { mkdtemp, mkdir, readFile, rm, stat, writeFile } from "node:fs/promises";
+import { mkdtemp, mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Pool } from "pg";
@@ -337,7 +337,7 @@ async function main() {
       "CREATE FUNCTION orbit." + quoteIdentifier(functionName) + "() RETURNS trigger " +
       "LANGUAGE plpgsql AS $owner_restore$ BEGIN " +
       "RAISE EXCEPTION 'OWNER_LOCAL_RESTORE_INJECTED_QUEUE_PURGE_FAILURE'; " +
-      "END $owner_restore$";
+      "END; $owner_restore$";
     await adminPool.query(functionSql);
     await adminPool.query(
       "CREATE TRIGGER " + quoteIdentifier(triggerName) +
