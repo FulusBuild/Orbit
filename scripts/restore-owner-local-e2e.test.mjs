@@ -31,6 +31,7 @@ test("owner-local restore fences and purges deleted owners while preserving othe
     schema: "orbit_deletion_ledger",
   });
   let reader;
+  let writerClosed = false;
 
   try {
     const sourceA = await storage.putSource({
@@ -70,6 +71,7 @@ test("owner-local restore fences and purges deleted owners while preserving othe
     assert.equal(eventA.sequence, 1);
     assert.equal(eventB.sequence, 2);
     await writer.close();
+    writerClosed = true;
 
     reader = new LocalPostgresDeletionLedger({
       connectionString: readerUrl,
@@ -131,7 +133,7 @@ test("owner-local restore fences and purges deleted owners while preserving othe
     assert.equal((await stat(manifestPath)).mode & 0o777, 0o600);
   } finally {
     await reader?.close().catch(() => undefined);
-    await writer.close().catch(() => undefined);
+    if (!writerClosed) await writer.close().catch(() => undefined);
     await rm(workspace, { recursive: true, force: true });
   }
 });
