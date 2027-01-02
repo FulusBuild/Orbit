@@ -90,16 +90,33 @@ The adapter deliberately is not connected to API/worker startup yet. Keep the ma
 
 A private owner-run instance needs a safe way to create its first owner without depending on an email provider.
 
-Design a first-run bootstrap flow that:
+Use a first-owner setup flow with a database-enforced one-time claim, not an unrestricted sign-up form.
 
-- Generates or requires a high-entropy one-time setup secret.
-- Allows creation of the first owner only while the installation is uninitialized.
-- Consumes the setup secret atomically and permanently closes public sign-up by default after setup.
-- Does not place the secret in source control, image layers, URLs, browser logs or application logs.
-- Supports a documented owner-controlled recovery/reset procedure.
-- Preserves password/session security and rate limits.
-- Does not weaken the managed service's email-verification policy.
-- Leaves any later invitation or multi-user feature as an explicit, separately secured choice.
+### Verified Better Auth capability
+
+The repository pins Better Auth **1.7.32**. That exact release exposes `emailAndPassword.disableSignUp` and a `databaseHooks.user.create.before` hook. The before hook can abort user creation by returning `false`. The project should use the central user-creation hook as the authoritative policy gate, because it covers user creation paths beyond a visible email/password form. Better Auth's `disableSignUp` option is a useful additional guard when the installation is already initialized; it must not be mistaken for the one-time bootstrap mechanism.
+
+### Required owner-bootstrap behavior
+
+1. A first-run CLI/setup command generates a high-entropy random token. Only a cryptographic hash is persisted in a singleton installation-bootstrap row. The raw token is displayed once to the operator; it is never written to source control, image layers, query strings, browser logs or application logs.
+2. The first-owner screen accepts the token and sends it in a protected request field/header to the ORBIT API. Do not place it in a URL. Rate-limit attempts and never echo it in error messages.
+3. Better Auth's `databaseHooks.user.create.before` is the final gate for **every** new user record. It rejects missing request context, missing/invalid setup authorization, an already-claimed bootstrap row, or an installation that already has an owner. It must not rely solely on frontend route visibility or Better Auth's email/password-specific `disableSignUp`.
+4. A compare-and-swap update of the singleton bootstrap row claims the token once and records the intended owner identity. Concurrent attempts must result in at most one successful claim. The setup state remains closed after the owner is created; subsequent user creation is rejected by the same hook.
+5. If the user insert fails after the single-use claim, fail closed. An explicit local administrator recovery command may issue a fresh token only after it verifies that no owner account was created. Do not silently re-open registration.
+6. In the owner-operated profile, email verification is not required for the first local owner and SMTP is not required to use the installation. This exception must be scoped to the owner-operated profile; preserve the current managed V1 verification and SMTP policy.
+7. Without SMTP, email-based password reset is unavailable. Provide a documented owner-controlled local recovery procedure with audit-safe output and re-authentication. Never print or log existing passwords, session tokens or the bootstrap token.
+8. Do not enable invitations or multi-user registration in the first owner-operated release. A future multi-user policy requires a separate explicit decision, invitation flow and tests.
+
+### Acceptance tests
+
+- A fresh installation refuses account creation without the setup token.
+- A valid token creates exactly one owner; simultaneous or repeated attempts cannot create a second owner.
+- Direct Better Auth user-creation paths (not only the first-run UI) are blocked after setup.
+- The token is stored only as a hash and is absent from URLs and logs.
+- Setup remains closed after API/worker restart.
+- Basic sign-in and manual memory use work with SMTP and hosted AI both unconfigured.
+- Managed V1 still requires email verification and retains its existing SMTP behavior.
+- Recovery after a claimed token but failed account creation is explicit and requires local operator action.
 
 Do not simply turn off verification and leave anonymous or unrestricted registration enabled.
 
