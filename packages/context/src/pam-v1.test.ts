@@ -182,6 +182,9 @@ test("preserves ORBIT origin, review state, timestamps and source references in 
   });
   assert.equal(preference.confidence?.initial, 0.91);
   assert.equal(preference.confidence?.last_reinforced, generatedAt);
+  assert.equal(goal.provenance.extraction_method, "llm_inference");
+  const knowledge = pam.memories.find((memory) => memory.id === ids.knowledge)!;
+  assert.equal(knowledge.provenance.extraction_method, "manual");
 });
 
 test("maps ORBIT relationships to reciprocal PAM edges and preserves ORBIT resolution metadata", () => {
@@ -204,12 +207,72 @@ test("maps ORBIT relationships to reciprocal PAM edges and preserves ORBIT resol
   });
 });
 
+test("maps duplicate relationships to reciprocal related_to edges and preserves resolution metadata", () => {
+  const resolvedAt = "2027-01-01T05:00:00.000Z";
+  const context = buildPortableContextV1(
+    generatedAt,
+    [
+      inputMemory(ids.preference, "Preferences", "stated", "confirmed"),
+      inputMemory(ids.goal, "Goals", "inferred", "confirmed"),
+    ],
+    [],
+    [{
+      memory_a: ids.preference,
+      memory_b: ids.goal,
+      kind: "duplicate",
+      resolved_at: resolvedAt,
+    }],
+  );
+  const pam = buildPamV1FromPortableContext(context, fixedOptions);
+
+  assert.equal(pam.relations.length, 2);
+  assert.equal(pam.relations[0].type, "related_to");
+  assert.equal(pam.relations[1].type, "related_to");
+  assert.equal(pam.relations[0].from, pam.relations[1].to);
+  assert.equal(pam.relations[0].to, pam.relations[1].from);
+
+  const preference = pam.memories.find((memory) => memory.id === ids.preference)!;
+  const orbit = preference.metadata.orbit as {
+    relationships: Array<{ kind: string; status: string; resolvedAt: string | null }>;
+  };
+  assert.deepEqual(orbit.relationships[0], {
+    kind: "duplicate",
+    status: "resolved",
+    resolvedAt,
+  });
+});
+
+test("does not export relationships with an unexported endpoint", () => {
+  const candidateId = ids.candidate;
+  const context = buildPortableContextV1(
+    generatedAt,
+    [
+      inputMemory(ids.preference, "Preferences", "stated", "confirmed"),
+      inputMemory(candidateId, "Projects", "inferred", "candidate"),
+    ],
+    [],
+    [{
+      memory_a: ids.preference,
+      memory_b: candidateId,
+      kind: "duplicate",
+      resolved_at: null,
+    }],
+  );
+  const pam = buildPamV1FromPortableContext(context, fixedOptions);
+
+  assert.deepEqual(pam.memories.map((memory) => memory.id), [ids.preference]);
+  assert.equal(pam.relations.length, 0);
+  const orbit = pam.memories[0].metadata.orbit as { relationships: unknown[] };
+  assert.deepEqual(orbit.relationships, []);
+});
+
 test("PAM content hash follows the v1 normalisation pipeline and reference digest", () => {
   assert.equal(
     pamContentHash("  HÉLLO   WORLD  "),
     "sha256:27c965a4110f97162bc6c0d4a35857c3165747e656b88b14d45469a148390a75",
   );
   assert.equal(pamContentHash("  HÉLLO   WORLD  "), pamContentHash("héllo world"));
+  assert.equal(pamContentHash("A\\t\\n B \\r\\n C"), pamContentHash("a b c"));
 });
 
 test("requires an explicit opaque owner ID and validates export metadata", () => {
