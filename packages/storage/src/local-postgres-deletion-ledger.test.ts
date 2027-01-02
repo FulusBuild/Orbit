@@ -78,7 +78,7 @@ test("owner-local PostgreSQL ledger serializes, verifies, survives restart and r
       digest: string;
     }>(
       `SELECT sequence::text, event_id::text, user_id::text, previous_digest, digest
-       FROM ${quotedSchema}.ledger_events ORDER BY sequence`,
+       FROM ${quotedSchema}.ledger_events AS event ORDER BY event.sequence`,
     );
     assert.equal(rawEvents.rows.length, 13, JSON.stringify(rawEvents.rows));
     assert.equal(new Set(rawEvents.rows.map((event) => event.user_id)).size, 13, JSON.stringify(rawEvents.rows));
