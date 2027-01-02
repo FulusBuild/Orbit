@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdtemp, rm, symlink } from "node:fs/promises";
+import { mkdir, mkdtemp, rm, symlink } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import test from "node:test";
@@ -98,7 +98,7 @@ test("requires a private, non-symlink restore storage directory", async () => {
   const directory = join(parent, "storage");
   const link = join(parent, "storage-link");
   try {
-    await (await import("node:fs/promises")).mkdir(directory, { mode: 0o700 });
+    await mkdir(directory, { mode: 0o700 });
     await verifyOwnerRestoreStorageDirectory(directory);
     await symlink(directory, link, "dir");
     await assert.rejects(verifyOwnerRestoreStorageDirectory(link), {
