@@ -8,7 +8,7 @@ The published [JSON Schema](../schemas/portable-context-v1.schema.json) is norma
 
 The format is the app-neutral representation of selected context that a future compatible application can consume without depending on ORBIT's PostgreSQL schema, API row names or implementation language.
 
-The canonical record remains in ORBIT. An exported file is a snapshot, not a live connection. Version 1 does not provide synchronisation, incremental changes, writes, conflict resolution or a guarantee that a recipient deletes copies it has already received.
+The canonical record remains in ORBIT. An exported file is a snapshot, not a live connection. Version 1 does not provide synchronisation, incremental changes, writes, conflict resolution or a guarantee that a recipient deletes copies it has already received. External-format compatibility belongs at the boundary: ORBIT may translate a Portable Context V1 snapshot into another interchange format through a separately versioned adapter, but that does not make the external format canonical or change the meaning of ORBIT records. Any lossy mapping must be documented, and ORBIT-specific trust/provenance semantics must not be silently discarded or upgraded. The experimental PAM v1 mapping is documented separately in [PAM_COMPATIBILITY.md](PAM_COMPATIBILITY.md).
 
 ## Envelope
 
