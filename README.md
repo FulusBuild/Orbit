@@ -23,7 +23,7 @@ This is a product direction, not a claim that a physical drive, local-first vaul
 
 ## Owner-operated product direction
 
-The two primary target operating modes are **Personal ORBIT**, which runs locally on the owner's device, and **Self-hosted ORBIT**, which runs on infrastructure the owner controls. Both must use the same ORBIT Core and canonical memory/vault format. Neither should require an ORBIT-operated central server or mandatory ORBIT account for local-only use. A company-hosted service may be offered later as an optional convenience, not as a dependency. The current V1 remains a server-backed web/API/worker application; it is not yet the finished standalone Personal ORBIT or polished self-hosted product. See [the owner-operated product model](docs/OWNER_OPERATED_PRODUCT_MODEL.md).
+The two primary target operating modes are **Personal ORBIT**, which runs locally on the owner's device, and **Self-hosted ORBIT**, which runs on infrastructure the owner controls. Both must use the same ORBIT Core and canonical memory/vault format. Neither should require an ORBIT-operated central server or mandatory ORBIT account for local-only use. A company-hosted service may be offered later as an optional convenience, not as a dependency. The current V1 remains a server-backed web/API/worker application; it is not yet the finished standalone Personal ORBIT or polished self-hosted product. See [the owner-operated product model](docs/OWNER_OPERATED_PRODUCT_MODEL.md) and the [owner-operated readiness audit](docs/OWNER_OPERATED_READINESS_AUDIT.md) for the verified implementation gaps.
 
 ## Product and AI direction
 
@@ -38,7 +38,7 @@ We are not building or training an ORBIT-owned mini model for the current produc
 - Authentication: Better Auth with a dedicated PostgreSQL schema and SMTP email delivery.
 - Data: PostgreSQL 17 with owner-scoped row-level security.
 - Background work: pg-boss and a separately runnable worker.
-- Files: private local storage adapter for development/self-hosting; an S3 adapter is implemented and CI-tested against S3-compatible services, but live AWS provisioning and conformance remain outstanding.
+- Files: local filesystem adapter for development/tests; production validation currently requires private S3 storage with a customer-managed KMS key plus a separate S3 deletion ledger. S3-compatible integration is tested in CI, but live AWS/KMS/Object Lock conformance and a production-safe owner-local filesystem profile remain outstanding.
 - Search: PostgreSQL full-text search and `pg_trgm` duplicate suggestions.
 
 The app is a modular monolith, not a collection of microservices.
@@ -59,11 +59,9 @@ Requirements: Node.js 22.16 or later, npm 10 or later, and PostgreSQL 17.
    npm ci
    ```
 
-2. Start a fresh, disposable PostgreSQL 17 database. Docker users can start the included service with:
+2. Start a fresh, disposable PostgreSQL 17 database using a locally installed server or a PostgreSQL container you configure.
 
-   ```sh
-   docker compose up -d
-   ```
+   **Important:** the checked-in root `docker-compose.yml` does not provide PostgreSQL. It contains only optional SeaweedFS services for S3-compatible storage tests under the `s3-test` profile.
 
 3. Copy `.env.example` to `.env`, configure the separate database roles and credentials, then apply the numbered migrations:
 
@@ -83,13 +81,14 @@ Do not use a production database for local setup or tests.
 4. [docs/PRODUCT_EXPERIENCE.md](docs/PRODUCT_EXPERIENCE.md): user journeys and interface principles.
 5. [docs/PORTABLE_CONTEXT_VISION.md](docs/PORTABLE_CONTEXT_VISION.md): long-term portability and interoperability vision.
 6. [docs/OWNER_OPERATED_PRODUCT_MODEL.md](docs/OWNER_OPERATED_PRODUCT_MODEL.md): Personal ORBIT, Self-hosted ORBIT and the no-mandatory-central-server principle.
-7. [docs/PORTABLE_VAULT_ARCHITECTURE.md](docs/PORTABLE_VAULT_ARCHITECTURE.md): proposed digital/physical vault, offline and online architecture and staged roadmap.
-8. [docs/PORTABLE_CONTEXT_FORMAT.md](docs/PORTABLE_CONTEXT_FORMAT.md): versioned JSON exchange contract and compatibility rules.
-9. [docs/CONNECT_PERMISSION_MODEL.md](docs/CONNECT_PERMISSION_MODEL.md): future connector permission and security design.
-10. [docs/TASKS.md](docs/TASKS.md): delivery status, verification and remaining work.
-11. [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md): local setup and commands.
-12. [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md): V1 architecture and long-term portable-context constraints.
-13. [docs/PAM_COMPATIBILITY.md](docs/PAM_COMPATIBILITY.md): experimental adapter scope and semantic limits.
+7. [docs/OWNER_OPERATED_READINESS_AUDIT.md](docs/OWNER_OPERATED_READINESS_AUDIT.md): static audit of current self-hosting dependencies and Personal ORBIT gaps.
+8. [docs/PORTABLE_VAULT_ARCHITECTURE.md](docs/PORTABLE_VAULT_ARCHITECTURE.md): proposed digital/physical vault, offline and online architecture and staged roadmap.
+9. [docs/PORTABLE_CONTEXT_FORMAT.md](docs/PORTABLE_CONTEXT_FORMAT.md): versioned JSON exchange contract and compatibility rules.
+10. [docs/CONNECT_PERMISSION_MODEL.md](docs/CONNECT_PERMISSION_MODEL.md): future connector permission and security design.
+11. [docs/TASKS.md](docs/TASKS.md): delivery status, verification and remaining work.
+12. [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md): local setup and commands.
+13. [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md): V1 architecture and long-term portable-context constraints.
+14. [docs/PAM_COMPATIBILITY.md](docs/PAM_COMPATIBILITY.md): experimental adapter scope and semantic limits.
 
 
 ## Deployment preparation
