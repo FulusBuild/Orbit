@@ -71,7 +71,7 @@ This research is not a V1 release gate and must not displace the production rele
 
 ## Developer experience
 
-- [x] Add `npm run setup:local` for a guarded, one-command local bootstrap. It installs dependencies only when absent, creates local-only credentials, starts only the Compose PostgreSQL service, refuses remote/non-`orbit` database URLs, verifies the local Compose cluster identity and rejects partial schemas, preserves existing local data, and leaves hosted AI/email/cloud services disabled. Its safety helpers are covered by `scripts/setup-local.test.mjs` and the ORBIT CI workflow.
+- [ ] Implement and verify the guarded `npm run setup:local` bootstrap, or remove this task if a different setup path is selected. The current checked-in root `package.json` does not define this command, `scripts/setup-local.test.mjs` is absent, and the CI workflow does not run those safety tests. Do not describe the helper as implemented until the command, tests and CI evidence exist.
 
 ## Long-term product roadmap (not V1 release gates)
 
@@ -112,7 +112,8 @@ Never weaken RLS, authorization, schema constraints or tests to make a build gre
 
 The primary target is Personal ORBIT and Self-hosted ORBIT. A company-operated managed service is optional and must not become a dependency. This direction does not change current V1 release gates or mean that the following capabilities are implemented.
 
-- [ ] Owner P0 — Audit the existing deployment and development setup. Document what is already self-hostable, what requires external services, and which parts currently depend on server-side auth, PostgreSQL, object storage, SMTP or hosted AI. Do not label a capability self-hosted-ready without a clean-install test.
+- [x] Owner P0a — Complete the static owner-operated readiness inventory and document current runtime dependencies, self-hosting limitations and repository/documentation inconsistencies in [OWNER_OPERATED_READINESS_AUDIT.md](OWNER_OPERATED_READINESS_AUDIT.md). This is a source/configuration review only; it is not a clean-install test or production-readiness certification.
+- [ ] Owner P0b — Run a reproducible clean-install acceptance test on infrastructure controlled by the operator, with no ORBIT-company service and no hosted AI provider. Verify first-owner setup, manual memory create/search/edit, persistence after restart, worker operation, backup and restore. If current production S3/KMS/deletion-ledger requirements prevent an owner-local installation, design and test a reviewed alternative; do not bypass the existing production safeguards.
 - [ ] Owner P1 — Define the shared Core/Vault boundary and prove local memory operations without an ORBIT-operated server. Reuse existing TypeScript domain types where appropriate; do not force the current web/API architecture into a local app before testing the boundary.
 - [ ] Owner P2 — Build Personal ORBIT's first usable local workflow: create/import, review, search, edit, export, close/reopen and restore a local vault offline.
 - [ ] Owner P3 — Define and test owner-controlled migration between Personal ORBIT and Self-hosted ORBIT, preserving stable IDs, provenance, review decisions, revisions and deletion state.
@@ -123,4 +124,4 @@ The primary target is Personal ORBIT and Self-hosted ORBIT. A company-operated m
 
 **Priority rule:** Personal ORBIT and Self-hosted ORBIT are the two primary product modes. Build the smallest reliable local memory journey first, then make the same Core/Vault usable on owner-controlled server infrastructure. Do not spend money on ORBIT-operated hosting or custom hardware to prove the product. Preserve current V1 correctness/security work and do not claim the future modes are complete until their acceptance tests pass.
 
-See [OWNER_OPERATED_PRODUCT_MODEL.md](OWNER_OPERATED_PRODUCT_MODEL.md).
+See [OWNER_OPERATED_PRODUCT_MODEL.md](OWNER_OPERATED_PRODUCT_MODEL.md) and [OWNER_OPERATED_READINESS_AUDIT.md](OWNER_OPERATED_READINESS_AUDIT.md).
