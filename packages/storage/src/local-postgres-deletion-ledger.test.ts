@@ -4,7 +4,7 @@ import { Pool } from "pg";
 import test from "node:test";
 import { LocalPostgresDeletionLedger } from "./local-postgres-deletion-ledger.js";
 
-const connectionString = process.env.ORBIT_TEST_LEDGER_DATABASE_URL;
+const connectionString = process.env.ORBIT_TEST_LEDGER_DATABASE_URL ?? "";
 const userA = "10000000-0000-4000-8000-000000000001";
 const userB = "10000000-0000-4000-8000-000000000002";
 const integrityKey = Buffer.from(
@@ -18,7 +18,7 @@ test("owner-local PostgreSQL ledger serializes, verifies, survives restart and r
   const admin = new Pool({ connectionString });
   const schema = "orbit_ledger_test_" + randomUUID().replaceAll("-", "");
   const quotedSchema = '"' + schema + '"';
-  let ledger: LocalPostgresDeletionLedger | undefined;
+  let closeLedger: (() => Promise<void>) | undefined;
 
   try {
     await admin.query(`CREATE SCHEMA ${quotedSchema}`);
@@ -48,7 +48,8 @@ test("owner-local PostgreSQL ledger serializes, verifies, survives restart and r
       schema,
       nowProvider: () => new Date("2027-01-02T12:00:00.000Z"),
     };
-    ledger = new LocalPostgresDeletionLedger(options);
+    let ledger = new LocalPostgresDeletionLedger(options);
+    closeLedger = () => ledger.close();
 
     const first = await ledger.appendDeletionIntent(userA);
     const retry = await ledger.appendDeletionIntent(userA);
@@ -107,6 +108,7 @@ test("owner-local PostgreSQL ledger serializes, verifies, survives restart and r
 
     await ledger.close();
     ledger = new LocalPostgresDeletionLedger(options);
+    closeLedger = () => ledger.close();
     const afterRestart = await ledger.listDeletionIntents();
     assert.equal(afterRestart.length, 14);
     const restartRetry = await ledger.appendDeletionIntent(userA);
@@ -115,8 +117,11 @@ test("owner-local PostgreSQL ledger serializes, verifies, survives restart and r
       ...options,
       integrityKey: Buffer.from("wrong-owner-local-ledger-integrity-key-with-32-bytes", "utf8"),
     });
-    await assert.rejects(wrongKeyLedger.listDeletionIntents());
-    await wrongKeyLedger.close();
+    try {
+      await assert.rejects(wrongKeyLedger.listDeletionIntents());
+    } finally {
+      await wrongKeyLedger.close();
+    }
 
     // An administrator-level modification must be detected by signature and
     // chain verification. Runtime credentials receive no UPDATE/DELETE grant.
@@ -126,7 +131,7 @@ test("owner-local PostgreSQL ledger serializes, verifies, survives restart and r
     );
     await assert.rejects(ledger.listDeletionIntents());
   } finally {
-    await ledger?.close().catch(() => undefined);
+    await closeLedger?.().catch(() => undefined);
     await admin.query(`DROP SCHEMA IF EXISTS ${quotedSchema} CASCADE`).catch(() => undefined);
     await admin.end();
   }
