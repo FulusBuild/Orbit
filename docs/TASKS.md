@@ -85,6 +85,21 @@ The product vision is broader than the current memory-management V1. ORBIT is in
 
 These items are future direction, not work authorised for the current V1 and not current release gates. Do not begin them until the existing V1 priorities and release gates have been reviewed and the user explicitly approves the next scope.
 
+## Long-term physical/digital vault roadmap (not current V1 release gates)
+
+The product direction selected on 2 January 2027 is both digital and physical: ORBIT remains usable without special hardware, while an optional USB-C ORBIT Drive carries the same vault. The target includes offline use of locally held memories and optional online extensions. This roadmap does not claim that a local vault, offline operations, USB support, end-to-end encryption or encrypted sync exists. It must not displace the current production blockers above.
+
+- [ ] Vault P0 — Finish the independent repository audit, verify each reported defect against the current code, fix confirmed correctness/provenance/reliability issues, and implement a safe restore path for ORBIT's own Portable Context Format. Record test evidence before beginning storage migration work.
+- [ ] Vault P1 — Design and prototype a standalone local vault that can be opened and used offline. Specify the container/manifest, stable IDs, revisions, atomic generation writes, integrity checks, encryption library, key lifecycle and recovery model. Complete a threat model. Do not run a live application database on removable media.
+- [ ] Vault P2 — Validate offline local operations: unlock, read, search, browse provenance, create/edit memories, export, close/reopen, restore and recover after interruption. Prove deletion/rejection state cannot be resurrected by stale data.
+- [ ] Vault P3 — Add a commodity USB-C removable-storage adapter. Start with supported Android storage/document-picker access and validate desktop and iOS/iPadOS separately. Test permissions, filesystem compatibility, read-only/full media, unexpected unplugging, corrupted files, stale revisions and verified writes.
+- [ ] Vault P4 — Design and implement client-side-encrypted backup. Establish key derivation, key wrapping/rotation, recovery, backup retention and restore validation before offering a hosted copy. The current server-readable V1 must not be described as end-to-end encrypted.
+- [ ] Vault P5 — Add multi-device synchronisation only after the change journal, revision/parent checks, conflict resolution, tombstone propagation, deletion semantics and interrupted-sync recovery are specified and tested. Prefer explicit single-writer transfers in the first USB prototype.
+- [ ] Vault P6 — Revisit ORBIT Connect so grants and retrieval work safely with local and remotely available vault states. Prototype one read-only integration only after the vault trust boundaries and permission model are reviewed.
+- [ ] Vault P7 — Evaluate purpose-built ORBIT hardware only after usage research proves commodity USB storage is insufficient and the additional security, durability or usability benefit justifies manufacturing cost.
+
+The detailed proposal and exit criteria are in [PORTABLE_VAULT_ARCHITECTURE.md](PORTABLE_VAULT_ARCHITECTURE.md). These are future roadmap items, not current V1 implementation tasks or permission to begin every phase immediately.
+
 ## Required sequence
 
 Continue with the workflow:

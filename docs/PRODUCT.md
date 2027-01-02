@@ -18,9 +18,21 @@ A future user journey should allow a person to:
 
 This vision requires portable data representation, stable integration contracts, explicit permissions, scoped context sharing, revocation and clear records of access. It does not require every application to receive the entire context. Applications should receive only the information needed for the task and only under the user's authority.
 
-The analogy describes portability and user control; it does not mean ORBIT is literally a removable storage device or that every application can connect without integration work.
+The selected product direction gives the analogy both a digital and a physical expression: users can use ORBIT without buying hardware, and may eventually carry the same vault on an optional USB-C drive. The drive is a removable way to carry the vault, not a separate memory model or an AI computer. The analogy does not imply that USB access, offline vaults or arbitrary application connections are implemented today.
 
 **V1 boundary:** the current V1 builds the trusted context store and its management lifecycle. Its JSON export now follows the versioned, application-neutral Portable Context Format V1; Markdown remains a human-readable export. Both are user-triggered snapshots, not live connections. V1 does not implement third-party application connectors, OAuth authorization, MCP, a public integration API, portable-context import or live context synchronisation.
+
+## Physical and digital ORBIT (long-term direction)
+
+The product direction selected on 2 January 2027 is **both digital and physical**:
+
+- **Digital ORBIT:** remains usable without buying a dedicated device.
+- **Physical ORBIT Drive:** an optional USB-C removable-storage device that carries the same ORBIT vault and canonical memory data.
+- **Offline and online:** locally held memories should remain readable, searchable and manageable offline. Internet access adds optional hosted AI processing, encrypted backup/synchronisation and permissioned application connections.
+
+The USB drive is storage, not the memory engine. ORBIT software validates, unlocks and works with the vault. For the first physical prototype, prefer commodity USB-C storage over custom electronics. Do not run the live application database directly from removable media. A safer initial design is a protected local working copy plus explicit, versioned and integrity-checked vault transfer to and from the removable drive. Detect stale revisions rather than silently overwriting edits made on another device.
+
+This is a long-term product direction, not current V1 functionality. The current service remains server-backed and server-readable. Local-first storage, offline operation, encrypted vaults, USB access, encrypted backup/synchronisation and native platform support require separate designs, implementation and verification. See [PORTABLE_VAULT_ARCHITECTURE.md](PORTABLE_VAULT_ARCHITECTURE.md).
 
 ## The core experience
 
@@ -126,4 +138,4 @@ Portable Context Format V1 is implemented for user-triggered JSON snapshots. The
 
 ## V1 non-goals
 
-No chatbot, native mobile apps, MCP, OAuth server, knowledge graph, offline write sync, ZIP import, embeddings/pgvector, social features or complex automation.
+No chatbot, native mobile apps, MCP, OAuth server, knowledge graph, offline write sync, local encrypted vault, USB-drive support, encrypted cloud backup/synchronisation, ZIP import, embeddings/pgvector, social features or complex automation in current V1.

@@ -46,3 +46,22 @@
 ## Build order
 
 Build the smallest complete user journey first: account, first import/paste/manual entry, background processing, review, search and confirmed-only export. Keep extraction provider-neutral and manual creation available. Validate security, privacy, usability and cost at each milestone.
+
+
+## Approved product direction (2 January 2027)
+
+27. ORBIT must support both a digital-only experience and an optional physical ORBIT Drive. Users must not need to buy hardware to use ORBIT. The physical device should carry the same ORBIT vault and canonical memory semantics, not a separate product format.
+28. The target experience must support offline access to locally held memories and online extensions. Reading, searching and local memory management should not depend on internet availability once a supported vault is present and unlocked. Hosted AI processing, encrypted backup/synchronisation and third-party application connections are online capabilities and require separate user disclosure/permission as appropriate.
+
+## Provisional engineering guardrails for the vault direction
+
+These guardrails constrain future design but do not authorise implementation or replace a detailed architecture/security review:
+
+- Keep the current server-backed V1 intact while the local vault is designed and proven separately. Current V1 is server-readable and is not end-to-end encrypted.
+- Keep one canonical ORBIT memory model. The vault container is distinct from Portable Context Format V1, which remains the existing JSON snapshot/exchange contract.
+- Do not run the live application database directly from removable USB storage. Prefer a protected local working copy and explicit, versioned, integrity-checked writes back to the drive.
+- Use commodity USB-C storage for the first physical prototype. Do not design custom hardware unless testing proves it provides a meaningful benefit.
+- Do not build multi-writer synchronisation until revision, conflict, deletion/tombstone, interrupted-write and recovery semantics are specified and tested.
+- Do not invent cryptography. Select maintained, audited primitives and complete a threat model, key-management and recovery design before claiming an encrypted vault.
+- Keep the existing modular-monolith architecture unless measured needs justify a different deployment shape.
+- See [PORTABLE_VAULT_ARCHITECTURE.md](PORTABLE_VAULT_ARCHITECTURE.md) for the proposal and staged acceptance gates.
