@@ -20,17 +20,9 @@ test("owner-local PostgreSQL ledger serializes, verifies, survives restart and r
   const restricted = new Pool({ connectionString: runtimeConnectionString });
   const schema = "orbit_deletion_ledger";
   const quotedSchema = '"' + schema + '"';
-  const runtimeSchema = "orbit_ledger_runtime";
   let closeLedger: (() => Promise<void>) | undefined;
 
   try {
-    await admin.query(`
-      GRANT USAGE ON SCHEMA ${quotedSchema} TO ${runtimeSchema};
-      GRANT SELECT ON ${quotedSchema}.ledger_head TO ${runtimeSchema};
-      GRANT UPDATE (committed_sequence, last_digest) ON ${quotedSchema}.ledger_head TO ${runtimeSchema};
-      GRANT SELECT, INSERT ON ${quotedSchema}.ledger_events TO ${runtimeSchema};
-    `);
-
     await assert.rejects(
       restricted.query(`UPDATE ${quotedSchema}.ledger_events SET signature = signature WHERE sequence = 1`),
       /permission denied/u,
@@ -100,6 +92,11 @@ test("owner-local PostgreSQL ledger serializes, verifies, survives restart and r
     const suffix = await ledger.listDeletionIntents(second.sequence, second.digest);
     assert.deepEqual(suffix.map((event) => event.eventId), events.slice(2).map((event) => event.eventId));
     await assert.rejects(ledger.listDeletionIntents(2, "f".repeat(64)));
+    await assert.rejects(
+      restricted.query(
+        `UPDATE ${quotedSchema}.ledger_head SET committed_sequence = 0, last_digest = repeat('0', 64) WHERE singleton = true`,
+      ),
+    );
 
     // Model a process interruption after the event INSERT but before the
     // head advances. The enclosing PostgreSQL transaction must roll back both.
