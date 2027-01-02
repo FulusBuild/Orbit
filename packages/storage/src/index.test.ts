@@ -84,7 +84,8 @@ test("rejects symlinked owner directories and permissive storage roots", async (
 
 test("does not read, replace or delete a symlinked private object", async () => {
   const root = await mkdtemp(join(tmpdir(), "orbit-storage-symlink-object-"));
-  const outside = join(root, "..", "orbit-storage-outside-" + Math.random().toString(16).slice(2));
+  const outsideDirectory = await mkdtemp(join(tmpdir(), "orbit-storage-symlink-target-"));
+  const outside = join(outsideDirectory, "external.txt");
   const storage = createLocalFileStorage(root);
   const userId = "10000000-0000-4000-8000-000000000042";
   const sourceId = "30000000-0000-4000-8000-000000000042";
@@ -108,7 +109,7 @@ test("does not read, replace or delete a symlinked private object", async () => 
     assert.equal(await readFile(outside, "utf8"), secret);
   } finally {
     await rm(root, { recursive: true, force: true });
-    await rm(outside, { force: true });
+    await rm(outsideDirectory, { recursive: true, force: true });
   }
 });
 
