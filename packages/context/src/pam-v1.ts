@@ -84,6 +84,12 @@ export type PamV1Document = z.infer<typeof pamV1DocumentSchema>;
 
 export type BuildPamV1Options = {
   /**
+   * Required declaration that this snapshot contains every currently
+   * confirmed/exportable ORBIT memory for the owner. PAM's "full" export
+   * type must never be used for ORBIT's user-selected subset exports.
+   */
+  snapshotScope: "all_confirmed";
+  /**
    * Opaque, stable identifier created specifically for portable exports.
    * Do not pass ORBIT's internal account/user ID or an email address.
    */
@@ -153,6 +159,11 @@ export function buildPamV1FromPortableContext(
   options: BuildPamV1Options,
 ): PamV1Document {
   const context = portableContextV1Schema.parse(contextInput);
+  if (options.snapshotScope !== "all_confirmed") {
+    throw new TypeError(
+      "PAM full exports require an explicit all-confirmed ORBIT snapshot; selected subsets cannot be labelled full.",
+    );
+  }
   const ownerId = options.ownerId.trim();
   if (!ownerId) throw new TypeError("A separate opaque PAM owner ID is required.");
 
