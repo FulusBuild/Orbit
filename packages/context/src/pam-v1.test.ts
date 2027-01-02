@@ -39,7 +39,7 @@ function inputMemory(
     created_at: generatedAt,
     updated_at: generatedAt,
     last_verified_at: status === "confirmed" ? generatedAt : null,
-    user_edited_at: null,
+    user_edited_at: id === ids.goal ? generatedAt : null,
   };
 }
 
