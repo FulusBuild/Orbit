@@ -9,7 +9,6 @@ type AiDisclosure = {
   dataTermsUrl: string | null;
 };
 
-const API_URL = process.env.NEXT_PUBLIC_API_URL ?? "";
 
 export default function PrivacyPage() {
   const [ai, setAi] = useState<AiDisclosure>({
@@ -21,7 +20,7 @@ export default function PrivacyPage() {
 
   useEffect(() => {
     let cancelled = false;
-    fetch(API_URL + "/v1/public-config", { cache: "no-store" })
+    fetch("/v1/public-config", { cache: "no-store" })
       .then(async (response) => {
         if (!response.ok) return null;
         return await response.json() as { aiProcessing?: AiDisclosure };
