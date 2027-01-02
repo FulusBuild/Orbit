@@ -122,6 +122,10 @@ export function createLocalFileStorage(rootDirectory?: string): PrivateFileStora
       if (!error || typeof error !== "object" || !("code" in error) || error.code !== "EEXIST") {
         throw error;
       }
+      const metadata = await lstat(destination);
+      if (metadata.isSymbolicLink() || !metadata.isFile() || (metadata.mode & 0o077) !== 0) {
+        throw new StorageError("io_error");
+      }
       const [existing, incoming] = await Promise.all([
         readFile(destination),
         readFile(temporary),
@@ -197,8 +201,13 @@ export function createLocalFileStorage(rootDirectory?: string): PrivateFileStora
         throw new StorageError("not_found");
       }
       try {
+        const metadata = await lstat(target);
+        if (metadata.isSymbolicLink() || !metadata.isFile() || (metadata.mode & 0o077) !== 0) {
+          throw new StorageError("io_error");
+        }
         return await readFile(target);
       } catch (error) {
+        if (error instanceof StorageError) throw error;
         if (isMissingFile(error)) throw new StorageError("not_found");
         throw new StorageError("io_error");
       }
@@ -210,7 +219,15 @@ export function createLocalFileStorage(rootDirectory?: string): PrivateFileStora
       if (!await isPrivateDirectory(root)) return;
       if (!await isPrivateDirectory(userDirectory)) return;
       try {
-        await rm(target, { force: true });
+        const metadata = await lstat(target).catch((error) => {
+          if (isMissingFile(error)) return null;
+          throw error;
+        });
+        if (!metadata) return;
+        if (metadata.isSymbolicLink() || !metadata.isFile() || (metadata.mode & 0o077) !== 0) {
+          throw new StorageError("io_error");
+        }
+        await rm(target);
         await syncDirectory(userDirectory);
       } catch {
         throw new StorageError("io_error");
