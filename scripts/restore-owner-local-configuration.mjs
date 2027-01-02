@@ -24,10 +24,19 @@ function postgresTarget(value, label) {
       url.hash) {
     throw new Error("OWNER_RESTORE_DATABASE_URL_INVALID_" + label);
   }
+  let databasePath;
+  try {
+    databasePath = decodeURIComponent(url.pathname);
+  } catch {
+    throw new Error("OWNER_RESTORE_DATABASE_URL_INVALID_" + label);
+  }
+  if (!databasePath.startsWith("/") || databasePath.length < 2) {
+    throw new Error("OWNER_RESTORE_DATABASE_URL_INVALID_" + label);
+  }
   return [
     url.hostname.toLowerCase(),
     url.port || "5432",
-    decodeURIComponent(url.pathname),
+    databasePath,
   ].join("|");
 }
 
