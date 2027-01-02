@@ -180,6 +180,7 @@ test("owner-local PostgreSQL ledger serializes, verifies, survives restart and r
     await assert.rejects(ledger.listDeletionIntents(second.sequence, second.digest));
   } finally {
     await closeLedger?.().catch(() => undefined);
+    await reader.end();
     await restricted.end();
     await admin.end();
   }
