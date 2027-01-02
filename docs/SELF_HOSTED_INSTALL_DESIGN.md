@@ -62,35 +62,29 @@ The initial installation must not need an ORBIT account, company API, central ca
 
 ### 5.1 Owner-local private-file storage
 
-The current filesystem adapter is a useful starting point, not a production approval. Before enabling it for an owner-operated production profile, test and document:
+The current filesystem adapter remains a development/test adapter and is not production-approved. A first durability improvement is now implemented on the research branch: staged file contents are flushed before atomic no-replace publication; the containing directory is flushed before a successful write is returned; deletion and permanent write-fence changes also flush their directory metadata. The adapter continues to use opaque owner-scoped keys, restrictive directory/file modes and a post-publish deletion-fence check.
 
-- Safe root-directory ownership, permissions and symlink/path handling.
-- Atomic publication and no accidental replacement of an existing object.
-- Durable writes across process termination and host restart, including file and parent-directory flush behavior.
-- Upload/delete races and permanent owner write fences.
-- Disk-full, read-only volume, permission failure and partial-write handling.
+This is an implementation change, not a durability certification. Before enabling it for an owner-operated production profile, test and document:
+
+- Safe root-directory ownership, permissions and symlink/path handling, including hostile mount/symlink cases.
+- Atomic publication and no accidental replacement of an existing object under concurrent API/worker writes.
+- Actual crash/power-loss behavior on supported filesystems, not only process-level tests.
+- Upload/delete races and permanent owner write fences across multiple processes.
+- Disk-full, read-only volume, permission failure, interrupted write and interrupted deletion handling.
 - Backup consistency, restore validation and orphan cleanup.
 - The at-rest protection actually provided. Do not claim end-to-end encryption or application-level encryption unless implemented and tested.
 
 ### 5.2 Owner-local deletion ledger
 
-The current ledger is S3-specific. A local implementation must not be a plain text log or a best-effort file append.
+The existing managed-production ledger remains S3-specific and unchanged. A first owner-local prototype now exists in `packages/storage/src/local-postgres-deletion-ledger.ts`. It uses a **dedicated PostgreSQL database**, not the primary ORBIT application database, and commits each signed event plus the sequence/digest head in one transaction. A row lock serializes API/worker appends; unique constraints enforce one event per owner and one event per sequence; event HMACs and the hash chain are checked during reads. Because the event insert and head advance share one PostgreSQL transaction, an interrupted transaction rolls both back rather than leaving a separately reserved pending append.
 
-Evaluate a local append-only ledger design (for example, an authenticated journal on a dedicated persistent mount) against the current deletion contract. It must provide:
+The prototype's runtime dependency is declared by `@orbit/storage`; its initial schema and restricted no-login privilege role are defined in [`db/owner-ledger/001_owner_deletion_ledger.sql`](../db/owner-ledger/001_owner_deletion_ledger.sql). A dedicated login role must be granted the `orbit_ledger_runtime` role. Do not point this adapter at the primary application database. The test harness accepts `ORBIT_TEST_LEDGER_DATABASE_URL` and exercises concurrent appends, idempotent retries, suffix/full-chain verification, restart persistence, HMAC rejection, tamper detection and rollback after a simulated failure between event insertion and head update. The CI workflow has been extended to create a separate disposable test database and run these tests; until that workflow completes on this commit, the tests are implemented but not verified.
 
-- A versioned event format with minimal identifiers only; never store memory text, source content, email, credentials or sessions.
-- Cryptographic integrity verification and a separately protected integrity key.
-- Concurrency control for API and worker writers.
-- Durable commit semantics and recoverable handling of interrupted writes.
-- Idempotent append/reconciliation and deterministic handling of duplicate deletion requests.
-- Full-chain verification before replay.
-- Fail-closed behavior when the ledger, key, storage mount or integrity check is unavailable.
-- Restore ordering that replays deletion intents before the recovered instance accepts traffic.
-- Explicit backup and recovery of the ledger and its key.
+This is a prototype, not permission to wire it into production. Remaining acceptance includes restricted-runtime-role testing, true separate-volume deployment, backup/restore choreography, restore replay before any traffic, host/volume failure testing, key recovery and operational runbooks. Keep the integrity key outside the database and separately protected from ordinary database backups.
 
-A local ledger on the same host is **not equivalent** to an S3 Object Lock ledger in a separate security account. It cannot protect against loss or compromise of the entire host, nor against an owner who controls and replaces every copy. The owner-operated threat model and backup guidance must say this plainly. Keep a separately protected copy of the ledger outside the ordinary database/file backup set. Do not claim immutable/WORM retention unless a deployment actually provides it.
+A local ledger on the same physical host is **not equivalent** to an S3 Object Lock ledger in a separate security account. It cannot protect against loss or compromise of the entire host, nor against an owner who controls and replaces every copy. The owner-operated threat model must say this plainly. Require a separately protected ledger copy outside the ordinary database/file backup set, and do not claim immutable/WORM retention unless a deployment actually provides it.
 
-Do not select a file-vs-SQLite implementation until a prototype proves concurrency, interruption recovery, integrity and restore behavior. Keep the managed S3 ledger path unchanged.
+The adapter deliberately is not connected to API/worker startup yet. Keep the managed S3 ledger path unchanged until the prototype passes its complete security, CI, backup and restore review.
 
 ## 6. First-owner authentication without SMTP
 
