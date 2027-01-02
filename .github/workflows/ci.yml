@@ -433,7 +433,7 @@ jobs:
             echo "Worker unexpectedly started without the required production parser configuration."
             exit 1
           fi
-          printf '%s\\n' "$worker_output" | grep -F "PARSER_SANDBOX_URL"
+          printf '%s\n' "$worker_output" | grep -F "PARSER_SANDBOX_URL"
 
       - name: Remove parser sandbox CI resources
         if: always()
