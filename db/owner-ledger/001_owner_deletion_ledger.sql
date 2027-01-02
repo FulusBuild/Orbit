@@ -2,14 +2,8 @@
 -- not to the primary ORBIT application database.
 BEGIN;
 
-DO $
-BEGIN
-  IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'orbit_ledger_runtime') THEN
-    CREATE ROLE orbit_ledger_runtime
-      NOLOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE INHERIT NOBYPASSRLS;
-  END IF;
-END
-$;
+CREATE ROLE orbit_ledger_runtime
+  NOLOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE INHERIT NOBYPASSRLS;
 
 CREATE SCHEMA IF NOT EXISTS orbit_deletion_ledger;
 REVOKE ALL ON SCHEMA orbit_deletion_ledger FROM PUBLIC;
