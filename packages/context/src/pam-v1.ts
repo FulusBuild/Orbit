@@ -107,7 +107,9 @@ const CATEGORY_TO_PAM: Record<PortableContextV1["memories"][number]["category"],
 };
 
 const ORIGIN_TO_EXTRACTION_METHOD = {
-  stated: "explicit_user_input",
+  // ORBIT "stated" means source-supported, not necessarily typed directly
+  // by the user. PAM has no exact equivalent, so do not overstate its origin.
+  stated: null,
   inferred: "llm_inference",
   user_written: "manual",
 } as const;
@@ -202,7 +204,9 @@ export function buildPamV1FromPortableContext(
       },
       provenance: {
         platform: "orbit",
-        extraction_method: ORIGIN_TO_EXTRACTION_METHOD[memory.origin],
+        ...(ORIGIN_TO_EXTRACTION_METHOD[memory.origin] === null
+          ? {}
+          : { extraction_method: ORIGIN_TO_EXTRACTION_METHOD[memory.origin] }),
       },
       access: {
         visibility: "private" as const,
