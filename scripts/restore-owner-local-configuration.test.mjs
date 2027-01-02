@@ -62,7 +62,7 @@ test("refuses S3 profile settings and a restore path that aliases live storage",
     ...baseEnv,
     ORBIT_RESTORE_STORAGE_DIR: "/srv/orbit/live",
     ORBIT_RESTORE_EXPECTED_STORAGE_DIR: "/srv/orbit/live",
-    ORBIT_STORAGE_DIR: "/srv/orbit-restore/storage",
+    ORBIT_STORAGE_DIR: "/srv/orbit/live",
   }, "/srv/orbit"), { message: "OWNER_RESTORE_STORAGE_DIRECTORY_MUST_NOT_BE_LIVE" });
 });
 
