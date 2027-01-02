@@ -11,7 +11,7 @@ Build a modular monolith with independently runnable web, API and worker process
 - Authentication: Better Auth, backed by PostgreSQL, with SMTP relay for verification and account recovery.
 - Data: PostgreSQL 17.
 - Background jobs: pg-boss in the same PostgreSQL deployment.
-- Files: private object-storage adapter; local persistent storage for development/self-hosting.
+- Files: private object-storage adapter; local filesystem adapter currently limited to development/tests. The managed-production profile requires S3 with KMS plus a separate deletion ledger. Owner-local file storage and deletion-ledger alternatives are research prototypes and are not enabled in production or wired into startup.
 - AI extraction: hosted AI API behind an ORBIT-owned provider adapter.
 - Search: PostgreSQL full-text search; `pg_trgm` for near-duplicate candidates.
 
