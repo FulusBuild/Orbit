@@ -26,7 +26,8 @@ test("owner-local PostgreSQL ledger serializes, verifies, survives restart and r
   try {
     await admin.query(`
       GRANT USAGE ON SCHEMA ${quotedSchema} TO ${runtimeSchema};
-      GRANT SELECT, UPDATE ON ${quotedSchema}.ledger_head TO ${runtimeSchema};
+      GRANT SELECT ON ${quotedSchema}.ledger_head TO ${runtimeSchema};
+      GRANT UPDATE (committed_sequence, last_digest) ON ${quotedSchema}.ledger_head TO ${runtimeSchema};
       GRANT SELECT, INSERT ON ${quotedSchema}.ledger_events TO ${runtimeSchema};
     `);
 
@@ -36,6 +37,10 @@ test("owner-local PostgreSQL ledger serializes, verifies, survives restart and r
     );
     await assert.rejects(
       restricted.query(`DELETE FROM ${quotedSchema}.ledger_events WHERE sequence = 1`),
+      /permission denied/u,
+    );
+    await assert.rejects(
+      restricted.query(`UPDATE ${quotedSchema}.ledger_head SET schema_version = 1 WHERE singleton = true`),
       /permission denied/u,
     );
 
