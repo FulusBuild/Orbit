@@ -20,12 +20,15 @@
     "test:db:pool": "npm run test:pool --workspace @orbit/db",
     "test:ai": "npm run build --workspace @orbit/context && npm run test --workspace @orbit/ai",
     "queue:smoke": "tsx scripts/check-queue-runtime.ts",
+    "restore:reconcile": "npm run build:storage && node scripts/restore-reconcile.mjs",
     "build:storage": "npm run build --workspace @orbit/storage",
     "test:storage": "npm run test --workspace @orbit/storage",
     "test:worker": "npm run build --workspace @orbit/context && npm run test --workspace @orbit/worker",
     "test:api": "npm run build --workspace @orbit/context && npm run test --workspace @orbit/api",
     "build:context": "npm run build --workspace @orbit/context",
-    "test:context": "npm run test --workspace @orbit/context"
+    "test:context": "npm run test --workspace @orbit/context",
+    "test:storage:s3": "npm run build:storage && node scripts/s3-compatible-storage-integration.mjs",
+    "test:restore:local": "npm run build:storage && node scripts/restore-postgres-s3-e2e.mjs"
   },
   "engines": {
     "node": ">=22.16.0",

@@ -1,39 +1,40 @@
 import { randomUUID } from "node:crypto";
-import { mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
+import { link, mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { dirname, isAbsolute, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { createS3FileStorage, type S3FileStorageOptions } from "./s3.js";
+import { StorageError } from "./contract.js";
+import type { PrivateFileStorage } from "./contract.js";
+export { StorageError } from "./contract.js";
+export type { PrivateFileStorage } from "./contract.js";
 
 const packageRoot = resolve(dirname(fileURLToPath(import.meta.url)), "../../..");
 const safeKeyPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}\/[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}\.(?:md|json|txt|pdf|docx)$/i;
+const uuidPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 
-export class StorageError extends Error {
-  constructor(readonly code: "invalid_key" | "not_found" | "io_error") {
-    super(code);
-    this.name = "StorageError";
-  }
+export type PrivateFileStorageConfig =
+  | { driver: "local"; rootDirectory?: string }
+  | ({ driver: "s3" } & S3FileStorageOptions);
+
+function assertUuid(value: string): void {
+  if (!uuidPattern.test(value)) throw new StorageError("invalid_key");
 }
 
-export type PrivateFileStorage = {
-  putSource(input: {
-    userId: string;
-    sourceId: string;
-    extension: "txt" | "md" | "pdf" | "docx" | "json";
-    content: Buffer;
-  }): Promise<string>;
-  put(input: {
-    userId: string;
-    exportId: string;
-    format: "markdown" | "json";
-    content: string;
-  }): Promise<string>;
-  get(key: string): Promise<Buffer>;
-  delete(key: string): Promise<void>;
-};
+function isMissingFile(error: unknown): boolean {
+  return Boolean(error && typeof error === "object" && "code" in error && error.code === "ENOENT");
+}
+
+export function createPrivateFileStorage(config: PrivateFileStorageConfig): PrivateFileStorage {
+  if (config.driver === "s3") {
+    const { driver: _driver, ...options } = config;
+    return createS3FileStorage(options);
+  }
+  return createLocalFileStorage(config.rootDirectory);
+}
 
 /**
- * Private, local filesystem storage for development and self-hosting.
- * Place the directory outside all public web/static directories. Production
- * deployments may replace this adapter with private object storage.
+ * Private local filesystem storage for development and tests.
+ * Keep its root outside every public web/static directory.
  */
 export function createLocalFileStorage(rootDirectory?: string): PrivateFileStorage {
   const configuredRoot = rootDirectory ?? process.env.ORBIT_STORAGE_DIR;
@@ -47,23 +48,75 @@ export function createLocalFileStorage(rootDirectory?: string): PrivateFileStora
     return fullPath;
   }
 
+  function deletionMarkerFor(userId: string): string {
+    assertUuid(userId);
+    return resolve(root, ".orbit-deleting", userId);
+  }
+
+  async function userIsDeleting(userId: string): Promise<boolean> {
+    try {
+      await readFile(deletionMarkerFor(userId));
+      return true;
+    } catch (error) {
+      if (isMissingFile(error)) return false;
+      throw new StorageError("io_error");
+    }
+  }
+
+  async function assertUserWritable(userId: string): Promise<void> {
+    if (await userIsDeleting(userId)) throw new StorageError("io_error");
+  }
+
+  async function publishFile(temporary: string, destination: string, userId: string): Promise<void> {
+    try {
+      // link() publishes atomically without replacing an existing destination.
+      // This matches S3 If-None-Match: * semantics for retries and key collisions.
+      await link(temporary, destination);
+    } catch (error) {
+      if (!error || typeof error !== "object" || !("code" in error) || error.code !== "EEXIST") {
+        throw error;
+      }
+      const [existing, incoming] = await Promise.all([
+        readFile(destination),
+        readFile(temporary),
+      ]);
+      if (!existing.equals(incoming)) throw new StorageError("io_error");
+    }
+    await rm(temporary, { force: true });
+
+    // A deletion can race an upload that started before the marker was written.
+    // The post-publish check closes that race; account deletion also performs a
+    // prefix-wide purge after fencing writes.
+    if (await userIsDeleting(userId)) {
+      await rm(destination, { force: true }).catch(() => undefined);
+      throw new StorageError("io_error");
+    }
+  }
+
   return {
     async putSource({ userId, sourceId, extension, content }) {
+      assertUuid(userId);
+      assertUuid(sourceId);
+      await assertUserWritable(userId);
       const key = userId + "/" + sourceId + "." + extension;
       const destination = pathFor(key);
       const temporary = destination + "." + randomUUID() + ".tmp";
       try {
         await mkdir(dirname(destination), { recursive: true, mode: 0o700 });
         await writeFile(temporary, content, { mode: 0o600, flag: "wx" });
-        await rename(temporary, destination);
+        await publishFile(temporary, destination, userId);
         return key;
-      } catch {
+      } catch (error) {
         await rm(temporary, { force: true }).catch(() => undefined);
+        if (error instanceof StorageError) throw error;
         throw new StorageError("io_error");
       }
     },
 
     async put({ userId, exportId, format, content }) {
+      assertUuid(userId);
+      assertUuid(exportId);
+      await assertUserWritable(userId);
       const extension = format === "markdown" ? "md" : "json";
       const key = userId + "/" + exportId + "." + extension;
       const destination = pathFor(key);
@@ -71,10 +124,11 @@ export function createLocalFileStorage(rootDirectory?: string): PrivateFileStora
       try {
         await mkdir(dirname(destination), { recursive: true, mode: 0o700 });
         await writeFile(temporary, content, { encoding: "utf8", mode: 0o600, flag: "wx" });
-        await rename(temporary, destination);
+        await publishFile(temporary, destination, userId);
         return key;
-      } catch {
+      } catch (error) {
         await rm(temporary, { force: true }).catch(() => undefined);
+        if (error instanceof StorageError) throw error;
         throw new StorageError("io_error");
       }
     },
@@ -84,9 +138,7 @@ export function createLocalFileStorage(rootDirectory?: string): PrivateFileStora
       try {
         return await readFile(target);
       } catch (error) {
-        if (error && typeof error === "object" && "code" in error && error.code === "ENOENT") {
-          throw new StorageError("not_found");
-        }
+        if (isMissingFile(error)) throw new StorageError("not_found");
         throw new StorageError("io_error");
       }
     },
@@ -99,5 +151,36 @@ export function createLocalFileStorage(rootDirectory?: string): PrivateFileStora
         throw new StorageError("io_error");
       }
     },
+
+    async markUserDeleting(userId) {
+      const marker = deletionMarkerFor(userId);
+      try {
+        await mkdir(dirname(marker), { recursive: true, mode: 0o700 });
+        await writeFile(marker, new Date().toISOString(), { mode: 0o600, flag: "wx" });
+      } catch (error) {
+        if (!error || typeof error !== "object" || !("code" in error) || error.code !== "EEXIST") {
+          throw new StorageError("io_error");
+        }
+      }
+    },
+
+    async deleteUserObjects(userId) {
+      const marker = deletionMarkerFor(userId);
+      if (!await userIsDeleting(userId)) throw new StorageError("io_error");
+      const userDirectory = resolve(root, userId);
+      const rel = relative(root, userDirectory);
+      if (!rel || rel.startsWith("..") || isAbsolute(rel)) throw new StorageError("invalid_key");
+      try {
+        await rm(userDirectory, { recursive: true, force: true });
+      } catch {
+        throw new StorageError("io_error");
+      }
+      // Keep the small deletion marker permanently so no late upload/export can
+      // recreate private bytes for an account whose identity has been removed.
+      void marker;
+    },
+
   };
 }
+
+export { S3DeletionLedger, type DeletionIntent, type S3DeletionLedgerOptions } from "./deletion-ledger.js";

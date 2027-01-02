@@ -21,6 +21,7 @@
     },
     "memories": {
       "type": "array",
+      "uniqueItems": true,
       "items": {
         "type": "object",
         "additionalProperties": false,
@@ -61,6 +62,7 @@
     },
     "relationships": {
       "type": "array",
+      "uniqueItems": true,
       "items": {
         "type": "object",
         "additionalProperties": false,
@@ -76,7 +78,27 @@
           "kind": {"type": "string", "enum": ["duplicate", "conflict"]},
           "status": {"type": "string", "enum": ["open", "resolved"]},
           "resolvedAt": {"type": ["string", "null"], "format": "date-time"}
-        }
+        },
+        "allOf": [
+          {
+            "if": {
+              "properties": {"status": {"const": "resolved"}},
+              "required": ["status"]
+            },
+            "then": {
+              "properties": {"resolvedAt": {"type": "string", "format": "date-time"}}
+            }
+          },
+          {
+            "if": {
+              "properties": {"status": {"const": "open"}},
+              "required": ["status"]
+            },
+            "then": {
+              "properties": {"resolvedAt": {"type": "null"}}
+            }
+          }
+        ]
       }
     }
   }

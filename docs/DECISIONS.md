@@ -33,6 +33,13 @@
 - Account deletion revokes sessions, blocks new work, purges active user data and files, and invalidates pending jobs.
 - Backup retention is not approved yet. An earlier 30-day maximum in a draft is not a binding policy or user-facing promise. Before beta, approve database and object-backup retention together with an independent deletion-ledger retention period that prevents deleted accounts from reappearing after restore. Restored backups must be reconciled against that ledger before user traffic is enabled; physical removal from immutable backups is not claimed to be immediate.
 
+
+## Storage and deletion ledger
+
+23. Use Amazon S3 general-purpose buckets for production private source/export objects. Enable versioning, Block Public Access, BucketOwnerEnforced ownership, TLS-only access and customer-managed SSE-KMS encryption. Keep local storage for development/tests. API and worker roles must be distinct and least-privileged; the adapter checks the account-deletion marker using an exact-prefix ListObjectsV2 request. Routine worker recovery is receipt-driven from the database and purges the UUID owner prefix; it does not enumerate permanent marker versions. Grant ListBucketVersions only for UUID owner prefixes, while retaining marker-prefix ListBucket solely for the exact deletion-fence check. Deletion removes every object version and delete marker.
+
+24. Store account-deletion intents in a separate S3 bucket in a dedicated security/backup AWS account, outside the database and private-object backup restore domain. Use a compare-and-swap head, immutable sequential event objects, deterministic event IDs, a SHA-256 hash chain and HMAC integrity. The API commits the intent before destructive identity/data deletion. The worker can complete an interrupted pending append and reconcile missing database jobs; a separate restore identity remains read-only. Enable S3 Object Lock in COMPLIANCE mode, but do not provision the bucket or choose a retention duration until the backup-retention/RPO/RTO policy is approved. The ledger retention must be at least the maximum restorable database/object backup age, and application/worker roles must never delete ledger objects or change retention.
+
 ## Build order
 
 Build the smallest complete user journey first: account, first import/paste/manual entry, background processing, review, search and confirmed-only export. Keep extraction provider-neutral and manual creation available. Validate security, privacy, usability and cost at each milestone.

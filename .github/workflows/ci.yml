@@ -8,6 +8,7 @@ on:
   pull_request:
     branches:
       - main
+      - "product/**"
   workflow_dispatch:
 
 permissions:
@@ -30,6 +31,22 @@ jobs:
           --health-interval 5s
           --health-timeout 5s
           --health-retries 20
+      seaweedfs:
+        image: chrislusf/seaweedfs:4.60
+        env:
+          AWS_ACCESS_KEY_ID: orbit-local-access
+          AWS_SECRET_ACCESS_KEY: orbit-local-secret
+          S3_BUCKET: orbit-local-bootstrap
+        ports:
+          - 8333:8333
+      seaweedfs-ledger:
+        image: chrislusf/seaweedfs:4.60
+        env:
+          AWS_ACCESS_KEY_ID: orbit-local-access
+          AWS_SECRET_ACCESS_KEY: orbit-local-secret
+          S3_BUCKET: orbit-local-bootstrap
+        ports:
+          - 8334:8333
 
     env:
       DATABASE_URL: postgresql://postgres:postgres@localhost:5432/orbit
@@ -46,6 +63,24 @@ jobs:
       - name: Install dependencies
         run: npm ci --no-audit --no-fund
 
+      - name: Verify restore reconciler and staging target guards
+        run: |
+          node --check scripts/restore-reconcile.mjs
+          node --check scripts/restore-reconcile-core.mjs
+          node --check scripts/restore-s3-configuration.mjs
+          node --test scripts/restore-target-verification.test.mjs scripts/restore-reconcile-core.test.mjs scripts/restore-s3-configuration.test.mjs
+      - name: Set up Terraform
+        uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version: 1.9.8
+      - name: Validate AWS infrastructure modules
+        working-directory: infra/terraform
+        run: |
+          terraform fmt -recursive
+          git diff -- infra/terraform
+          terraform init -backend=false
+          terraform validate
+          node --test ../../scripts/terraform-private-data-iam.test.mjs
       - name: Build shared workspace packages
         run: |
           npm run build --workspace @orbit/context
@@ -108,6 +143,11 @@ jobs:
       - name: Grant least-privilege queue runtime access
         run: psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f scripts/queue-runtime-grants.sql
 
+      - name: Provision and verify staging-only restore runtime grants
+        run: |
+          psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f scripts/restore-runtime-grants.sql
+          psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f db/tests/restore-runtime-grants.sql
+
       - name: Verify database grants and role boundaries
         run: psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f db/tests/grants.sql
 
@@ -135,6 +175,70 @@ jobs:
 
       - name: Test private storage adapter
         run: npm run test:storage
+
+      - name: Check S3 integration script syntax
+        run: node --check scripts/s3-compatible-storage-integration.mjs
+
+      - name: Wait for local S3-compatible test service
+        run: |
+          ready=false
+          for attempt in $(seq 1 90); do
+            status="$(curl -sS -o /dev/null -w '%{http_code}' http://127.0.0.1:8333/ || true)"
+            if [ "$status" != "000" ]; then
+              ready=true
+              break
+            fi
+            sleep 1
+          done
+          test "$ready" = true
+          ledger_ready=false
+          for attempt in $(seq 1 90); do
+            status="$(curl -sS -o /dev/null -w '%{http_code}' http://127.0.0.1:8334/ || true)"
+            if [ "$status" != "000" ]; then
+              ledger_ready=true
+              break
+            fi
+            sleep 1
+          done
+          test "$ledger_ready" = true
+
+      - name: Test S3 storage and deletion ledger against SeaweedFS
+        env:
+          ORBIT_TEST_S3_ENDPOINT: http://127.0.0.1:8333
+          ORBIT_TEST_S3_LEDGER_ENDPOINT: http://127.0.0.1:8334
+          ORBIT_TEST_S3_ACCESS_KEY_ID: orbit-local-access
+          ORBIT_TEST_S3_SECRET_ACCESS_KEY: orbit-local-secret
+        run: npm run test:storage:s3
+
+      - name: Label disposable PostgreSQL cluster for staging restore verification
+        run: |
+          psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -c "ALTER SYSTEM SET cluster_name = 'orbit-staging-ci'"
+          postgres_container="$(docker ps --filter ancestor=postgres:17 -q | head -n 1)"
+          test -n "$postgres_container"
+          docker restart "$postgres_container" >/dev/null
+          ready=false
+          for attempt in $(seq 1 90); do
+            current="$(psql "$DATABASE_URL" -Atqc "SELECT current_setting('cluster_name', true)" 2>/dev/null || true)"
+            if [ "$current" = "orbit-staging-ci" ]; then
+              ready=true
+              break
+            fi
+            sleep 1
+          done
+          test "$ready" = true
+
+      - name: Rehearse full restore against isolated local PostgreSQL and S3 services
+        timeout-minutes: 8
+        env:
+          DATABASE_URL: postgresql://postgres:postgres@localhost:5432/orbit
+          ORBIT_TEST_S3_ENDPOINT: http://127.0.0.1:8333
+          ORBIT_TEST_S3_LEDGER_ENDPOINT: http://127.0.0.1:8334
+          ORBIT_TEST_S3_ACCESS_KEY_ID: orbit-local-access
+          ORBIT_TEST_S3_SECRET_ACCESS_KEY: orbit-local-secret
+          ORBIT_RESTORE_LOCAL_CLUSTER_NAME: orbit-staging-ci
+        run: |
+          node --check scripts/restore-postgres-s3-e2e.mjs
+          npm run test:restore:local
 
       - name: Build private storage adapter
         run: npm run build:storage
@@ -169,7 +273,7 @@ jobs:
         run: node scripts/parser-sandbox-e2e.mjs
 
       - name: Test auth, memory, upload lifecycle and source-purge recovery end to end
-        timeout-minutes: 10
+        timeout-minutes: 15
         env:
           NODE_ENV: test
           APP_DATABASE_URL: postgresql://orbit_api:api-test@localhost:5432/orbit

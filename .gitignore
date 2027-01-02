@@ -13,3 +13,11 @@ __pycache__/
 
 # Compiled workspace output
 **/dist/
+
+# Local developer environment and private files
+apps/web/.env.local
+.local/
+.terraform/
+*.tfstate
+*.tfstate.*
+crash.log
