@@ -184,3 +184,5 @@ export function createLocalFileStorage(rootDirectory?: string): PrivateFileStora
 }
 
 export { S3DeletionLedger, type DeletionIntent, type S3DeletionLedgerOptions } from "./deletion-ledger.js";
+
+export { LocalPostgresDeletionLedger, type LocalPostgresDeletionLedgerOptions } from "./local-postgres-deletion-ledger.js";
