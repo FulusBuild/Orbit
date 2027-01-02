@@ -7,6 +7,7 @@ import { enqueueAccountDeletion } from "./queue.js";
 import { env } from "./env.js";
 import { AuthEmailDeliveryError, AuthEmailUnavailableError, sendAuthEmail } from "./email.js";
 import { deletionLedger } from "./deletion-ledger.js";
+import { claimOwnerBootstrap, OWNER_BOOTSTRAP_HEADER } from "./owner-bootstrap.js";
 
 export const authPool = new Pool({
   connectionString: env.AUTH_DATABASE_URL,
@@ -36,6 +37,29 @@ export const auth = betterAuth({
       "/request-password-reset": { window: 3600, max: 3 },
     },
   },
+  ...(env.ORBIT_DEPLOYMENT_MODE === "owner"
+    ? {
+        // Central user-create gate: hidden/disabled signup UI is not an
+        // authorization boundary. Every user creation must consume the same
+        // one-time bootstrap token through this Better Auth hook.
+        databaseHooks: {
+          user: {
+            create: {
+              before: async (user: { id: string }, context: { request?: Request } | null) => {
+                const token = context?.request?.headers.get(OWNER_BOOTSTRAP_HEADER) ?? "";
+                try {
+                  const claimed = await claimOwnerBootstrap(authPool, user.id, token);
+                  return claimed ? undefined : false;
+                } catch {
+                  process.stderr.write("ORBIT owner bootstrap authorization could not be verified.\\n");
+                  return false;
+                }
+              },
+            },
+          },
+        },
+      }
+    : {}),
   user: {
     deleteUser: {
       enabled: true,
@@ -107,7 +131,10 @@ export const auth = betterAuth({
   },
   emailAndPassword: {
     enabled: true,
-    requireEmailVerification: true,
+    // SMTP-free registration is permitted only in the explicit owner-operated
+    // profile, where the database-backed one-time token is the account-creation
+    // authorization. Managed V1 keeps mandatory email verification.
+    requireEmailVerification: env.ORBIT_DEPLOYMENT_MODE !== "owner",
     minPasswordLength: 12,
     maxPasswordLength: 128,
     revokeSessionsOnPasswordReset: true,
@@ -132,7 +159,9 @@ export const auth = betterAuth({
     },
   },
   emailVerification: {
-    sendOnSignUp: true,
+    // Owner-operated installations do not require a mail relay. The first
+    // account is authorized by the one-time local bootstrap claim instead.
+    sendOnSignUp: env.ORBIT_DEPLOYMENT_MODE !== "owner",
     autoSignInAfterVerification: true,
     sendVerificationEmail: async ({ user, url }) => {
       try {
