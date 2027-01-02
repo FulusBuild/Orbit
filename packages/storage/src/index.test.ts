@@ -143,6 +143,25 @@ test("concurrent local writes never replace an existing object", async () => {
   }
 });
 
+test("rejects an owner storage directory without owner write access", async () => {
+  const root = await mkdtemp(join(tmpdir(), "orbit-storage-readonly-root-"));
+  const storage = createLocalFileStorage(root);
+  const userId = "10000000-0000-4000-8000-000000000032";
+  const sourceId = "30000000-0000-4000-8000-000000000032";
+  try {
+    await chmod(root, 0o500);
+    await assert.rejects(storage.putSource({
+      userId,
+      sourceId,
+      extension: "txt",
+      content: Buffer.from("must reject a read-only root"),
+    }), (error: unknown) => error instanceof StorageError && error.code === "io_error");
+  } finally {
+    await chmod(root, 0o700).catch(() => undefined);
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
 test("rejects path traversal and unexpected storage keys", async () => {
   const root = await mkdtemp(join(tmpdir(), "orbit-storage-"));
   const storage = createLocalFileStorage(root);
