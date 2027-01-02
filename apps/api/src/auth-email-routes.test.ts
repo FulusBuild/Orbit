@@ -30,3 +30,22 @@ test("supports a configured auth base path and trailing slash", () => {
     true,
   );
 });
+
+
+test("owner-operated mode exempts only the token-gated first signup from SMTP", () => {
+  assert.equal(
+    isAuthEmailDeliveryAction("/api/auth/sign-up/email", { allowOwnerBootstrapSignup: true }),
+    false,
+  );
+  for (const path of [
+    "/api/auth/send-verification-email",
+    "/api/auth/request-password-reset",
+    "/api/auth/change-email",
+  ]) {
+    assert.equal(
+      isAuthEmailDeliveryAction(path, { allowOwnerBootstrapSignup: true }),
+      true,
+      path,
+    );
+  }
+});
