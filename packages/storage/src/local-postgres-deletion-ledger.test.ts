@@ -5,45 +5,26 @@ import test from "node:test";
 import { LocalPostgresDeletionLedger } from "./local-postgres-deletion-ledger.js";
 
 const connectionString = process.env.ORBIT_TEST_LEDGER_DATABASE_URL ?? "";
-const userA = "10000000-0000-4000-8000-000000000001";
-const userB = "10000000-0000-4000-8000-000000000002";
-const integrityKey = Buffer.from(
-  "test-only-owner-local-deletion-ledger-key-at-least-32-bytes",
-  "utf8",
-);
-
+const runtimeConnectionString = process.env.ORBIT_TEST_LEDGER_RUNTIME_URL ?? "";
 test("owner-local PostgreSQL ledger serializes, verifies, survives restart and rolls back interrupted appends", {
-  skip: !connectionString,
+  skip: !connectionString || !runtimeConnectionString,
 }, async () => {
   const admin = new Pool({ connectionString });
-  const schema = "orbit_ledger_test_" + randomUUID().replaceAll("-", "");
+  const runtimeAdmin = new Pool({ connectionString });
+  const schema = "orbit_deletion_ledger";
   const quotedSchema = '"' + schema + '"';
+  const runtimeSchema = "orbit_ledger_runtime_test";
   let closeLedger: (() => Promise<void>) | undefined;
 
   try {
-    await admin.query(`CREATE SCHEMA ${quotedSchema}`);
     await admin.query(`
-      CREATE TABLE ${quotedSchema}.ledger_head (
-        singleton boolean PRIMARY KEY DEFAULT true CHECK (singleton),
-        schema_version smallint NOT NULL DEFAULT 1 CHECK (schema_version = 1),
-        committed_sequence bigint NOT NULL DEFAULT 0 CHECK (committed_sequence >= 0),
-        last_digest text NOT NULL DEFAULT repeat('0', 64)
-      );
-      INSERT INTO ${quotedSchema}.ledger_head (singleton) VALUES (true);
-      CREATE TABLE ${quotedSchema}.ledger_events (
-        sequence bigint PRIMARY KEY CHECK (sequence > 0),
-        event_id uuid NOT NULL UNIQUE,
-        user_id uuid NOT NULL UNIQUE,
-        event_type text NOT NULL CHECK (event_type = 'account_deletion_intent'),
-        created_at text NOT NULL,
-        previous_digest text NOT NULL,
-        digest text NOT NULL UNIQUE,
-        signature text NOT NULL
-      );
+      GRANT USAGE ON SCHEMA ${quotedSchema} TO ${runtimeSchema};
+      GRANT SELECT, UPDATE ON ${quotedSchema}.ledger_head TO ${runtimeSchema};
+      GRANT SELECT, INSERT ON ${quotedSchema}.ledger_events TO ${runtimeSchema};
     `);
 
     const options = {
-      connectionString,
+      connectionString: runtimeConnectionString,
       integrityKey,
       schema,
       nowProvider: () => new Date("2027-01-02T12:00:00.000Z"),
@@ -159,7 +140,6 @@ test("owner-local PostgreSQL ledger serializes, verifies, survives restart and r
     await assert.rejects(ledger.listDeletionIntents(second.sequence, second.digest));
   } finally {
     await closeLedger?.().catch(() => undefined);
-    await admin.query(`DROP SCHEMA IF EXISTS ${quotedSchema} CASCADE`).catch(() => undefined);
     await admin.end();
   }
 });
