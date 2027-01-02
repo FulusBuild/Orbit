@@ -72,6 +72,7 @@ jobs:
           node --check scripts/restore-reconcile-core.mjs
           node --check scripts/restore-owner-local-configuration.mjs
           node --check scripts/restore-owner-local-e2e.test.mjs
+          node --check scripts/restore-owner-local-postgres-e2e.mjs
           node --check scripts/restore-s3-configuration.mjs
           node --test scripts/restore-target-verification.test.mjs scripts/restore-reconcile-core.test.mjs scripts/restore-s3-configuration.test.mjs scripts/restore-owner-local-configuration.test.mjs
       - name: Set up Terraform
@@ -287,6 +288,27 @@ jobs:
         run: |
           node --check scripts/restore-postgres-s3-e2e.mjs
           npm run test:restore:local
+
+      - name: Create separate owner-local full-restore ledger database
+        run: psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -c "CREATE DATABASE orbit_owner_restore_full_test"
+
+      - name: Apply owner-local full-restore ledger schema and create read-only restore identity
+        env:
+          ORBIT_TEST_OWNER_RESTORE_FULL_ADMIN_URL: postgresql://postgres:postgres@localhost:5432/orbit_owner_restore_full_test
+        run: |
+          psql "$ORBIT_TEST_OWNER_RESTORE_FULL_ADMIN_URL" -v ON_ERROR_STOP=1 -f db/owner-ledger/001_owner_deletion_ledger.sql
+          psql "$ORBIT_TEST_OWNER_RESTORE_FULL_ADMIN_URL" -v ON_ERROR_STOP=1 -c "CREATE ROLE orbit_restore_ledger_full_test LOGIN PASSWORD 'ci-owner-restore-ledger-password' NOSUPERUSER NOCREATEDB NOCREATEROLE INHERIT NOREPLICATION NOBYPASSRLS"
+          psql "$ORBIT_TEST_OWNER_RESTORE_FULL_ADMIN_URL" -v ON_ERROR_STOP=1 -c "GRANT orbit_ledger_reader TO orbit_restore_ledger_full_test"
+          psql "$ORBIT_TEST_OWNER_RESTORE_FULL_ADMIN_URL" -v ON_ERROR_STOP=1 -c "GRANT CONNECT ON DATABASE orbit_owner_restore_full_test TO orbit_restore_ledger_full_test, orbit_ledger_api_test"
+
+      - name: Rehearse owner-local restore against isolated application database and filesystem
+        timeout-minutes: 12
+        env:
+          DATABASE_URL: postgresql://postgres:postgres@localhost:5432/orbit
+          ORBIT_RESTORE_LOCAL_CLUSTER_NAME: orbit-staging-ci
+          ORBIT_TEST_OWNER_RESTORE_FULL_WRITER_URL: postgresql://orbit_ledger_api_test:ci-ledger-api-password@localhost:5432/orbit_owner_restore_full_test
+          ORBIT_TEST_OWNER_RESTORE_FULL_READER_URL: postgresql://orbit_restore_ledger_full_test:ci-owner-restore-ledger-password@localhost:5432/orbit_owner_restore_full_test
+        run: node scripts/restore-owner-local-postgres-e2e.mjs
 
       - name: Build private storage adapter
         run: npm run build:storage
