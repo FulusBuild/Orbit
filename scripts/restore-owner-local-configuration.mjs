@@ -138,10 +138,14 @@ export async function verifyOwnerLedgerReaderPermissions(pool) {
     "has_schema_privilege(current_user, 'orbit_deletion_ledger', 'USAGE') AS can_use_schema, " +
     "has_table_privilege(current_user, 'orbit_deletion_ledger.ledger_head', 'SELECT') AS can_read_head, " +
     "has_table_privilege(current_user, 'orbit_deletion_ledger.ledger_events', 'SELECT') AS can_read_events, " +
+    "has_table_privilege(current_user, 'orbit_deletion_ledger.ledger_head', 'INSERT') AS can_insert_head, " +
     "has_table_privilege(current_user, 'orbit_deletion_ledger.ledger_head', 'UPDATE') AS can_update_head, " +
+    "has_table_privilege(current_user, 'orbit_deletion_ledger.ledger_head', 'DELETE') AS can_delete_head, " +
+    "has_table_privilege(current_user, 'orbit_deletion_ledger.ledger_head', 'TRUNCATE') AS can_truncate_head, " +
     "has_table_privilege(current_user, 'orbit_deletion_ledger.ledger_events', 'INSERT') AS can_insert_events, " +
     "has_table_privilege(current_user, 'orbit_deletion_ledger.ledger_events', 'UPDATE') AS can_update_events, " +
-    "has_table_privilege(current_user, 'orbit_deletion_ledger.ledger_events', 'DELETE') AS can_delete_events",
+    "has_table_privilege(current_user, 'orbit_deletion_ledger.ledger_events', 'DELETE') AS can_delete_events, " +
+    "has_table_privilege(current_user, 'orbit_deletion_ledger.ledger_events', 'TRUNCATE') AS can_truncate_events",
   );
   const permissions = result.rows[0];
   if (
@@ -149,10 +153,14 @@ export async function verifyOwnerLedgerReaderPermissions(pool) {
     !permissions.can_use_schema ||
     !permissions.can_read_head ||
     !permissions.can_read_events ||
+    permissions.can_insert_head ||
     permissions.can_update_head ||
+    permissions.can_delete_head ||
+    permissions.can_truncate_head ||
     permissions.can_insert_events ||
     permissions.can_update_events ||
-    permissions.can_delete_events
+    permissions.can_delete_events ||
+    permissions.can_truncate_events
   ) {
     throw new Error("OWNER_RESTORE_LEDGER_READER_PRIVILEGES_INVALID");
   }
