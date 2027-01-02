@@ -426,11 +426,11 @@ async function main() {
       noAwsResourcesUsed: true,
     }, null, 2) + "\n");
   } finally {
-    await adminPool?.end().catch(() => undefined);
     if (triggerInstalled && adminPool) {
       await adminPool.query("DROP TRIGGER IF EXISTS " + quoteIdentifier(triggerName) + " ON pgboss.job").catch(() => undefined);
       await adminPool.query("DROP FUNCTION IF EXISTS orbit." + quoteIdentifier(functionName) + "()").catch(() => undefined);
     }
+    await adminPool?.end().catch(() => undefined);
     if (ledgerWriter) await ledgerWriter.close().catch(() => undefined);
     if (restoreRolesEnabled) {
       await maintenancePool.query("ALTER ROLE orbit_restore_worker NOLOGIN").catch(() => undefined);
