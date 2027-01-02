@@ -127,6 +127,27 @@ Restore must occur into an isolated target. Verify the database, file set and le
 
 The install guide must explain update, rollback, disk-full, permission, service-health and recovery procedures. The owner is responsible for the host, physical access, OS updates and independent backups.
 
+
+### 8.1 Owner-local deletion replay prototype
+
+A separate staging-only reconciliation command has been added as a research prototype:
+
+`npm run restore:reconcile:owner-local`
+
+It reuses the existing provider-neutral reconciliation engine and shared database purge routines. It does not replace or change the managed S3 command `npm run restore:reconcile`.
+
+The owner-local command requires all of the following before it will begin:
+
+- An operator-attested fenced staging restore: `ORBIT_RESTORE_TARGET=staging` and `ORBIT_RESTORE_FENCED=true`. These variables are attestations, not technical proof that production traffic or workers are stopped. Enforce the fence separately.
+- `ORBIT_STORAGE_DRIVER=local`, the configured live `ORBIT_STORAGE_DIR`, and a separate absolute restore directory supplied identically as `ORBIT_RESTORE_STORAGE_DIR` and `ORBIT_RESTORE_EXPECTED_STORAGE_DIR`. The restore directory must already exist, be owned by the restore operator, have mode 0700, and must not be the live storage directory.
+- Three separately identified staging connections: `ORBIT_RESTORE_WORKER_DATABASE_URL`, `ORBIT_RESTORE_QUEUE_DATABASE_URL` and `ORBIT_RESTORE_LEDGER_DATABASE_URL`. The ledger database must be separate from the app/queue database. Expected database, role and cluster values must be supplied as `ORBIT_RESTORE_EXPECTED_WORKER_DATABASE/ROLE/CLUSTER_NAME`, `ORBIT_RESTORE_EXPECTED_QUEUE_DATABASE/ROLE/CLUSTER_NAME` and `ORBIT_RESTORE_EXPECTED_LEDGER_DATABASE/ROLE/CLUSTER_NAME`. Each role must use the `orbit_restore_` prefix, and each cluster name must begin `orbit-staging-`.
+- The owner-ledger schema from `db/owner-ledger/001_owner_deletion_ledger.sql` on that separate staging ledger database, plus a dedicated read-only login `orbit_restore_ledger` that inherits `orbit_ledger_reader`. The command checks the actual database/role/cluster identity and rejects INSERT, UPDATE, DELETE and TRUNCATE privileges for the restore identity.
+- `ORBIT_DELETION_LEDGER_HMAC_KEY` with the same separately protected integrity key used to verify the ledger, plus `ORBIT_RESTORE_BACKUP_ID` and an absolute `ORBIT_RESTORE_MANIFEST_PATH`.
+
+Do not point any of these URLs at a live production database. Restore the application database and private-file backup into isolated staging first. The command checks database identity before replay, validates the ledger's read-only permissions, verifies the complete HMAC/hash chain from genesis, fences each deleted owner in the restored file directory, purges file objects and queue jobs, and applies the existing database deletion routine. Keep traffic fenced after success until the manifest and staging target are reviewed manually.
+
+This command has syntax/guard tests, but has **not** yet passed a complete end-to-end owner-local restore rehearsal. The storage adapter remains development/test only and is not production-approved. Do not use this command against the only copy of important data or treat it as a general-purpose backup/restore system.
+
 ## 9. Acceptance criteria for the first owner-operated release
 
 The work is not complete until a clean machine can pass all of these checks with no ORBIT-company account or service, AWS credentials, SMTP relay or hosted AI provider:
