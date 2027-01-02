@@ -19,6 +19,8 @@ try {
 const ownerId = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
 // This is a synthetic fixture identifier, not a real ORBIT account ID.
 const document = buildPamV1FromPortableContext(context, {
+  // Synthetic fixture represents the complete set of confirmed memories.
+  snapshotScope: "all_confirmed",
   ownerId,
   exportId: "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb",
   exportDate: context.generatedAt,
