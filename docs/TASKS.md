@@ -107,3 +107,20 @@ Continue with the workflow:
 **Inventory → Trace → Inspect → Prove → Classify → Fix → Test → Cross-check → CI → Record**
 
 Never weaken RLS, authorization, schema constraints or tests to make a build green. Do not enable hosted AI or deploy to production until the provider disclosure, price inputs, daily spend cap, database isolation and deletion controls have been verified.
+
+## Owner-operated product roadmap (approved direction; future work)
+
+The primary target is Personal ORBIT and Self-hosted ORBIT. A company-operated managed service is optional and must not become a dependency. This direction does not change current V1 release gates or mean that the following capabilities are implemented.
+
+- [ ] Owner P0 — Audit the existing deployment and development setup. Document what is already self-hostable, what requires external services, and which parts currently depend on server-side auth, PostgreSQL, object storage, SMTP or hosted AI. Do not label a capability self-hosted-ready without a clean-install test.
+- [ ] Owner P1 — Define the shared Core/Vault boundary and prove local memory operations without an ORBIT-operated server. Reuse existing TypeScript domain types where appropriate; do not force the current web/API architecture into a local app before testing the boundary.
+- [ ] Owner P2 — Build Personal ORBIT's first usable local workflow: create/import, review, search, edit, export, close/reopen and restore a local vault offline.
+- [ ] Owner P3 — Define and test owner-controlled migration between Personal ORBIT and Self-hosted ORBIT, preserving stable IDs, provenance, review decisions, revisions and deletion state.
+- [ ] Owner P4 — Make Self-hosted ORBIT installable from a clean machine using documented deployment files and secure defaults. Validate owner-controlled secrets, TLS/network guidance, updates, health checks, backup and restore.
+- [ ] Owner P5 — Remove mandatory central-service assumptions from local/self-hosted operation. Verify no required ORBIT company account, callback, telemetry, license check or central API is needed for core memory access.
+- [ ] Owner P6 — Evaluate optional AI modes separately: manual-only operation, owner-configured hosted provider, and local model where practical. Clearly disclose when selected context leaves the owner's device/server.
+- [ ] Owner P7 — Publish an administrator guide, upgrade/rollback policy, backup/restore guide, security reporting process and supported deployment matrix before calling self-hosting production-ready.
+
+**Priority rule:** Personal ORBIT and Self-hosted ORBIT are the two primary product modes. Build the smallest reliable local memory journey first, then make the same Core/Vault usable on owner-controlled server infrastructure. Do not spend money on ORBIT-operated hosting or custom hardware to prove the product. Preserve current V1 correctness/security work and do not claim the future modes are complete until their acceptance tests pass.
+
+See [OWNER_OPERATED_PRODUCT_MODEL.md](OWNER_OPERATED_PRODUCT_MODEL.md).
