@@ -1,0 +1,170 @@
+# Self-hosted ORBIT: minimum owner-operated installation design
+
+**Status:** Engineering proposal, 2 January 2027. The product direction is approved; this installation design is not yet implemented or a production certification.
+
+## 1. Purpose
+
+Make the existing ORBIT server application installable on infrastructure controlled by its owner, without requiring an ORBIT-company server, AWS account, SMTP provider or paid AI service.
+
+This is the first practical step toward **Self-hosted ORBIT**. It is not the Personal ORBIT local vault. Personal ORBIT remains a separate local-first application/runtime milestone, and both modes must ultimately use the same ORBIT Core and canonical memory model.
+
+The first self-hosted target should be a private, single-owner installation on a modest Linux machine using Docker Compose. This is a proposed first target, not a claim of current platform support. Public internet exposure, multi-owner hosting and a managed ORBIT service are later concerns.
+
+## 2. Current implementation facts
+
+The current research branch contains reusable server-side components:
+
+- Separate non-root Docker targets for the web app, API and worker.
+- PostgreSQL 17, owner-scoped RLS and separate restricted runtime/migration roles.
+- A local filesystem private-file adapter and an S3 adapter.
+- A separate parser container and a provider-neutral hosted-AI adapter.
+- Durable account-deletion jobs and an S3-backed append-only deletion-intent ledger.
+
+It does **not** yet provide a complete owner installation. The checked-in root Compose file only starts optional S3-compatible test services.
+
+The following current restrictions are deliberate and must not be bypassed:
+
+| Area | Current behavior | Owner-installation gap |
+|---|---|---|
+| Database and queue | PostgreSQL and pg-boss are required; database roles and schemas are provisioned by controlled scripts | No complete owner bootstrap or application Compose stack |
+| Private files | Local filesystem adapter exists, with owner-scoped paths, restrictive file/directory modes, atomic no-replace publication and permanent write fences | Production configuration currently requires S3 with customer-managed KMS; the local adapter is documented for development/tests and has not passed production crash-durability, backup or restore acceptance |
+| Deletion ledger | The implementation is S3-only and uses conditional writes, an append chain and HMAC integrity | Production currently requires a separate ledger bucket, KMS key and integrity key; there is no owner-local ledger backend |
+| Document parsing | Worker uses a separately sandboxed parser service in production | Production worker requires a private HTTPS parser endpoint and token; the owner installation needs a secure internal TLS arrangement |
+| Authentication | Better Auth requires email verification; production deployment documentation requires an SMTP relay | No closed-registration, first-owner bootstrap path that works without SMTP |
+| AI | Hosted AI is disabled by default and manual memory creation exists | Keep AI optional; no provider should be required for installation or basic memory use |
+| Web/API routing | Web, API and worker container targets exist; deployment guidance keeps API/database/worker private | No complete, tested owner deployment stack and update/backup workflow |
+
+Relevant implementation sources include `Dockerfile`, `docker-compose.yml`, `.env.example`, `apps/api/src/env.ts`, `apps/worker/src/env.ts`, `apps/api/src/auth.ts`, `packages/storage/src/index.ts`, `packages/storage/src/deletion-ledger.ts` and `docs/CONTAINER_DEPLOYMENT.md`.
+
+## 3. Non-negotiable safety rule
+
+**Do not make self-hosting work by setting development mode in production, skipping the deletion ledger, disabling write fences, weakening RLS, removing email verification while leaving public registration open, or exposing internal services.**
+
+Introduce an explicit owner-operated deployment profile with its own reviewed capabilities and tests. Keep the existing managed-production profile and its S3/KMS/separate-ledger requirements intact. Do not infer a weaker security profile merely from `NODE_ENV`.
+
+## 4. Target owner-operated installation
+
+The proposed first deployment has these internal components:
+
+1. **Web** — the only application service exposed to the owner's chosen private network or reverse proxy.
+2. **API** — private to the Compose network; never publish its port by default.
+3. **Worker** — private, with no public listener.
+4. **PostgreSQL 17** — persistent local volume, private to the Compose network, using the existing restricted roles and migrations.
+5. **Parser sandbox** — separate non-root service, with CPU/memory/process limits, restricted filesystem and network access, no database or AI credentials, authenticated private HTTPS, and no public port.
+6. **Private file storage** — owner-controlled persistent storage, with a production-reviewed implementation of the existing owner-scoped key and permanent deletion-fence contract.
+7. **Deletion ledger** — a separately persisted, integrity-protected local ledger for this deployment profile, with its own secret and backup/recovery procedure.
+
+The web container should use the existing private Next.js-to-API rewrite. The database, API, worker, parser and storage must not be directly exposed to the internet.
+
+The initial installation must not need an ORBIT account, company API, central callback, license check, telemetry endpoint, AWS account, SMTP relay or hosted AI provider. The operator may independently choose to configure optional external services later.
+
+## 5. Storage and deletion recovery design gates
+
+### 5.1 Owner-local private-file storage
+
+The current filesystem adapter is a useful starting point, not a production approval. Before enabling it for an owner-operated production profile, test and document:
+
+- Safe root-directory ownership, permissions and symlink/path handling.
+- Atomic publication and no accidental replacement of an existing object.
+- Durable writes across process termination and host restart, including file and parent-directory flush behavior.
+- Upload/delete races and permanent owner write fences.
+- Disk-full, read-only volume, permission failure and partial-write handling.
+- Backup consistency, restore validation and orphan cleanup.
+- The at-rest protection actually provided. Do not claim end-to-end encryption or application-level encryption unless implemented and tested.
+
+### 5.2 Owner-local deletion ledger
+
+The current ledger is S3-specific. A local implementation must not be a plain text log or a best-effort file append.
+
+Evaluate a local append-only ledger design (for example, an authenticated journal on a dedicated persistent mount) against the current deletion contract. It must provide:
+
+- A versioned event format with minimal identifiers only; never store memory text, source content, email, credentials or sessions.
+- Cryptographic integrity verification and a separately protected integrity key.
+- Concurrency control for API and worker writers.
+- Durable commit semantics and recoverable handling of interrupted writes.
+- Idempotent append/reconciliation and deterministic handling of duplicate deletion requests.
+- Full-chain verification before replay.
+- Fail-closed behavior when the ledger, key, storage mount or integrity check is unavailable.
+- Restore ordering that replays deletion intents before the recovered instance accepts traffic.
+- Explicit backup and recovery of the ledger and its key.
+
+A local ledger on the same host is **not equivalent** to an S3 Object Lock ledger in a separate security account. It cannot protect against loss or compromise of the entire host, nor against an owner who controls and replaces every copy. The owner-operated threat model and backup guidance must say this plainly. Keep a separately protected copy of the ledger outside the ordinary database/file backup set. Do not claim immutable/WORM retention unless a deployment actually provides it.
+
+Do not select a file-vs-SQLite implementation until a prototype proves concurrency, interruption recovery, integrity and restore behavior. Keep the managed S3 ledger path unchanged.
+
+## 6. First-owner authentication without SMTP
+
+A private owner-run instance needs a safe way to create its first owner without depending on an email provider.
+
+Design a first-run bootstrap flow that:
+
+- Generates or requires a high-entropy one-time setup secret.
+- Allows creation of the first owner only while the installation is uninitialized.
+- Consumes the setup secret atomically and permanently closes public sign-up by default after setup.
+- Does not place the secret in source control, image layers, URLs, browser logs or application logs.
+- Supports a documented owner-controlled recovery/reset procedure.
+- Preserves password/session security and rate limits.
+- Does not weaken the managed service's email-verification policy.
+- Leaves any later invitation or multi-user feature as an explicit, separately secured choice.
+
+Do not simply turn off verification and leave anonymous or unrestricted registration enabled.
+
+## 7. AI, connectivity and owner control
+
+- Manual memory creation and core memory management must work with hosted AI disabled.
+- No external AI endpoint, API key, quota service or model download is required for installation.
+- If the owner configures hosted AI, disclose the provider and what information is sent before processing.
+- A local model may be considered later; it is not a prerequisite.
+- Core operation must not make mandatory calls to ORBIT-company infrastructure.
+- Optional updates may contact a code/distribution host only when requested or as clearly disclosed by the owner.
+- Remote access is optional. Recommend an owner-controlled VPN/private network; public exposure requires TLS, authentication hardening, updates, firewall rules and tested backups.
+
+## 8. Backup, restore and operations
+
+Before the installation accepts important personal data, provide a tested procedure for backing up and restoring all required state:
+
+- PostgreSQL database and the required schema/role configuration.
+- Private source/export files.
+- Deletion ledger and its integrity key, protected separately from ordinary application backups.
+- Authentication/owner bootstrap recovery material and other required secrets.
+- A versioned manifest identifying the backup set and application/schema version.
+
+Restore must occur into an isolated target. Verify the database, file set and ledger; replay deletion intents; validate owner fences; and only then permit traffic. A database dump alone is not a complete ORBIT backup.
+
+The install guide must explain update, rollback, disk-full, permission, service-health and recovery procedures. The owner is responsible for the host, physical access, OS updates and independent backups.
+
+## 9. Acceptance criteria for the first owner-operated release
+
+The work is not complete until a clean machine can pass all of these checks with no ORBIT-company account or service, AWS credentials, SMTP relay or hosted AI provider:
+
+1. Follow the documented install steps and start the complete stack.
+2. Complete first-owner setup exactly once; verify a second unauthorised setup attempt is rejected.
+3. Sign in and create, edit, search, export and delete manual memories.
+4. Restart the stack and verify owner data persists.
+5. Verify imports run only through the isolated parser; if parsing is unavailable, fail safely without losing the source or creating an unreviewed partial result.
+6. Verify account deletion records a durable intent before destructive work and fences later writes.
+7. Restore an earlier database/file backup into isolation, replay the deletion ledger, and prove deleted owners/files do not return.
+8. Prove the API, worker, parser and database have no public ports; check effective container users, capabilities, mounts and resource limits.
+9. Run RLS, storage, ledger, API, worker, parser and first-owner tests on the exact release commit.
+10. Run with outbound network access blocked after installation and prove core manual memory operations still work. No mandatory company endpoint may be contacted.
+11. Test update and rollback without losing or silently rewriting user data.
+
+A Compose file that merely starts containers is not sufficient acceptance.
+
+## 10. Implementation order
+
+1. **Owner P0b — runtime contract and threat model:** complete this design and verify exact current dependency blockers.
+2. **Owner P0c — local persistence:** prototype and test production-suitable owner-local private-file storage and a separately persisted local deletion ledger. Keep the current S3 implementations unchanged.
+3. **Owner P0d — first-owner setup:** implement closed-registration bootstrap and owner recovery without mandatory SMTP for the owner-operated profile.
+4. **Owner P0e — isolated application stack:** package PostgreSQL, web, API, worker and parser with private networking, TLS for the parser boundary, explicit persistent mounts, health checks and protected secrets.
+5. **Owner P0f — end-to-end acceptance:** implement install, restart, deletion, backup, isolated restore, deletion replay, offline manual operation, update and rollback tests. Do not call it production-ready before the acceptance criteria pass.
+6. Continue the approved Personal ORBIT Core/Vault work in parallel only where it can reuse proven domain and storage contracts; do not couple the future local vault to the current server runtime.
+
+## 11. What this design does not claim
+
+- The current repository is not yet a turnkey self-hosted product.
+- This design does not implement a local deletion ledger, first-owner bootstrap, production local-file storage, Compose deployment or backup/restore tooling.
+- Self-hosted ORBIT is not the same as Personal ORBIT and is not automatically offline.
+- The current V1 is not end-to-end encrypted.
+- The local ledger proposal does not offer the same threat protection as a separately administered immutable cloud ledger.
+- Self-hosting can still require hardware, electricity, storage, internet access and owner maintenance.
