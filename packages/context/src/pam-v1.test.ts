@@ -208,7 +208,7 @@ test("maps ORBIT relationships to reciprocal PAM edges and preserves ORBIT resol
 });
 
 test("maps duplicate relationships to reciprocal related_to edges and preserves resolution metadata", () => {
-  const resolvedAt = "2027-01-01T05:00:00.000Z";
+  const resolvedAt = "2027-01-02T06:00:00.000Z";
   const context = buildPortableContextV1(
     generatedAt,
     [
