@@ -30,7 +30,8 @@
     "test:storage:s3": "npm run build:storage && node scripts/s3-compatible-storage-integration.mjs",
     "test:restore:local": "npm run build:storage && node scripts/restore-postgres-s3-e2e.mjs",
     "context:pam:sample": "npm run build:context && node scripts/pam-convert-sample.mjs",
-    "restore:reconcile:owner-local": "npm run build:storage && node scripts/restore-reconcile-owner-local.mjs"
+    "restore:reconcile:owner-local": "npm run build:storage && node scripts/restore-reconcile-owner-local.mjs",
+    "owner:bootstrap": "node scripts/owner-bootstrap.mjs"
   },
   "engines": {
     "node": ">=22.16.0",
