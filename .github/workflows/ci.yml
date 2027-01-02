@@ -5,6 +5,7 @@ on:
     branches:
       - main
       - "product/**"
+      - "research/orbit-vault-architecture"
   pull_request:
     branches:
       - main
@@ -185,7 +186,12 @@ jobs:
       - name: Test hosted AI adapter and cost calculator
         run: npm run test:ai
 
-      - name: Test private storage adapter
+      - name: Create isolated owner-local ledger test database
+        run: psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -c "CREATE DATABASE orbit_owner_ledger_test"
+
+      - name: Test private storage adapter and owner-local ledger
+        env:
+          ORBIT_TEST_LEDGER_DATABASE_URL: postgresql://postgres:postgres@localhost:5432/orbit_owner_ledger_test
         run: npm run test:storage
 
       - name: Check S3 integration script syntax
