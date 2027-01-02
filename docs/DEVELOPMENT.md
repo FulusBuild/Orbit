@@ -91,13 +91,14 @@ The API's `/v1/public-config` response includes `authEmailDelivery.available` so
 
 The API and worker use the same `ORBIT_STORAGE_DIR` for private source files and generated exports. Keep it outside public/static web directories and on persistent storage.
 
-Set `NEXT_PUBLIC_API_URL=http://localhost:4000` in `apps/web/.env.local` for local web development.
+The browser uses same-origin `/api/auth` and `/v1` routes. `apps/web/next.config.ts` proxies these routes to `http://127.0.0.1:4000` during local development. Do not set `NEXT_PUBLIC_API_URL`: it bypasses the same-origin proxy and can make the browser contact a different API origin. This local target assumes the web and API processes share a host; a separate-container deployment needs an internal API hostname rather than loopback.
 
 ## 6. Hosted AI configuration
 
-No provider is selected or configured in the repository. Hosted extraction remains disabled until all provider settings are deliberately supplied.
+Hosted AI is disabled by default in both the API and worker. The root `.env.example` also sets `AI_PROCESSING_ENABLED=false`. Do not enable hosted processing until a provider has been selected and its current terms and pricing have been reviewed and approved.
 
 Before enabling it, configure the following together in the root `.env`:
+- `AI_PROCESSING_ENABLED=true` as an explicit operator decision.
 - `AI_API_BASE_URL`, `AI_API_KEY`, `AI_MODEL`.
 - `AI_PROVIDER_NAME`, `AI_PROVIDER_PRIVACY_URL`, `AI_PROVIDER_DATA_TERMS_URL`.
 - `AI_INPUT_COST_MICROUSD_PER_MILLION_TOKENS` and `AI_OUTPUT_COST_MICROUSD_PER_MILLION_TOKENS`.
@@ -172,7 +173,7 @@ Database tests require migrations and restricted role grants to have been applie
 
 ## 10. Verification status and release gates
 
-The last completed full product-code verification before this documentation-only reconciliation is **ORBIT CI #579**, completed on 31 December 2026 for branch-head commit `c076f0666acde60c27d94d5197817edb12fe12a0` ([run](https://github.com/FulusBuild/Orbit/actions/runs/52975082943)). Its single `verify` job passed all 38 reported steps against a fresh disposable PostgreSQL 17 database. The run applied the numbered migrations and RLS tests, verified the legacy 001–017 to 018 upgrade, provisioned Better Auth and pg-boss with restricted identities, checked grants/role attributes/ownership/ACLs and pooled tenant isolation, ran the shared database/context/AI/storage tests, validated uploads, built the API/worker/web applications and parser sandbox, exercised parser sandbox runtime isolation, and passed the authentication, memory, import/upload, source and deletion lifecycle E2E suite.
+The most recent full CI verification is **ORBIT CI #803**, completed on 2 January 2027 for `main` commit `d2d3459e615061870cdb808bb06fdc9e306d1aca` ([run](https://github.com/FulusBuild/Orbit/actions/runs/53239410689)). All 69 reported workflow steps passed, including dependency installation, numbered migrations and RLS tests, the legacy-upgrade regression, restricted Better Auth and pg-boss provisioning, grants/role/ownership/ACL checks, pooled tenant isolation, shared database/context/AI/storage tests, API and parser validation, authentication and memory/import/source/deletion lifecycle E2E, worker tests, and API/worker/web builds.
 
 The result is evidence about the disposable CI environment only. It does not prove that a separately deployed database has identical roles, memberships, ownership, grants, RLS policies or login attributes. Run the read-only security inventory against each deployment before accepting user data or enabling hosted AI. CI also does not provide an external deletion ledger, restore a backup, configure production object storage or conduct human usability research.
 
@@ -183,4 +184,4 @@ Still outstanding before beta/production:
 - **Hosted AI operations:** select and approve a provider; verify its current privacy, retention and pricing terms; configure the endpoint, provider identity, model token rates and global daily spend cap before enabling hosted processing. Until then hosted processing must remain disabled.
 - **First-use validation:** conduct the moderated study in [the usability research plan](USABILITY_RESEARCH_PLAN.md) with people unfamiliar with ORBIT, including mobile and low-bandwidth evaluation. The API acceptance journey is automated, but there has been no browser-based novice usability study.
 
-The active development branch is `product/core-experience-api-ai`. It is not merged into `main`, deployed or connected to production data. Do not describe ORBIT as production-ready.
+The default branch is `main`. Additional feature work may exist on separate branches or draft pull requests; verify the target branch and merge status before treating it as part of the default branch. Do not describe ORBIT as production-ready.
