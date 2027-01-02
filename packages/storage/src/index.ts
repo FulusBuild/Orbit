@@ -35,6 +35,7 @@ async function isPrivateDirectory(directory: string): Promise<boolean> {
   if (
     metadata.isSymbolicLink() ||
     !metadata.isDirectory() ||
+    (metadata.mode & 0o700) !== 0o700 ||
     (metadata.mode & 0o077) !== 0
   ) {
     throw new StorageError("io_error");
