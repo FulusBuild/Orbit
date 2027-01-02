@@ -6,11 +6,18 @@ import { LocalPostgresDeletionLedger } from "./local-postgres-deletion-ledger.js
 
 const connectionString = process.env.ORBIT_TEST_LEDGER_DATABASE_URL ?? "";
 const runtimeConnectionString = process.env.ORBIT_TEST_LEDGER_RUNTIME_URL ?? "";
+const userA = "10000000-0000-4000-8000-000000000001";
+const userB = "10000000-0000-4000-8000-000000000002";
+const integrityKey = Buffer.from(
+  "test-only-owner-local-deletion-ledger-key-at-least-32-bytes",
+  "utf8",
+);
+
 test("owner-local PostgreSQL ledger serializes, verifies, survives restart and rolls back interrupted appends", {
   skip: !connectionString || !runtimeConnectionString,
 }, async () => {
   const admin = new Pool({ connectionString });
-  const runtimeAdmin = new Pool({ connectionString });
+  const restricted = new Pool({ connectionString: runtimeConnectionString });
   const schema = "orbit_deletion_ledger";
   const quotedSchema = '"' + schema + '"';
   const runtimeSchema = "orbit_ledger_runtime_test";
@@ -22,6 +29,15 @@ test("owner-local PostgreSQL ledger serializes, verifies, survives restart and r
       GRANT SELECT, UPDATE ON ${quotedSchema}.ledger_head TO ${runtimeSchema};
       GRANT SELECT, INSERT ON ${quotedSchema}.ledger_events TO ${runtimeSchema};
     `);
+
+    await assert.rejects(
+      restricted.query(`UPDATE ${quotedSchema}.ledger_events SET signature = signature WHERE sequence = 1`),
+      /permission denied/u,
+    );
+    await assert.rejects(
+      restricted.query(`DELETE FROM ${quotedSchema}.ledger_events WHERE sequence = 1`),
+      /permission denied/u,
+    );
 
     const options = {
       connectionString: runtimeConnectionString,
@@ -140,6 +156,7 @@ test("owner-local PostgreSQL ledger serializes, verifies, survives restart and r
     await assert.rejects(ledger.listDeletionIntents(second.sequence, second.digest));
   } finally {
     await closeLedger?.().catch(() => undefined);
+    await restricted.end();
     await admin.end();
   }
 });
