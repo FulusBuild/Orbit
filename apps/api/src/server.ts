@@ -17,7 +17,12 @@ const app = Fastify({
   bodyLimit: env.IMPORT_MAX_FILE_BYTES + 64 * 1024,
   logger: {
     redact: {
-      paths: ["req.headers.cookie", "req.headers.authorization", "res.headers.set-cookie"],
+      paths: [
+        "req.headers.cookie",
+        "req.headers.authorization",
+        "req.headers.x-orbit-owner-setup-token",
+        "res.headers.set-cookie",
+      ],
       censor: "[REDACTED]",
     },
   },
@@ -27,7 +32,12 @@ await app.register(cors, {
   origin: env.WEB_ORIGIN,
   credentials: true,
   methods: ["GET", "POST", "PATCH", "DELETE", "OPTIONS"],
-  allowedHeaders: ["Content-Type", "Idempotency-Key", "X-ORBIT-AI-Consent"],
+  allowedHeaders: [
+    "Content-Type",
+    "Idempotency-Key",
+    "X-ORBIT-AI-Consent",
+    "X-ORBIT-Owner-Setup-Token",
+  ],
   maxAge: 600,
 });
 
@@ -73,7 +83,9 @@ app.route({
     if (
       request.method === "POST" &&
       !smtpConfigured &&
-      isAuthEmailDeliveryAction(authUrl.pathname)
+      isAuthEmailDeliveryAction(authUrl.pathname, {
+        allowOwnerBootstrapSignup: env.ORBIT_DEPLOYMENT_MODE === "owner",
+      })
     ) {
       // This guard is deliberately independent of the submitted email address:
       // it keeps account-existence information private while failing clearly.

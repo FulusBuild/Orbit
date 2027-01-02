@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { link, mkdir, readFile, rm, writeFile } from "node:fs/promises";
+import { link, lstat, mkdir, open, readFile, rm } from "node:fs/promises";
 import { dirname, isAbsolute, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { createS3FileStorage, type S3FileStorageOptions } from "./s3.js";
@@ -22,6 +22,44 @@ function assertUuid(value: string): void {
 
 function isMissingFile(error: unknown): boolean {
   return Boolean(error && typeof error === "object" && "code" in error && error.code === "ENOENT");
+}
+
+async function isPrivateDirectory(directory: string): Promise<boolean> {
+  let metadata;
+  try {
+    metadata = await lstat(directory);
+  } catch (error) {
+    if (isMissingFile(error)) return false;
+    throw new StorageError("io_error");
+  }
+  if (
+    metadata.isSymbolicLink() ||
+    !metadata.isDirectory() ||
+    (metadata.mode & 0o700) !== 0o700 ||
+    (metadata.mode & 0o077) !== 0
+  ) {
+    throw new StorageError("io_error");
+  }
+  return true;
+}
+
+async function syncDirectory(directory: string): Promise<void> {
+  const handle = await open(directory, "r");
+  try {
+    await handle.sync();
+  } finally {
+    await handle.close();
+  }
+}
+
+async function writeExclusiveDurably(path: string, content: Buffer | string): Promise<void> {
+  const handle = await open(path, "wx", 0o600);
+  try {
+    await handle.writeFile(content);
+    await handle.sync();
+  } finally {
+    await handle.close();
+  }
 }
 
 export function createPrivateFileStorage(config: PrivateFileStorageConfig): PrivateFileStorage {
@@ -54,10 +92,19 @@ export function createLocalFileStorage(rootDirectory?: string): PrivateFileStora
   }
 
   async function userIsDeleting(userId: string): Promise<boolean> {
+    if (!await isPrivateDirectory(root)) return false;
+    const markerDirectory = resolve(root, ".orbit-deleting");
+    if (!await isPrivateDirectory(markerDirectory)) return false;
+    const marker = deletionMarkerFor(userId);
     try {
-      await readFile(deletionMarkerFor(userId));
+      const metadata = await lstat(marker);
+      if (metadata.isSymbolicLink() || !metadata.isFile() || (metadata.mode & 0o077) !== 0) {
+        throw new StorageError("io_error");
+      }
+      await readFile(marker);
       return true;
     } catch (error) {
+      if (error instanceof StorageError) throw error;
       if (isMissingFile(error)) return false;
       throw new StorageError("io_error");
     }
@@ -76,6 +123,10 @@ export function createLocalFileStorage(rootDirectory?: string): PrivateFileStora
       if (!error || typeof error !== "object" || !("code" in error) || error.code !== "EEXIST") {
         throw error;
       }
+      const metadata = await lstat(destination);
+      if (metadata.isSymbolicLink() || !metadata.isFile() || (metadata.mode & 0o077) !== 0) {
+        throw new StorageError("io_error");
+      }
       const [existing, incoming] = await Promise.all([
         readFile(destination),
         readFile(temporary),
@@ -83,12 +134,15 @@ export function createLocalFileStorage(rootDirectory?: string): PrivateFileStora
       if (!existing.equals(incoming)) throw new StorageError("io_error");
     }
     await rm(temporary, { force: true });
+    // Persist the directory entry before reporting that a file was stored.
+    await syncDirectory(dirname(destination));
 
     // A deletion can race an upload that started before the marker was written.
     // The post-publish check closes that race; account deletion also performs a
     // prefix-wide purge after fencing writes.
     if (await userIsDeleting(userId)) {
       await rm(destination, { force: true }).catch(() => undefined);
+      await syncDirectory(dirname(destination)).catch(() => undefined);
       throw new StorageError("io_error");
     }
   }
@@ -102,8 +156,12 @@ export function createLocalFileStorage(rootDirectory?: string): PrivateFileStora
       const destination = pathFor(key);
       const temporary = destination + "." + randomUUID() + ".tmp";
       try {
+        await mkdir(root, { recursive: true, mode: 0o700 });
+        if (!await isPrivateDirectory(root)) throw new StorageError("io_error");
         await mkdir(dirname(destination), { recursive: true, mode: 0o700 });
-        await writeFile(temporary, content, { mode: 0o600, flag: "wx" });
+        if (!await isPrivateDirectory(dirname(destination))) throw new StorageError("io_error");
+        await syncDirectory(root);
+        await writeExclusiveDurably(temporary, content);
         await publishFile(temporary, destination, userId);
         return key;
       } catch (error) {
@@ -122,8 +180,12 @@ export function createLocalFileStorage(rootDirectory?: string): PrivateFileStora
       const destination = pathFor(key);
       const temporary = destination + "." + randomUUID() + ".tmp";
       try {
+        await mkdir(root, { recursive: true, mode: 0o700 });
+        if (!await isPrivateDirectory(root)) throw new StorageError("io_error");
         await mkdir(dirname(destination), { recursive: true, mode: 0o700 });
-        await writeFile(temporary, content, { encoding: "utf8", mode: 0o600, flag: "wx" });
+        if (!await isPrivateDirectory(dirname(destination))) throw new StorageError("io_error");
+        await syncDirectory(root);
+        await writeExclusiveDurably(temporary, content);
         await publishFile(temporary, destination, userId);
         return key;
       } catch (error) {
@@ -135,9 +197,18 @@ export function createLocalFileStorage(rootDirectory?: string): PrivateFileStora
 
     async get(key) {
       const target = pathFor(key);
+      const userDirectory = dirname(target);
+      if (!await isPrivateDirectory(root) || !await isPrivateDirectory(userDirectory)) {
+        throw new StorageError("not_found");
+      }
       try {
+        const metadata = await lstat(target);
+        if (metadata.isSymbolicLink() || !metadata.isFile() || (metadata.mode & 0o077) !== 0) {
+          throw new StorageError("io_error");
+        }
         return await readFile(target);
       } catch (error) {
+        if (error instanceof StorageError) throw error;
         if (isMissingFile(error)) throw new StorageError("not_found");
         throw new StorageError("io_error");
       }
@@ -145,8 +216,20 @@ export function createLocalFileStorage(rootDirectory?: string): PrivateFileStora
 
     async delete(key) {
       const target = pathFor(key);
+      const userDirectory = dirname(target);
+      if (!await isPrivateDirectory(root)) return;
+      if (!await isPrivateDirectory(userDirectory)) return;
       try {
-        await rm(target, { force: true });
+        const metadata = await lstat(target).catch((error) => {
+          if (isMissingFile(error)) return null;
+          throw error;
+        });
+        if (!metadata) return;
+        if (metadata.isSymbolicLink() || !metadata.isFile() || (metadata.mode & 0o077) !== 0) {
+          throw new StorageError("io_error");
+        }
+        await rm(target);
+        await syncDirectory(userDirectory);
       } catch {
         throw new StorageError("io_error");
       }
@@ -155,12 +238,26 @@ export function createLocalFileStorage(rootDirectory?: string): PrivateFileStora
     async markUserDeleting(userId) {
       const marker = deletionMarkerFor(userId);
       try {
-        await mkdir(dirname(marker), { recursive: true, mode: 0o700 });
-        await writeFile(marker, new Date().toISOString(), { mode: 0o600, flag: "wx" });
-      } catch (error) {
-        if (!error || typeof error !== "object" || !("code" in error) || error.code !== "EEXIST") {
-          throw new StorageError("io_error");
+        await mkdir(root, { recursive: true, mode: 0o700 });
+        if (!await isPrivateDirectory(root)) throw new StorageError("io_error");
+        const markerDirectory = dirname(marker);
+        await mkdir(markerDirectory, { recursive: true, mode: 0o700 });
+        if (!await isPrivateDirectory(markerDirectory)) throw new StorageError("io_error");
+        await syncDirectory(root);
+        try {
+          await writeExclusiveDurably(marker, new Date().toISOString());
+          await syncDirectory(markerDirectory);
+        } catch (error) {
+          if (!error || typeof error !== "object" || !("code" in error) || error.code !== "EEXIST") {
+            throw error;
+          }
+          const metadata = await lstat(marker);
+          if (metadata.isSymbolicLink() || !metadata.isFile() || (metadata.mode & 0o077) !== 0) {
+            throw new StorageError("io_error");
+          }
         }
+      } catch {
+        throw new StorageError("io_error");
       }
     },
 
@@ -170,8 +267,10 @@ export function createLocalFileStorage(rootDirectory?: string): PrivateFileStora
       const userDirectory = resolve(root, userId);
       const rel = relative(root, userDirectory);
       if (!rel || rel.startsWith("..") || isAbsolute(rel)) throw new StorageError("invalid_key");
+      if (!await isPrivateDirectory(userDirectory)) return;
       try {
         await rm(userDirectory, { recursive: true, force: true });
+        await syncDirectory(root);
       } catch {
         throw new StorageError("io_error");
       }
@@ -184,3 +283,5 @@ export function createLocalFileStorage(rootDirectory?: string): PrivateFileStora
 }
 
 export { S3DeletionLedger, type DeletionIntent, type S3DeletionLedgerOptions } from "./deletion-ledger.js";
+
+export { LocalPostgresDeletionLedger, type LocalPostgresDeletionLedgerOptions } from "./local-postgres-deletion-ledger.js";

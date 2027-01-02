@@ -6,7 +6,18 @@
 
 ORBIT helps people keep important information from their digital lives in one place, find it later and take it with them. It should feel understandable without prior knowledge of AI or personal knowledge management.
 
-The product should organise people's digital lives without requiring them to become organisers.
+The product should organise people's digital lives without requiring them to become organisers. Long term, ORBIT should feel like a personal memory device and system that a person owns and connects, not merely a website that stores information.
+
+## Owner-operated experience (future direction)
+
+On first launch, users should be able to choose a clear operating mode without being forced into a company account:
+
+- **Personal ORBIT:** install and use a local vault on this device. Explain that local memory tasks work offline once the vault is available and unlocked.
+- **Self-hosted ORBIT:** connect to an ORBIT server the user has installed and controls. Explain what that server stores and who administers it.
+
+The same memories and vault must remain portable between the two modes. Do not make users understand databases, containers, DNS or cryptographic terminology to complete ordinary setup; advanced deployment instructions belong in a separate administrator guide. A managed ORBIT service may be offered later as an optional path, clearly distinguished from owner-operated use.
+
+The finished experiences are not implemented in current V1. Current V1 is server-backed and requires its existing web/API/database deployment model.
 
 ## Design principles
 
@@ -31,6 +42,26 @@ The eventual experience should make connecting ORBIT feel as simple as attaching
 The interface should make it clear which application is connected, what it can access, why access was granted and how to stop it. Permission language must be understandable to ordinary users. No connector should imply that an application owns or permanently copies the user's entire ORBIT context.
 
 This is a future experience direction only. The current V1 does not provide application connections or permission management for third-party clients.
+
+## Long-term physical vault experience (future direction)
+
+The approved product direction includes both Digital ORBIT and an optional physical USB-C ORBIT Drive. A user must be able to use ORBIT without purchasing hardware; connecting a drive should add portability, not unlock a different or more complete memory format.
+
+The intended first-drive journey is:
+
+1. The user connects a supported USB-C storage device.
+2. The user opens ORBIT and chooses the vault through the operating system's supported file/storage picker.
+3. ORBIT checks the vault's format and integrity, then asks the user to unlock it.
+4. ORBIT opens a protected local working copy. The live application database does not run directly from removable storage.
+5. The user can disconnect the drive and continue using the local vault offline.
+6. When saving back to the drive, ORBIT checks the parent revision, writes and verifies a new generation, and reports success only after the commit is complete.
+7. If the drive has a newer revision from another device, ORBIT must stop and offer a safe recovery/merge path rather than silently overwrite it.
+
+Offline local-memory tasks should include reading, searching, browsing sources/provenance and manual creation/editing. Hosted AI extraction, encrypted cloud backup/synchronisation and compatible app connections are online extensions. The app must explain which features need internet access and must not silently transmit the vault when a connection returns.
+
+The experience must handle denied permissions, unsupported filesystems, read-only/full media, unexpected removal, corruption, failed unlock and stale revisions with plain-language recovery instructions. Android, desktop and iOS/iPadOS access must be validated separately.
+
+These are future design goals, not current V1 features. Current V1 is a web application backed by the ORBIT API and PostgreSQL; it does not provide an offline vault or physical-drive integration.
 
 ## First-time journey
 

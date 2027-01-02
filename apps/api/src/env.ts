@@ -9,6 +9,7 @@ loadDotEnv({ path: repoEnvPath, override: false });
 
 const schema = z.object({
   APP_DATABASE_URL: z.string().url(),
+  ORBIT_DEPLOYMENT_MODE: z.enum(["managed", "owner"]).default("managed"),
   ORBIT_STORAGE_DIR: z.string().min(1).optional(),
   ORBIT_STORAGE_DRIVER: z.enum(["local", "s3"]).default("local"),
   ORBIT_S3_BUCKET: z.string().min(3).optional(),

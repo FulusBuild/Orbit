@@ -5,9 +5,23 @@ const emailDeliveryPaths = [
   "/api/auth/change-email",
 ] as const;
 
-export function isAuthEmailDeliveryAction(pathname: string): boolean {
+export type AuthEmailDeliveryOptions = {
+  /**
+   * The owner-operated profile may create its first account without SMTP.
+   * The Better Auth database hook still requires a valid one-time setup token.
+   */
+  allowOwnerBootstrapSignup?: boolean;
+};
+
+export function isAuthEmailDeliveryAction(
+  pathname: string,
+  options: AuthEmailDeliveryOptions = {},
+): boolean {
   const normalizedPath = pathname.replace(/\/+$/u, "");
-  return emailDeliveryPaths.some((path) =>
-    normalizedPath === path || normalizedPath.endsWith(path),
-  );
+  return emailDeliveryPaths.some((path) => {
+    if (path === "/api/auth/sign-up/email" && options.allowOwnerBootstrapSignup) {
+      return false;
+    }
+    return normalizedPath === path || normalizedPath.endsWith(path);
+  });
 }

@@ -11,7 +11,7 @@ Build a modular monolith with independently runnable web, API and worker process
 - Authentication: Better Auth, backed by PostgreSQL, with SMTP relay for verification and account recovery.
 - Data: PostgreSQL 17.
 - Background jobs: pg-boss in the same PostgreSQL deployment.
-- Files: private object-storage adapter; local persistent storage for development/self-hosting.
+- Files: private object-storage adapter; local filesystem adapter currently limited to development/tests. The managed-production profile requires S3 with KMS plus a separate deletion ledger. Owner-local file storage and deletion-ledger alternatives are research prototypes and are not enabled in production or wired into startup.
 - AI extraction: hosted AI API behind an ORBIT-owned provider adapter.
 - Search: PostgreSQL full-text search; `pg_trgm` for near-duplicate candidates.
 
@@ -152,3 +152,91 @@ No public context API, third-party client registration, OAuth authorization serv
 ORBIT's canonical context model and Portable Context Format remain ORBIT-owned. External formats such as PAM may be supported by explicit boundary adapters that translate from ORBIT's contract without making the external specification a core storage model, runtime dependency or source of truth. Keep adapters isolated, version-pinned, tested against the upstream contract and explicit about semantic loss or approximations. Preserve ORBIT provenance, review state, ownership and relationship semantics in namespaced metadata when the target format has no direct equivalent; never silently upgrade trust or invent missing history.
 
 The current PAM v1 implementation is an experimental one-way research adapter on `research/pam-compatibility-prototype`. It accepts an ORBIT Portable Context V1 snapshot and emits a PAM v1.0 envelope; it does not implement PAM import, round-trip guarantees, live sharing, OAuth, MCP or database writes. It requires a separately supplied opaque owner identifier and an explicitly declared all-confirmed snapshot because PAM's `full` export label cannot truthfully describe ORBIT's selected subset exports. The adapter is not part of the production runtime or V1 release gates. See [PAM_COMPATIBILITY.md](PAM_COMPATIBILITY.md) for its mapping, limitations and decision gate.
+
+
+## 12. Proposed long-term extension: digital and physical ORBIT Vault
+
+**Status:** Product direction approved; detailed engineering design is proposed and remains subject to threat modelling, feasibility work and implementation gates. This section does not change the current V1 architecture or claim these capabilities exist.
+
+The selected product direction is both digital and physical. Digital ORBIT must remain usable without special hardware. An optional USB-C ORBIT Drive should carry the same user-owned vault, not a second ORBIT memory format. The target experience includes offline access to locally held memories and online extensions for hosted AI, encrypted backup/synchronisation and permissioned application connections.
+
+### 12.1 Logical boundaries
+
+Keep the existing modular-monolith decision. These are responsibilities and interfaces, not a mandate to create new services:
+
+- **ORBIT Core:** canonical memory semantics, stable IDs, review, provenance, relationships, deletion and recovery rules.
+- **ORBIT Vault:** versioned local container, encryption boundary, integrity checks, lock/unlock, import/export and recovery.
+- **Storage adapters:** app-private local storage, user-selected removable storage and supported desktop filesystems. They must not redefine memory semantics.
+- **ORBIT Sync:** optional online encrypted backup first; multi-device synchronisation only after conflict and deletion semantics are proven.
+- **ORBIT Connect:** separately permissioned access for compatible applications. It must not gain unrestricted access merely because a vault is unlocked.
+
+### 12.2 Authority and working-copy model
+
+The current V1 PostgreSQL database remains its source of truth. Do not silently change that in this proposal.
+
+For the future local-vault prototype, use an explicit working-copy model: ORBIT opens a validated vault into protected app-local storage, works against that local copy, and writes a new version back to removable media through a verified commit process. The drive is not the place to run the live application database.
+
+Each committed vault version should identify its vault, format version, revision and parent revision. Before writing, verify that the drive still contains the expected parent revision. If another device has changed the vault, stop and require an explicit recovery or merge path; never silently overwrite the newer copy. The first prototype should prefer one active writer at a time.
+
+The long-term target may become local-first, with the user's encrypted vault as the portable home of canonical context. That is a separate migration from today's server-backed V1 and cannot be declared complete until offline operation, recovery, authority and multi-device conflict rules have passed acceptance tests.
+
+### 12.3 Vault container and Portable Context Format
+
+Keep the concepts distinct:
+
+- **Portable Context Format V1** is the existing application-neutral JSON snapshot/exchange contract.
+- **ORBIT Vault** is a proposed encrypted storage container that may include the canonical context plus versioning, integrity and recovery metadata.
+
+The vault must not fork or redefine Portable Context V1. A vault manifest should identify the vault and container version, and each committed generation should be integrity-verifiable. The final physical file layout and container technology remain to be selected after a prototype and threat model.
+
+### 12.4 Removable-media safety and platform access
+
+Do not store a live SQLite/PostgreSQL database directly on removable media as the first implementation. Removable storage can disappear during writes and filesystem guarantees vary.
+
+Use a staged write protocol: write a new generation to temporary files, flush and verify its contents, then commit the new manifest/pointer last using a filesystem-safe strategy appropriate to the target. Recover to the last complete generation after interruption. Do not acknowledge a save until the committed generation has been read back or otherwise verified.
+
+On Android, prototype using supported system document/storage access and explicit user permission; do not require root or promise that every device exposes the same USB behavior. Desktop and iOS/iPadOS need their own access and filesystem compatibility validation. Treat all removable media as untrusted input; validate format, version, size and integrity before opening it. Never execute software from the drive.
+
+### 12.5 Offline and online behaviour
+
+The offline acceptance target is read, search, browse, create and edit against an unlocked local vault. Operations that require hosted AI or a remote service must be unavailable or clearly queued with user consent; ORBIT must not silently transmit the vault when connectivity returns.
+
+Online extensions may include:
+- Hosted AI extraction, with the existing disclosure, consent, minimisation and spend controls.
+- Client-side-encrypted backup, after key management and recovery design.
+- Multi-device synchronisation, only after conflict, revision, tombstone and deletion propagation rules are specified and tested.
+- Permissioned ORBIT Connect integrations, after evaluating how grants apply to local and remote vault states.
+
+Current V1 is server-readable and not end-to-end encrypted. Do not call it local-first or end-to-end encrypted. Do not claim an encrypted sync service until a reviewed implementation proves the server cannot read vault contents and recovery works as documented.
+
+### 12.6 Cryptography and recovery
+
+Use maintained, audited cryptographic libraries; never design a proprietary cipher. Before release, specify authenticated encryption, key derivation, salt/nonce generation, key wrapping and rotation, device lock behaviour, memory handling, failed unlock limits and recovery. Biometric unlock may protect access to a locally stored key but must not be represented as a replacement for a recoverable encryption key.
+
+Explain the consequence of a lost device and forgotten sole recovery key before users enable encryption. A lost USB drive should be recoverable from a verified second copy or the user's recovery method. A recovery system must not quietly create a provider-controlled master key.
+
+### 12.7 Explicitly not in current V1
+
+No local encrypted vault, offline memory CRUD, USB-volume integration, native mobile application, end-to-end encryption, client-side-encrypted backup, multi-device sync or hardware product is implemented by this proposal. These remain future capabilities and do not displace current production release gates.
+
+## 10. Target owner-operated architecture (future direction)
+
+The current sections above describe the server-backed V1. The target product has two primary operating modes that share the same domain rules and canonical memory/vault contracts:
+
+- **Personal ORBIT:** a local application with an app-private working vault. Local memory operations do not call an ORBIT-operated central service.
+- **Self-hosted ORBIT:** the existing server-oriented application evolved into a documented owner-operated deployment, with the owner controlling the server, database, storage, credentials, network exposure, backups and updates.
+
+A future optional managed service may reuse the self-hosted deployment model, but must not become a mandatory control plane, identity provider, licensing check or data dependency for Personal ORBIT or Self-hosted ORBIT.
+
+### Architectural constraints
+
+1. Keep ORBIT Core independent of a specific deployment location. Domain rules must not require Next.js, Fastify, PostgreSQL, a hosted AI provider, PAM, MCP or an ORBIT-operated API.
+2. Keep storage behind explicit adapters. The same canonical memory semantics must survive local-vault storage and server-backed storage.
+3. Treat Personal ORBIT and Self-hosted ORBIT as operating modes of one product, not divergent forks with different memory formats.
+4. Define documented, tested migration between local vaults and owner-operated servers. Do not require a proprietary central migration service.
+5. Make network services optional to local memory use. Remote AI, hosted backup, remote access and third-party AI integrations each have explicit network and consent boundaries.
+6. Make self-hosting operationally honest: publish supported deployment requirements, secure defaults, update procedures, backup/restore instructions, resource expectations and known limitations.
+7. Do not add mandatory telemetry, central account callbacks, remote kill switches or license checks that can disable an owner's local memory access.
+8. Preserve the current server-backed V1 while the local vault and self-hosted product experience are built and validated.
+
+This is a target architecture, not a claim that the current V1 already meets these constraints. See [OWNER_OPERATED_PRODUCT_MODEL.md](OWNER_OPERATED_PRODUCT_MODEL.md) and [PORTABLE_VAULT_ARCHITECTURE.md](PORTABLE_VAULT_ARCHITECTURE.md).

@@ -71,7 +71,7 @@ This research is not a V1 release gate and must not displace the production rele
 
 ## Developer experience
 
-- [x] Add `npm run setup:local` for a guarded, one-command local bootstrap. It installs dependencies only when absent, creates local-only credentials, starts only the Compose PostgreSQL service, refuses remote/non-`orbit` database URLs, verifies the local Compose cluster identity and rejects partial schemas, preserves existing local data, and leaves hosted AI/email/cloud services disabled. Its safety helpers are covered by `scripts/setup-local.test.mjs` and the ORBIT CI workflow.
+- [ ] Implement and verify the guarded `npm run setup:local` bootstrap, or remove this task if a different setup path is selected. The current checked-in root `package.json` does not define this command, `scripts/setup-local.test.mjs` is absent, and the CI workflow does not run those safety tests. Do not describe the helper as implemented until the command, tests and CI evidence exist.
 
 ## Long-term product roadmap (not V1 release gates)
 
@@ -85,6 +85,21 @@ The product vision is broader than the current memory-management V1. ORBIT is in
 
 These items are future direction, not work authorised for the current V1 and not current release gates. Do not begin them until the existing V1 priorities and release gates have been reviewed and the user explicitly approves the next scope.
 
+## Long-term physical/digital vault roadmap (not current V1 release gates)
+
+The product direction selected on 2 January 2027 is both digital and physical: ORBIT remains usable without special hardware, while an optional USB-C ORBIT Drive carries the same vault. The target includes offline use of locally held memories and optional online extensions. This roadmap does not claim that a local vault, offline operations, USB support, end-to-end encryption or encrypted sync exists. It must not displace the current production blockers above.
+
+- [ ] Vault P0 — Finish the independent repository audit, verify each reported defect against the current code, fix confirmed correctness/provenance/reliability issues, and implement a safe restore path for ORBIT's own Portable Context Format. Record test evidence before beginning storage migration work.
+- [ ] Vault P1 — Design and prototype a standalone local vault that can be opened and used offline. Specify the container/manifest, stable IDs, revisions, atomic generation writes, integrity checks, encryption library, key lifecycle and recovery model. Complete a threat model. Do not run a live application database on removable media.
+- [ ] Vault P2 — Validate offline local operations: unlock, read, search, browse provenance, create/edit memories, export, close/reopen, restore and recover after interruption. Prove deletion/rejection state cannot be resurrected by stale data.
+- [ ] Vault P3 — Add a commodity USB-C removable-storage adapter. Start with supported Android storage/document-picker access and validate desktop and iOS/iPadOS separately. Test permissions, filesystem compatibility, read-only/full media, unexpected unplugging, corrupted files, stale revisions and verified writes.
+- [ ] Vault P4 — Design and implement client-side-encrypted backup. Establish key derivation, key wrapping/rotation, recovery, backup retention and restore validation before offering a hosted copy. The current server-readable V1 must not be described as end-to-end encrypted.
+- [ ] Vault P5 — Add multi-device synchronisation only after the change journal, revision/parent checks, conflict resolution, tombstone propagation, deletion semantics and interrupted-sync recovery are specified and tested. Prefer explicit single-writer transfers in the first USB prototype.
+- [ ] Vault P6 — Revisit ORBIT Connect so grants and retrieval work safely with local and remotely available vault states. Prototype one read-only integration only after the vault trust boundaries and permission model are reviewed.
+- [ ] Vault P7 — Evaluate purpose-built ORBIT hardware only after usage research proves commodity USB storage is insufficient and the additional security, durability or usability benefit justifies manufacturing cost.
+
+The detailed proposal and exit criteria are in [PORTABLE_VAULT_ARCHITECTURE.md](PORTABLE_VAULT_ARCHITECTURE.md). These are future roadmap items, not current V1 implementation tasks or permission to begin every phase immediately.
+
 ## Required sequence
 
 Continue with the workflow:
@@ -92,3 +107,29 @@ Continue with the workflow:
 **Inventory → Trace → Inspect → Prove → Classify → Fix → Test → Cross-check → CI → Record**
 
 Never weaken RLS, authorization, schema constraints or tests to make a build green. Do not enable hosted AI or deploy to production until the provider disclosure, price inputs, daily spend cap, database isolation and deletion controls have been verified.
+
+## Owner-operated product roadmap (approved direction; future work)
+
+The primary target is Personal ORBIT and Self-hosted ORBIT. A company-operated managed service is optional and must not become a dependency. This direction does not change current V1 release gates or mean that the following capabilities are implemented.
+
+- [x] Owner P0a — Complete the static owner-operated readiness inventory and document current runtime dependencies, self-hosting limitations and repository/documentation inconsistencies in [OWNER_OPERATED_READINESS_AUDIT.md](OWNER_OPERATED_READINESS_AUDIT.md). This is a source/configuration review only; it is not a clean-install test or production-readiness certification.
+- [x] Owner P0b — Trace the actual runtime blockers and define the minimum owner-operated installation contract in [SELF_HOSTED_INSTALL_DESIGN.md](SELF_HOSTED_INSTALL_DESIGN.md). This completes the static design gate only; it does not implement the owner-local storage, ledger, authentication bootstrap or deployment.
+- [ ] Owner P0c — Complete owner-local persistence acceptance: prove production suitability of local private-file storage and a separately persisted local deletion ledger. Preserve managed S3 adapters and prove atomicity, durability, concurrent append, interruption recovery, integrity verification, owner write fences, restricted runtime-role behavior, backup and isolated restore replay before enabling the profile.
+  - [x] P0c-a — Implement and CI-verify the owner-local PostgreSQL ledger prototype, dedicated schema/role migration and concurrency/integrity/interruption tests. The targeted `Test private storage adapter and owner-local ledger` step passed in ORBIT CI #53326273999 on code commit `798a13d6dcf0d88c86aa135d928a46793c619bc1`. This verifies the prototype test suite on disposable CI PostgreSQL; it is not a live-host, backup/restore or production certification.
+  - [ ] P0c-b — Complete local private-file storage crash/durability, permission, concurrency, disk-full and deletion-fence tests. The private-storage regression suite (permissions, symlink rejection, concurrent same-key writes, deletion fences and atomic no-replace behavior) passed in ORBIT CI #53327965106 on commit `a6d580898ed7b481342fc51f0a4e3ca33be388f9`. Real filesystem/power-loss, disk-full and host restart acceptance remain outstanding.
+  - [x] P0c-c — Implement and CI-verify owner-local deletion replay against a disposable application database. The staging-only `restore:reconcile:owner-local` command reuses the provider-neutral reconciler and shared database-purge routines, checks worker/queue/ledger identities, requires a distinct read-only ledger role and isolated private storage directory, and leaves the managed S3 restore command unchanged. The full `Rehearse owner-local restore against isolated application database and filesystem` step passed in ORBIT CI #53329713544 on code commit `09421de651e9d9b78f8c7ccf71e1c4c9ff0fa894`. It exercised real Better Auth and pg-boss rows, local source/export/orphan files, injected a queue-purge interruption, verified fail-closed behavior, retried, checked unrelated-owner preservation and repeated-run idempotency. This is disposable-CI fixture evidence, not a restore of a real operator backup.
+- [ ] P0c-d — Complete owner-host acceptance for the local persistence profile: test supported filesystems, power-loss/process interruption, read-only/full disks, host restart, independent ledger/key backups and a full restore from an actual database/file/ledger backup set. Do not enable owner-local storage or ledger for production before this passes.
+- [ ] Owner P0d — Implement the database-gated first-owner bootstrap specified in [SELF_HOSTED_INSTALL_DESIGN.md](SELF_HOSTED_INSTALL_DESIGN.md). Use a high-entropy one-time secret stored only as a hash, an atomic single-claim state transition and a central Better Auth user-creation gate. Test direct auth routes and concurrent attempts, keep SMTP optional only in the owner-operated profile, and provide explicit local account recovery. Preserve managed V1 email-verification and SMTP behavior.
+- [ ] Owner P0e — Package the owner-operated PostgreSQL, web, API, worker and isolated parser stack with private networking, internal TLS, persistent mounts, health checks, protected secrets and an explicit bootstrap process.
+- [ ] Owner P0f — Run clean-install acceptance with no ORBIT-company service, AWS account, SMTP relay or hosted AI provider. Verify manual memory use, restart persistence, deletion fencing, complete backup, isolated restore with deletion replay, blocked-egress operation, updates and rollback. Do not call the profile production-ready before all checks pass.
+- [ ] Owner P1 — Define the shared Core/Vault boundary and prove local memory operations without an ORBIT-operated server. Reuse existing TypeScript domain types where appropriate; do not force the current web/API architecture into a local app before testing the boundary.
+- [ ] Owner P2 — Build Personal ORBIT's first usable local workflow: create/import, review, search, edit, export, close/reopen and restore a local vault offline.
+- [ ] Owner P3 — Define and test owner-controlled migration between Personal ORBIT and Self-hosted ORBIT, preserving stable IDs, provenance, review decisions, revisions and deletion state.
+- [ ] Owner P4 — Make Self-hosted ORBIT installable from a clean machine using documented deployment files and secure defaults. Validate owner-controlled secrets, TLS/network guidance, updates, health checks, backup and restore.
+- [ ] Owner P5 — Remove mandatory central-service assumptions from local/self-hosted operation. Verify no required ORBIT company account, callback, telemetry, license check or central API is needed for core memory access.
+- [ ] Owner P6 — Evaluate optional AI modes separately: manual-only operation, owner-configured hosted provider, and local model where practical. Clearly disclose when selected context leaves the owner's device/server.
+- [ ] Owner P7 — Publish an administrator guide, upgrade/rollback policy, backup/restore guide, security reporting process and supported deployment matrix before calling self-hosting production-ready.
+
+**Priority rule:** Personal ORBIT and Self-hosted ORBIT are the two primary product modes. Build the smallest reliable local memory journey first, then make the same Core/Vault usable on owner-controlled server infrastructure. Do not spend money on ORBIT-operated hosting or custom hardware to prove the product. Preserve current V1 correctness/security work and do not claim the future modes are complete until their acceptance tests pass.
+
+See [OWNER_OPERATED_PRODUCT_MODEL.md](OWNER_OPERATED_PRODUCT_MODEL.md), [OWNER_OPERATED_READINESS_AUDIT.md](OWNER_OPERATED_READINESS_AUDIT.md) and [SELF_HOSTED_INSTALL_DESIGN.md](SELF_HOSTED_INSTALL_DESIGN.md).

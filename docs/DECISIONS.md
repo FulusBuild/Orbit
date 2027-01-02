@@ -46,3 +46,52 @@
 ## Build order
 
 Build the smallest complete user journey first: account, first import/paste/manual entry, background processing, review, search and confirmed-only export. Keep extraction provider-neutral and manual creation available. Validate security, privacy, usability and cost at each milestone.
+
+
+## Approved product direction (2 January 2027)
+
+27. ORBIT must support both a digital-only experience and an optional physical ORBIT Drive. Users must not need to buy hardware to use ORBIT. The physical device should carry the same ORBIT vault and canonical memory semantics, not a separate product format.
+28. The target experience must support offline access to locally held memories and online extensions. Reading, searching and local memory management should not depend on internet availability once a supported vault is present and unlocked. Hosted AI processing, encrypted backup/synchronisation and third-party application connections are online capabilities and require separate user disclosure/permission as appropriate.
+
+## Provisional engineering guardrails for the vault direction
+
+These guardrails constrain future design but do not authorise implementation or replace a detailed architecture/security review:
+
+- Keep the current server-backed V1 intact while the local vault is designed and proven separately. Current V1 is server-readable and is not end-to-end encrypted.
+- Keep one canonical ORBIT memory model. The vault container is distinct from Portable Context Format V1, which remains the existing JSON snapshot/exchange contract.
+- Do not run the live application database directly from removable USB storage. Prefer a protected local working copy and explicit, versioned, integrity-checked writes back to the drive.
+- Use commodity USB-C storage for the first physical prototype. Do not design custom hardware unless testing proves it provides a meaningful benefit.
+- Do not build multi-writer synchronisation until revision, conflict, deletion/tombstone, interrupted-write and recovery semantics are specified and tested.
+- Do not invent cryptography. Select maintained, audited primitives and complete a threat model, key-management and recovery design before claiming an encrypted vault.
+- Keep the existing modular-monolith architecture unless measured needs justify a different deployment shape.
+- See [PORTABLE_VAULT_ARCHITECTURE.md](PORTABLE_VAULT_ARCHITECTURE.md) for the proposal and staged acceptance gates.
+
+## Approved owner-operated product direction (2 January 2027)
+
+29. ORBIT's two primary operating modes are Personal ORBIT (runs on the owner's device) and Self-hosted ORBIT (runs on infrastructure the owner controls). They share one ORBIT Core, canonical memory model and vault format; they are not separate products or data-model forks.
+30. Neither Personal ORBIT nor Self-hosted ORBIT may require an ORBIT-operated central server for local memory access, installation, export or restore. A company-operated hosted service may exist later only as an optional convenience.
+31. Personal ORBIT's target local-memory experience must work offline once a supported vault is available and unlocked. Remote AI, cloud backup, remote access and hosted integrations are optional network capabilities with explicit disclosure and permission.
+32. Owners must control the location of their self-hosted data, access policy, backups, updates and network exposure. Self-hosting requirements and ongoing costs must be documented honestly; it is not represented as zero-cost or maintenance-free.
+33. The current V1 remains server-backed. These decisions establish product and architecture constraints for future work; they do not claim that standalone Personal ORBIT, offline operations or a polished self-hosted release is implemented.
+
+## Owner-operated engineering guardrails
+
+- Preserve the current server-backed V1 while proving the local vault separately.
+- Keep Core/domain semantics independent from deployment location and external service availability.
+- Do not introduce mandatory central account callbacks, telemetry, licensing checks or remote kill switches that can disable local memory access.
+- Require documented, tested owner-controlled migration between Personal ORBIT and Self-hosted ORBIT.
+- Treat any company-hosted deployment as optional and removable, not as the authority for canonical memory ownership.
+- See [OWNER_OPERATED_PRODUCT_MODEL.md](OWNER_OPERATED_PRODUCT_MODEL.md).
+
+## Owner-operated deployment rules
+
+- Personal ORBIT and Self-hosted ORBIT are the two primary product modes; an ORBIT-company-hosted service is optional. They must not acquire a mandatory central-service dependency.
+- The current server-backed V1 and its managed-production profile remain intact. An owner-operated deployment profile must be explicit, documented and separately tested. Never bypass production safeguards by setting `NODE_ENV=development` or by silently omitting required storage, deletion, parser or authentication controls.
+- The first self-hosted target is proposed as a private single-owner installation on a modest Linux host with Docker Compose. This is a target for implementation and testing, not a supported release claim.
+- Owner-local private-file storage and a local deletion ledger require their own security, durability, concurrency, backup and isolated-restore acceptance. The local filesystem adapter remains development/test only; a PostgreSQL deletion-ledger prototype on a dedicated database has been added for research but is not wired into API/worker startup. The existing S3 deletion ledger remains the managed-production implementation.
+- A local deletion ledger is not equivalent to an independently administered S3 Object Lock ledger. The deployment documentation must state the different failure and compromise boundaries and require a separately protected ledger backup.
+- Owner-operated authentication must use a first-owner, one-time bootstrap and closed registration by default if SMTP is not configured. Do not globally disable email verification or open public sign-up to make local installation work.
+- The current pinned Better Auth 1.7.32 supports `emailAndPassword.disableSignUp` and `databaseHooks.user.create.before`. Implement owner bootstrap with a central, database-backed single-use claim in the user-creation hook; a hidden/disabled signup form is not an authorization boundary. The owner-operated exception to email verification must remain profile-scoped, and managed V1 behavior must not change.
+- Hosted AI remains optional and disabled by default. Basic manual memory operations must not require a model provider or external ORBIT service.
+- Parser isolation remains mandatory for imported documents. A self-hosted Compose profile must provide a private authenticated TLS boundary and preserve resource/filesystem/network limits; it must not connect an untrusted parser directly to application credentials.
+- A Compose stack is not accepted as self-hosted-ready until clean-install, restart, deletion, backup, isolated-restore, deletion-replay and blocked-egress tests pass.

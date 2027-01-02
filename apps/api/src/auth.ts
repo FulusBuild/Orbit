@@ -7,6 +7,7 @@ import { enqueueAccountDeletion } from "./queue.js";
 import { env } from "./env.js";
 import { AuthEmailDeliveryError, AuthEmailUnavailableError, sendAuthEmail } from "./email.js";
 import { deletionLedger } from "./deletion-ledger.js";
+import { claimOwnerBootstrap, OWNER_BOOTSTRAP_HEADER } from "./owner-bootstrap.js";
 
 export const authPool = new Pool({
   connectionString: env.AUTH_DATABASE_URL,
@@ -36,10 +37,63 @@ export const auth = betterAuth({
       "/request-password-reset": { window: 3600, max: 3 },
     },
   },
+  ...(env.ORBIT_DEPLOYMENT_MODE === "owner"
+    ? {
+        // Central user-create gate: hidden/disabled signup UI is not an
+        // authorization boundary. Every user creation must consume the same
+        // one-time bootstrap token through this Better Auth hook.
+        databaseHooks: {
+          user: {
+            create: {
+              before: async (user: { id: string }, context: { request?: Request } | null) => {
+                const token = context?.request?.headers.get(OWNER_BOOTSTRAP_HEADER) ?? "";
+                try {
+                  const claimed = await claimOwnerBootstrap(authPool, user.id, token);
+                  return claimed ? undefined : false;
+                } catch {
+                  process.stderr.write("ORBIT owner bootstrap authorization could not be verified.\\n");
+                  return false;
+                }
+              },
+              after: async (user: { id: string }) => {
+                const recorded = await authPool.query(
+                  "UPDATE authn.orbit_owner_bootstrap " +
+                  "SET account_created_at = COALESCE(account_created_at, now()) " +
+                  "WHERE singleton = true AND owner_user_id = $1::uuid " +
+                  "AND claimed_at IS NOT NULL AND account_created_at IS NULL " +
+                  "AND account_deleted_at IS NULL",
+                  [user.id],
+                );
+                if (recorded.rowCount !== 1) {
+                  process.stderr.write("ORBIT owner bootstrap account state could not be finalized.\\n");
+                  throw new Error("OWNER_BOOTSTRAP_ACCOUNT_STATE_UNAVAILABLE");
+                }
+              },
+            },
+          },
+        },
+      }
+    : {}),
   user: {
     deleteUser: {
       enabled: true,
       beforeDelete: async (user) => {
+        if (env.ORBIT_DEPLOYMENT_MODE === "owner") {
+          // Preserve a permanent closure marker even if the owner account is
+          // later deleted. A lost/consumed token must never become recoverable
+          // after an account has existed.
+          const closed = await authPool.query(
+            "UPDATE authn.orbit_owner_bootstrap " +
+            "SET account_deleted_at = COALESCE(account_deleted_at, now()) " +
+            "WHERE singleton = true AND owner_user_id = $1::uuid AND claimed_at IS NOT NULL " +
+            "AND account_deleted_at IS NULL",
+            [user.id],
+          );
+          if (closed.rowCount !== 1) {
+            throw new Error("OWNER_BOOTSTRAP_DELETE_STATE_UNAVAILABLE");
+          }
+        }
+
         // Commit deletion intent before any user data is removed.
         // If the ledger is unavailable in production, fail closed.
         const intent = deletionLedger
@@ -107,7 +161,10 @@ export const auth = betterAuth({
   },
   emailAndPassword: {
     enabled: true,
-    requireEmailVerification: true,
+    // SMTP-free registration is permitted only in the explicit owner-operated
+    // profile, where the database-backed one-time token is the account-creation
+    // authorization. Managed V1 keeps mandatory email verification.
+    requireEmailVerification: env.ORBIT_DEPLOYMENT_MODE !== "owner",
     minPasswordLength: 12,
     maxPasswordLength: 128,
     revokeSessionsOnPasswordReset: true,
@@ -132,7 +189,9 @@ export const auth = betterAuth({
     },
   },
   emailVerification: {
-    sendOnSignUp: true,
+    // Owner-operated installations do not require a mail relay. The first
+    // account is authorized by the one-time local bootstrap claim instead.
+    sendOnSignUp: env.ORBIT_DEPLOYMENT_MODE !== "owner",
     autoSignInAfterVerification: true,
     sendVerificationEmail: async ({ user, url }) => {
       try {

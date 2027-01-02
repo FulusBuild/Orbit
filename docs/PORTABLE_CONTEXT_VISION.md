@@ -14,7 +14,26 @@ The simple promise is:
 
 ORBIT is not meant to become another destination where users must do all their work. It should be the place where their canonical personal context is maintained, while other applications are places where that context can be used.
 
-The SD-card analogy is about portability, ownership and user choice. It does not mean ORBIT is literally removable storage or that arbitrary applications can connect without compatible integration work.
+The selected direction gives the SD-card analogy a physical expression as well as a digital one: a person can use Digital ORBIT without buying hardware and may eventually carry the same vault on an optional USB-C ORBIT Drive. The analogy remains about portability, ownership and user choice; it does not imply that a USB device, offline vault or arbitrary application connector is already implemented.
+
+## Digital and physical form
+
+ORBIT should be available as software first, with optional physical storage:
+
+- Digital ORBIT provides the full memory experience without requiring a special device.
+- An ORBIT Drive is an optional removable USB-C device carrying the same versioned vault, not a separate memory system.
+- The vault should be usable offline on a supported, unlocked device for local reading, search and memory management.
+- Internet access should extend the experience with optional AI processing, encrypted backup/synchronisation and permissioned app connections; it should not be required just to access locally held memories.
+
+The physical drive is storage, not the brain. ORBIT software performs memory retrieval, validation, encryption and user interaction. A first prototype should use commodity USB-C storage and a protected local working copy, rather than running a live database directly on a removable drive.
+
+This is the approved product direction, not current functionality. The current V1 remains server-backed and server-readable. Encrypted local vaults, USB access, offline memory operations, encrypted backup/synchronisation and platform-specific applications need separate engineering and security validation. See [PORTABLE_VAULT_ARCHITECTURE.md](PORTABLE_VAULT_ARCHITECTURE.md).
+
+## Owner-operated use
+
+The two primary operating modes are Personal ORBIT and Self-hosted ORBIT. Personal ORBIT runs on the owner's device; Self-hosted ORBIT runs on infrastructure the owner controls. Both share one ORBIT Core, canonical memory model and vault format. Neither requires an ORBIT-operated central server for local memory use. A company-hosted service may be an optional convenience later, never the authority that owns or unlocks the user's canonical context. See [OWNER_OPERATED_PRODUCT_MODEL.md](OWNER_OPERATED_PRODUCT_MODEL.md) for the operating model and its implementation boundaries.
+
+This is a product direction, not current implementation status. Current V1 remains server-backed; a finished standalone local application, offline vault and polished self-hosted release are future work.
 
 ## What counts as personal context?
 
@@ -141,3 +160,10 @@ A person can maintain their context once in ORBIT, connect it to different compa
 The applications may change. The user's context remains theirs.
 
 The experimental [PAM compatibility adapter](PAM_COMPATIBILITY.md) is one research example of this approach. It tests translation from ORBIT Portable Context V1 to an external format while keeping ORBIT's format canonical. It is not a production connector or a decision to adopt PAM as ORBIT's core architecture.
+
+
+## The offline and online promise
+
+Offline use should cover the core local-memory tasks: unlock an available vault, read and search memories, browse provenance, create and edit manual memories, and export or restore supported vault data. Hosted AI extraction, encrypted cloud backup and third-party integrations are online extensions. Any deferred remote operation must be visible to the user and must not silently upload the vault when connectivity returns.
+
+Multi-device synchronisation is harder than copying a file. ORBIT must detect stale revisions, preserve deletion tombstones and provenance, and prevent old backups from resurrecting deleted or rejected memories. The first USB prototype should use one active writer at a time and explicit, verified vault transfers. Automatic multi-writer sync comes later, after conflict and recovery rules are tested.
