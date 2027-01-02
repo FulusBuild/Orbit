@@ -1,0 +1,133 @@
+import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
+import { Pool } from "pg";
+import test from "node:test";
+import { LocalPostgresDeletionLedger } from "./local-postgres-deletion-ledger.js";
+
+const connectionString = process.env.ORBIT_TEST_LEDGER_DATABASE_URL;
+const userA = "10000000-0000-4000-8000-000000000001";
+const userB = "10000000-0000-4000-8000-000000000002";
+const integrityKey = Buffer.from(
+  "test-only-owner-local-deletion-ledger-key-at-least-32-bytes",
+  "utf8",
+);
+
+test("owner-local PostgreSQL ledger serializes, verifies, survives restart and rolls back interrupted appends", {
+  skip: !connectionString,
+}, async () => {
+  const admin = new Pool({ connectionString });
+  const schema = "orbit_ledger_test_" + randomUUID().replaceAll("-", "");
+  const quotedSchema = '"' + schema + '"';
+  let ledger: LocalPostgresDeletionLedger | undefined;
+
+  try {
+    await admin.query(`CREATE SCHEMA ${quotedSchema}`);
+    await admin.query(`
+      CREATE TABLE ${quotedSchema}.ledger_head (
+        singleton boolean PRIMARY KEY DEFAULT true CHECK (singleton),
+        schema_version smallint NOT NULL DEFAULT 1 CHECK (schema_version = 1),
+        committed_sequence bigint NOT NULL DEFAULT 0 CHECK (committed_sequence >= 0),
+        last_digest text NOT NULL DEFAULT repeat('0', 64)
+      );
+      INSERT INTO ${quotedSchema}.ledger_head (singleton) VALUES (true);
+      CREATE TABLE ${quotedSchema}.ledger_events (
+        sequence bigint PRIMARY KEY CHECK (sequence > 0),
+        event_id uuid NOT NULL UNIQUE,
+        user_id uuid NOT NULL UNIQUE,
+        event_type text NOT NULL CHECK (event_type = 'account_deletion_intent'),
+        created_at text NOT NULL,
+        previous_digest text NOT NULL,
+        digest text NOT NULL UNIQUE,
+        signature text NOT NULL
+      );
+    `);
+
+    const options = {
+      connectionString,
+      integrityKey,
+      schema,
+      nowProvider: () => new Date("2027-01-02T12:00:00.000Z"),
+    };
+    ledger = new LocalPostgresDeletionLedger(options);
+
+    const first = await ledger.appendDeletionIntent(userA);
+    const retry = await ledger.appendDeletionIntent(userA);
+    assert.equal(retry.eventId, first.eventId);
+    assert.equal(retry.sequence, first.sequence);
+    assert.equal(retry.digest, first.digest);
+
+    const second = await ledger.appendDeletionIntent(userB);
+    assert.equal(second.sequence, 2);
+    assert.equal(second.previousDigest, first.digest);
+
+    const concurrentUser = randomUUID();
+    const concurrent = await Promise.all([
+      ledger.appendDeletionIntent(concurrentUser),
+      ledger.appendDeletionIntent(concurrentUser),
+      ...Array.from({ length: 10 }, () => ledger.appendDeletionIntent(randomUUID())),
+    ]);
+    assert.equal(concurrent[0].eventId, concurrent[1].eventId);
+    assert.equal(concurrent[0].sequence, concurrent[1].sequence);
+
+    let events = await ledger.listDeletionIntents();
+    assert.equal(events.length, 13);
+    assert.deepEqual(events.map((event) => event.sequence), Array.from({ length: 13 }, (_, index) => index + 1));
+    for (let index = 1; index < events.length; index += 1) {
+      assert.equal(events[index].previousDigest, events[index - 1].digest);
+    }
+
+    const suffix = await ledger.listDeletionIntents(second.sequence, second.digest);
+    assert.deepEqual(suffix.map((event) => event.eventId), events.slice(2).map((event) => event.eventId));
+    await assert.rejects(ledger.listDeletionIntents(2, "f".repeat(64)));
+
+    // Model a process interruption after the event INSERT but before the
+    // head advances. The enclosing PostgreSQL transaction must roll back both.
+    const triggerFunction = `${quotedSchema}.reject_head_update`;
+    await admin.query(`
+      CREATE FUNCTION ${triggerFunction}() RETURNS trigger
+      LANGUAGE plpgsql AS $$
+      BEGIN
+        RAISE EXCEPTION 'simulated interruption before ledger head commit';
+      END;
+      $$;
+      CREATE TRIGGER reject_ledger_head_update
+      BEFORE UPDATE ON ${quotedSchema}.ledger_head
+      FOR EACH ROW EXECUTE FUNCTION ${triggerFunction}();
+    `);
+    const interruptedUser = randomUUID();
+    await assert.rejects(ledger.appendDeletionIntent(interruptedUser));
+    const afterRollback = await ledger.listDeletionIntents();
+    assert.equal(afterRollback.length, events.length);
+    await admin.query(`
+      DROP TRIGGER reject_ledger_head_update ON ${quotedSchema}.ledger_head;
+      DROP FUNCTION ${triggerFunction}();
+    `);
+    const recovered = await ledger.appendDeletionIntent(interruptedUser);
+    assert.equal(recovered.sequence, 14);
+
+    await ledger.close();
+    ledger = new LocalPostgresDeletionLedger(options);
+    const afterRestart = await ledger.listDeletionIntents();
+    assert.equal(afterRestart.length, 14);
+    const restartRetry = await ledger.appendDeletionIntent(userA);
+    assert.equal(restartRetry.digest, first.digest);
+    await assert.rejects(
+      new LocalPostgresDeletionLedger({
+        ...options,
+        integrityKey: Buffer.from("wrong-owner-local-ledger-integrity-key-with-32-bytes", "utf8"),
+      }).listDeletionIntents(),
+    );
+
+    // An administrator-level modification must be detected by signature and
+    // chain verification. Runtime credentials receive no UPDATE/DELETE grant.
+    await admin.query(
+      `UPDATE ${quotedSchema}.ledger_events SET user_id = $1::uuid WHERE sequence = 1`,
+      ["10000000-0000-4000-8000-000000000099"],
+    );
+    await assert.rejects(ledger.listDeletionIntents());
+  } finally {
+    await ledger?.close().catch(() => undefined);
+    await admin.query(`DROP SCHEMA IF EXISTS ${quotedSchema} CASCADE`).catch(() => undefined);
+    await admin.end();
+  }
+});
