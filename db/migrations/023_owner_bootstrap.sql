@@ -11,6 +11,8 @@ CREATE TABLE authn.orbit_owner_bootstrap (
   issued_at timestamptz,
   claimed_at timestamptz,
   owner_user_id uuid,
+  account_created_at timestamptz,
+  account_deleted_at timestamptz,
   CONSTRAINT orbit_owner_bootstrap_hash_length
     CHECK (token_hash IS NULL OR octet_length(token_hash) = 32),
   CONSTRAINT orbit_owner_bootstrap_state
@@ -20,6 +22,8 @@ CREATE TABLE authn.orbit_owner_bootstrap (
         AND issued_at IS NOT NULL
         AND claimed_at IS NULL
         AND owner_user_id IS NULL
+        AND account_created_at IS NULL
+        AND account_deleted_at IS NULL
       )
       OR
       (
