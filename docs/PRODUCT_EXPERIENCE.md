@@ -8,6 +8,17 @@ ORBIT helps people keep important information from their digital lives in one pl
 
 The product should organise people's digital lives without requiring them to become organisers. Long term, ORBIT should feel like a personal memory device and system that a person owns and connects, not merely a website that stores information.
 
+## Owner-operated experience (future direction)
+
+On first launch, users should be able to choose a clear operating mode without being forced into a company account:
+
+- **Personal ORBIT:** install and use a local vault on this device. Explain that local memory tasks work offline once the vault is available and unlocked.
+- **Self-hosted ORBIT:** connect to an ORBIT server the user has installed and controls. Explain what that server stores and who administers it.
+
+The same memories and vault must remain portable between the two modes. Do not make users understand databases, containers, DNS or cryptographic terminology to complete ordinary setup; advanced deployment instructions belong in a separate administrator guide. A managed ORBIT service may be offered later as an optional path, clearly distinguished from owner-operated use.
+
+The finished experiences are not implemented in current V1. Current V1 is server-backed and requires its existing web/API/database deployment model.
+
 ## Design principles
 
 1. **One clear next step:** each screen should make the primary action obvious.
