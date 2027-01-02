@@ -70,6 +70,24 @@ test("owner-local PostgreSQL ledger serializes, verifies, survives restart and r
     assert.equal(concurrent[0].eventId, concurrent[1].eventId);
     assert.equal(concurrent[0].sequence, concurrent[1].sequence);
 
+    const rawEvents = await admin.query<{
+      sequence: string;
+      event_id: string;
+      user_id: string;
+      previous_digest: string;
+      digest: string;
+    }>(
+      `SELECT sequence::text, event_id::text, user_id::text, previous_digest, digest
+       FROM ${quotedSchema}.ledger_events ORDER BY sequence`,
+    );
+    assert.equal(rawEvents.rows.length, 13, JSON.stringify(rawEvents.rows));
+    assert.equal(new Set(rawEvents.rows.map((event) => event.user_id)).size, 13, JSON.stringify(rawEvents.rows));
+    assert.equal(new Set(rawEvents.rows.map((event) => event.event_id)).size, 13, JSON.stringify(rawEvents.rows));
+    for (let index = 1; index < rawEvents.rows.length; index += 1) {
+      assert.equal(Number(rawEvents.rows[index].sequence), index + 1, JSON.stringify(rawEvents.rows));
+      assert.equal(rawEvents.rows[index].previous_digest, rawEvents.rows[index - 1].digest, JSON.stringify(rawEvents.rows));
+    }
+
     let events = await ledger.listDeletionIntents();
     assert.equal(events.length, 13);
     assert.deepEqual(events.map((event) => event.sequence), Array.from({ length: 13 }, (_, index) => index + 1));
