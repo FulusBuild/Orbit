@@ -51,7 +51,7 @@ type MemoryConflict = {
   memory_b_status: MemoryStatus;
 };
 
-const API_URL = process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:4000";
+const API_URL = process.env.NEXT_PUBLIC_API_URL ?? "";
 const CATEGORIES = MEMORY_CATEGORIES;
 
 function importStatusLabel(status: ImportStatus): string {

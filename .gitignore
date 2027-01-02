@@ -10,3 +10,6 @@ __pycache__/
 *.pyc
 
 .orbit-storage/
+
+# Compiled workspace output
+**/dist/
