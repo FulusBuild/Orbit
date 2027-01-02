@@ -55,6 +55,20 @@ export const auth = betterAuth({
                   return false;
                 }
               },
+              after: async (user: { id: string }) => {
+                const recorded = await authPool.query(
+                  "UPDATE authn.orbit_owner_bootstrap " +
+                  "SET account_created_at = COALESCE(account_created_at, now()) " +
+                  "WHERE singleton = true AND owner_user_id = $1::uuid " +
+                  "AND claimed_at IS NOT NULL AND account_created_at IS NULL " +
+                  "AND account_deleted_at IS NULL",
+                  [user.id],
+                );
+                if (recorded.rowCount !== 1) {
+                  process.stderr.write("ORBIT owner bootstrap account state could not be finalized.\\n");
+                  throw new Error("OWNER_BOOTSTRAP_ACCOUNT_STATE_UNAVAILABLE");
+                }
+              },
             },
           },
         },
@@ -64,6 +78,22 @@ export const auth = betterAuth({
     deleteUser: {
       enabled: true,
       beforeDelete: async (user) => {
+        if (env.ORBIT_DEPLOYMENT_MODE === "owner") {
+          // Preserve a permanent closure marker even if the owner account is
+          // later deleted. A lost/consumed token must never become recoverable
+          // after an account has existed.
+          const closed = await authPool.query(
+            "UPDATE authn.orbit_owner_bootstrap " +
+            "SET account_deleted_at = COALESCE(account_deleted_at, now()) " +
+            "WHERE singleton = true AND owner_user_id = $1::uuid AND claimed_at IS NOT NULL " +
+            "AND account_deleted_at IS NULL",
+            [user.id],
+          );
+          if (closed.rowCount !== 1) {
+            throw new Error("OWNER_BOOTSTRAP_DELETE_STATE_UNAVAILABLE");
+          }
+        }
+
         // Commit deletion intent before any user data is removed.
         // If the ledger is unavailable in production, fail closed.
         const intent = deletionLedger
