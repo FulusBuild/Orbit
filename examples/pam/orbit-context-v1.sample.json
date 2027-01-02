@@ -1,0 +1,95 @@
+{
+  "format": "application/vnd.orbit.context+json",
+  "schemaVersion": 1,
+  "product": "ORBIT",
+  "generatedAt": "2027-01-02T05:00:00.000Z",
+  "memories": [
+    {
+      "id": "11111111-1111-4111-8111-111111111111",
+      "content": "I prefer clear project plans.",
+      "category": "Preferences",
+      "origin": "stated",
+      "reviewStatus": "confirmed",
+      "confidence": 0.91,
+      "createdAt": "2026-12-29T10:00:00.000Z",
+      "updatedAt": "2026-12-30T11:00:00.000Z",
+      "lastVerifiedAt": "2026-12-30T11:00:00.000Z",
+      "userEditedAt": null,
+      "sources": [
+        {
+          "id": "66666666-6666-4666-8666-666666666666",
+          "title": "Planning notes",
+          "passageId": "77777777-7777-4777-8777-777777777777",
+          "locator": {
+            "kind": "character_range",
+            "start": 4,
+            "end": 37
+          }
+        }
+      ]
+    },
+    {
+      "id": "22222222-2222-4222-8222-222222222222",
+      "content": "Finish the first ORBIT portability prototype.",
+      "category": "Goals",
+      "origin": "inferred",
+      "reviewStatus": "confirmed",
+      "confidence": 0.83,
+      "createdAt": "2026-12-28T09:00:00.000Z",
+      "updatedAt": "2026-12-31T09:00:00.000Z",
+      "lastVerifiedAt": "2026-12-31T09:00:00.000Z",
+      "userEditedAt": "2026-12-29T09:00:00.000Z",
+      "sources": []
+    },
+    {
+      "id": "33333333-3333-4333-8333-333333333333",
+      "content": "I maintain my own project notes.",
+      "category": "Knowledge",
+      "origin": "user_written",
+      "reviewStatus": "confirmed",
+      "confidence": null,
+      "createdAt": "2026-12-27T08:00:00.000Z",
+      "updatedAt": "2026-12-27T08:00:00.000Z",
+      "lastVerifiedAt": "2026-12-27T08:00:00.000Z",
+      "userEditedAt": null,
+      "sources": []
+    },
+    {
+      "id": "44444444-4444-4444-8444-444444444444",
+      "content": "A draft suggestion that has not been reviewed.",
+      "category": "Projects",
+      "origin": "inferred",
+      "reviewStatus": "candidate",
+      "confidence": 0.75,
+      "createdAt": "2026-12-26T08:00:00.000Z",
+      "updatedAt": "2026-12-26T08:00:00.000Z",
+      "lastVerifiedAt": null,
+      "userEditedAt": null,
+      "sources": []
+    },
+    {
+      "id": "55555555-5555-4555-8555-555555555555",
+      "content": "A suggestion the owner rejected.",
+      "category": "Personal",
+      "origin": "stated",
+      "reviewStatus": "rejected",
+      "confidence": 0.4,
+      "createdAt": "2026-12-25T08:00:00.000Z",
+      "updatedAt": "2026-12-25T08:00:00.000Z",
+      "lastVerifiedAt": null,
+      "userEditedAt": null,
+      "sources": []
+    }
+  ],
+  "relationships": [
+    {
+      "memoryIds": [
+        "11111111-1111-4111-8111-111111111111",
+        "22222222-2222-4222-8222-222222222222"
+      ],
+      "kind": "conflict",
+      "status": "open",
+      "resolvedAt": null
+    }
+  ]
+}
