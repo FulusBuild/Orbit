@@ -1,5 +1,5 @@
 import { createHash, createHmac, timingSafeEqual } from "node:crypto";
-import { Pool } from "pg";
+import { Pool, type PoolClient } from "pg";
 import { StorageError } from "./contract.js";
 import type { DeletionIntent } from "./deletion-ledger.js";
 
@@ -185,7 +185,12 @@ export class LocalPostgresDeletionLedger {
   async appendDeletionIntent(userId: string): Promise<DeletionIntent> {
     assertUuid(userId);
     const eventId = deterministicEventId(userId, this.namespace);
-    const client = await this.pool.connect();
+    let client: PoolClient;
+    try {
+      client = await this.pool.connect();
+    } catch {
+      throw new StorageError("io_error");
+    }
     let transactionOpen = false;
 
     try {
@@ -299,7 +304,12 @@ export class LocalPostgresDeletionLedger {
       (afterSequence === 0 && previousDigest !== ZERO_DIGEST)
     ) throw new StorageError("io_error");
 
-    const client = await this.pool.connect();
+    let client: PoolClient;
+    try {
+      client = await this.pool.connect();
+    } catch {
+      throw new StorageError("io_error");
+    }
     let transactionOpen = false;
     try {
       await client.query("BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY");
