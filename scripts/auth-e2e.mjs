@@ -3222,7 +3222,7 @@ try {
 
   const deletionStorageKey = `${deletionUserId}/${randomUUID()}.txt`;
   const deletionStoragePath = join(storageRoot, ...deletionStorageKey.split("/"));
-  await mkdir(join(storageRoot, deletionUserId), { recursive: true });
+  await mkdir(join(storageRoot, deletionUserId), { recursive: true, mode: 0o700 });
   await writeFile(deletionStoragePath, "Private file that must be purged during account deletion.");
 
   // Many small purge keys keep the successful retry active long enough for two
@@ -3456,7 +3456,7 @@ try {
   // grace window without enumerating every permanent owner marker.
   await stopChild(worker);
   worker = null;
-  await mkdir(join(storageRoot, deletionUserId), { recursive: true });
+  await mkdir(join(storageRoot, deletionUserId), { recursive: true, mode: 0o700 });
   await writeFile(deletionStoragePath, "Late object written after the first account purge.");
   runPsql(
     `UPDATE orbit.account_deletion_jobs
