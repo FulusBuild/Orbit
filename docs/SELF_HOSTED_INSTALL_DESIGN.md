@@ -62,7 +62,7 @@ The initial installation must not need an ORBIT account, company API, central ca
 
 ### 5.1 Owner-local private-file storage
 
-The current filesystem adapter remains a development/test adapter and is not production-approved. A first durability improvement is now implemented on the research branch: staged file contents are flushed before atomic no-replace publication; the containing directory is flushed before a successful write is returned; deletion and permanent write-fence changes also flush their directory metadata. The adapter continues to use opaque owner-scoped keys, restrictive directory/file modes and a post-publish deletion-fence check.
+The current filesystem adapter remains a development/test adapter and is not production-approved. Research-branch changes now flush staged file contents before atomic no-replace publication; flush directory metadata after successful writes, deletions and permanent write-fence creation; and reject symlinked or group/other-accessible storage roots, owner directories and file objects. The adapter continues to use opaque owner-scoped keys and a post-publish deletion-fence check. Tests now cover private permissions, symlink rejection and concurrent identical/conflicting writes to one object key. The latest branch CI run must pass these new regression tests before they are described as verified.
 
 This is an implementation change, not a durability certification. Before enabling it for an owner-operated production profile, test and document:
 
