@@ -233,9 +233,10 @@ test("maps duplicate relationships to reciprocal related_to edges and preserves 
 
   const preference = pam.memories.find((memory) => memory.id === ids.preference)!;
   const orbit = preference.metadata.orbit as {
-    relationships: Array<{ kind: string; status: string; resolvedAt: string | null }>;
+    relationships: Array<{ memoryIds: string[]; kind: string; status: string; resolvedAt: string | null }>;
   };
   assert.deepEqual(orbit.relationships[0], {
+    memoryIds: [ids.preference, ids.goal].sort(),
     kind: "duplicate",
     status: "resolved",
     resolvedAt,
@@ -272,7 +273,7 @@ test("PAM content hash follows the v1 normalisation pipeline and reference diges
     "sha256:27c965a4110f97162bc6c0d4a35857c3165747e656b88b14d45469a148390a75",
   );
   assert.equal(pamContentHash("  HÉLLO   WORLD  "), pamContentHash("héllo world"));
-  assert.equal(pamContentHash("A\\t\\n B \\r\\n C"), pamContentHash("a b c"));
+  assert.equal(pamContentHash("A\t\n B \r\n C"), pamContentHash("a b c"));
 });
 
 test("requires an explicit opaque owner ID and validates export metadata", () => {
