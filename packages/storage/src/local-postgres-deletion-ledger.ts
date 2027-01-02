@@ -308,8 +308,15 @@ export class LocalPostgresDeletionLedger {
    */
   async settlePendingAppend(): Promise<void> {
     try {
-      await this.pool.query(`SELECT committed_sequence FROM ${this.headTable} WHERE singleton = true`);
-    } catch {
+      const result = await this.pool.query<LedgerHeadRow>(
+        `SELECT schema_version, committed_sequence::text, last_digest
+         FROM ${this.headTable}
+         WHERE singleton = true`,
+      );
+      if (result.rowCount !== 1) throw new StorageError("io_error");
+      validateHead(result.rows[0]);
+    } catch (error) {
+      if (error instanceof StorageError) throw error;
       throw new StorageError("io_error");
     }
   }
