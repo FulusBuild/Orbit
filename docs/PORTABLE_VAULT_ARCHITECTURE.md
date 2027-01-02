@@ -219,3 +219,28 @@ ORBIT's progress should be judged by user outcomes:
 7. Users understand where their memory is stored, what is encrypted, what requires internet and what has been shared.
 
 The physical ORBIT Drive is a tangible access and portability option. It is not the only reason ORBIT should be valuable.
+
+## 13. Owner-operated product modes
+
+The approved product focus is **Personal ORBIT** and **Self-hosted ORBIT**. The optional physical drive described above is an accessory to these modes, not a third operating mode.
+
+### Personal ORBIT
+
+A local application runs on the owner's device and uses an app-private or user-selected local vault. Local memory operations must not depend on an ORBIT company server, central account service or internet connection. The owner can optionally move or back up the same vault using removable storage or another owner-selected destination.
+
+### Self-hosted ORBIT
+
+An owner-operated server runs on infrastructure chosen by the user. The owner controls the deployment, storage, credentials, access policy, updates, backups and network exposure. It should be possible to use the service on a local network without registering with or calling an ORBIT-operated central service. Remote access is optional and must be secured and documented.
+
+### Shared foundation and constraints
+
+- Both modes use the same ORBIT Core, canonical memory semantics and ORBIT Vault format.
+- Migration between modes is owner-controlled and must preserve stable IDs, provenance, review state, revisions, relationships and deletion state.
+- A future company-hosted service may be an optional managed deployment, not a required control plane or the canonical home of user memory.
+- No mandatory company account callback, telemetry, licence check or remote kill switch may disable local memory access.
+- Hosted AI and remote AI applications remain external services. The user must be told what context is sent and to whom.
+- Self-hosting has real operational requirements and may have costs; publish supported deployment requirements, security updates, backup/restore procedures and limitations.
+
+### Implementation boundary
+
+The current V1 is a server-backed web/API/worker application. Its existing deployment and local development facilities do not prove that a standalone Personal ORBIT application or novice-friendly self-hosted release is complete. Preserve V1, prove the local vault separately, and evolve the server deployment with clean-install, update, security and restore tests. The owner-operated roadmap is tracked in [TASKS.md](TASKS.md) and the product contract in [OWNER_OPERATED_PRODUCT_MODEL.md](OWNER_OPERATED_PRODUCT_MODEL.md).
