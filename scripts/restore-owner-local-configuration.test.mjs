@@ -29,7 +29,7 @@ const baseEnv = {
   ORBIT_RESTORE_EXPECTED_QUEUE_CLUSTER_NAME: "orbit-staging-owner",
   ORBIT_RESTORE_EXPECTED_LEDGER_DATABASE: "orbit_ledger_staging",
   ORBIT_RESTORE_EXPECTED_LEDGER_ROLE: "orbit_restore_ledger",
-  ORBIT_RESTORE_EXPECTED_LEDGER_CLUSTER_NAME: "orbit-staging-ledger",
+  ORBIT_RESTORE_EXPECTED_LEDGER_CLUSTER_NAME: "orbit-staging-owner",
   ORBIT_RESTORE_MANIFEST_PATH: "/srv/orbit-restore/manifest.json",
   ORBIT_RESTORE_BACKUP_ID: "owner-backup-2027-01-02",
   ORBIT_DELETION_LEDGER_HMAC_KEY: Buffer.alloc(32, 7).toString("base64"),
