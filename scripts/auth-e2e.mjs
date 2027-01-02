@@ -3223,7 +3223,7 @@ try {
   const deletionStorageKey = `${deletionUserId}/${randomUUID()}.txt`;
   const deletionStoragePath = join(storageRoot, ...deletionStorageKey.split("/"));
   await mkdir(join(storageRoot, deletionUserId), { recursive: true, mode: 0o700 });
-  await writeFile(deletionStoragePath, "Private file that must be purged during account deletion.");
+  await writeFile(deletionStoragePath, "Private file that must be purged during account deletion.", { mode: 0o600 });
 
   // Many small purge keys keep the successful retry active long enough for two
   // independent workers to receive duplicate messages for the same deletion.
@@ -3233,7 +3233,7 @@ try {
   );
   await Promise.all(deletionRetryFixtureKeys.map(async (key) => {
     const filePath = join(storageRoot, ...key.split("/"));
-    await writeFile(filePath, "Account-deletion retry concurrency fixture.");
+    await writeFile(filePath, "Account-deletion retry concurrency fixture.", { mode: 0o600 });
   }));
   const deletionPurgeValues = [
     [deletionStorageKey, "account_deleted"],
@@ -3282,7 +3282,7 @@ try {
   await rm(deletionStoragePath, { force: true });
   await mkdir(deletionStoragePath, { recursive: true, mode: 0o700 });
   const deletionFailureSentinel = join(deletionStoragePath, "keep-until-retry.txt");
-  await writeFile(deletionFailureSentinel, "Retain until the purge failure is repaired.");
+  await writeFile(deletionFailureSentinel, "Retain until the purge failure is repaired.", { mode: 0o600 });
 
   const accountDelete = await apiRequest("/api/auth/delete-user", {
     body: { password: oldPassword },
@@ -3457,7 +3457,7 @@ try {
   await stopChild(worker);
   worker = null;
   await mkdir(join(storageRoot, deletionUserId), { recursive: true, mode: 0o700 });
-  await writeFile(deletionStoragePath, "Late object written after the first account purge.");
+  await writeFile(deletionStoragePath, "Late object written after the first account purge.", { mode: 0o600 });
   runPsql(
     `UPDATE orbit.account_deletion_jobs
      SET storage_fence_verified_at = NULL,
