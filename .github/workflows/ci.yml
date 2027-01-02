@@ -314,6 +314,127 @@ jobs:
       - name: Build web application
         run: npm run build:web
 
+      - name: Build production application images
+        timeout-minutes: 20
+        run: |
+          docker build --target api -t orbit-api:ci .
+          docker build --target worker -t orbit-worker:ci .
+          docker build --target web --build-arg ORBIT_API_INTERNAL_URL=http://orbit-api-image-ci:4000 -t orbit-web:ci .
+
+      - name: Verify non-root images and private web-to-API routing
+        timeout-minutes: 8
+        run: |
+          set -eu
+          for image in orbit-api:ci orbit-worker:ci orbit-web:ci; do
+            image_user="$(docker image inspect --format '{{.Config.User}}' "$image")"
+            test "$image_user" = "node"
+          done
+
+          docker network create orbit-app-image-ci
+          cleanup() {
+            docker logs orbit-web-image-ci 2>/dev/null || true
+            docker logs orbit-api-image-ci 2>/dev/null || true
+            docker rm -f orbit-web-image-ci orbit-api-image-ci >/dev/null 2>&1 || true
+            docker network rm orbit-app-image-ci >/dev/null 2>&1 || true
+          }
+          trap cleanup EXIT
+
+          docker run -d --name orbit-api-image-ci --network orbit-app-image-ci \
+            --add-host host.docker.internal:host-gateway \
+            --env NODE_ENV=production \
+            --env API_HOST=0.0.0.0 \
+            --env API_PORT=4000 \
+            --env APP_DATABASE_URL=postgresql://orbit_api:api-test@host.docker.internal:5432/orbit \
+            --env AUTH_DATABASE_URL=postgresql://orbit_auth:auth-test@host.docker.internal:5432/orbit \
+            --env QUEUE_DATABASE_URL=postgresql://orbit_queue:queue-test@host.docker.internal:5432/orbit \
+            --env AUTH_SECRET=ci-test-secret-must-be-unique-and-at-least-thirty-two-characters \
+            --env AUTH_BASE_URL=http://localhost:3000 \
+            --env WEB_ORIGIN=http://localhost:3000 \
+            --env SMTP_HOST=127.0.0.1 \
+            --env SMTP_PORT=1025 \
+            --env SMTP_SECURE=false \
+            --env SMTP_USER=ci-test \
+            --env SMTP_PASSWORD=ci-test \
+            --env 'SMTP_FROM=ORBIT <no-reply@example.com>' \
+            --env AI_PROCESSING_ENABLED=false \
+            --env ORBIT_STORAGE_DRIVER=s3 \
+            --env ORBIT_S3_BUCKET=orbit-ci-private-data \
+            --env ORBIT_S3_REGION=us-east-1 \
+            --env ORBIT_S3_KMS_KEY_ID=alias/orbit-ci-data \
+            --env ORBIT_DELETION_LEDGER_BUCKET=orbit-ci-deletion-ledger \
+            --env ORBIT_DELETION_LEDGER_REGION=us-east-1 \
+            --env ORBIT_DELETION_LEDGER_KMS_KEY_ID=alias/orbit-ci-ledger \
+            --env ORBIT_DELETION_LEDGER_HMAC_KEY=MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY= \
+            --env AWS_ACCESS_KEY_ID=orbit-ci-access-key \
+            --env AWS_SECRET_ACCESS_KEY=orbit-ci-secret-key \
+            orbit-api:ci
+
+          api_ready=false
+          for attempt in $(seq 1 40); do
+            state="$(docker inspect --format '{{if .State.Health}}{{.State.Health.Status}}{{else}}none{{end}}' orbit-api-image-ci 2>/dev/null || true)"
+            if [ "$state" = "healthy" ]; then
+              api_ready=true
+              break
+            fi
+            if [ "$state" = "unhealthy" ]; then
+              docker logs orbit-api-image-ci
+              exit 1
+            fi
+            sleep 2
+          done
+          if [ "$api_ready" != "true" ]; then
+            docker logs orbit-api-image-ci
+            echo "API container did not become healthy."
+            exit 1
+          fi
+
+          docker run -d --name orbit-web-image-ci --network orbit-app-image-ci \
+            --publish 127.0.0.1:3000:3000 orbit-web:ci
+          web_ready=false
+          for attempt in $(seq 1 40); do
+            if curl --fail --silent http://127.0.0.1:3000/ >/dev/null; then
+              web_ready=true
+              break
+            fi
+            sleep 2
+          done
+          if [ "$web_ready" != "true" ]; then
+            docker logs orbit-web-image-ci
+            echo "Web container did not become healthy."
+            exit 1
+          fi
+
+          # This response comes from Fastify through Next's private rewrite.
+          curl --fail --silent http://127.0.0.1:3000/v1/public-config > /tmp/orbit-public-config.json
+          grep -F '"available":true' /tmp/orbit-public-config.json
+          grep -F '"enabled":false' /tmp/orbit-public-config.json
+
+          # Production workers must fail closed until the private parser is configured.
+          set +e
+          worker_output="$(docker run --rm --network orbit-app-image-ci --entrypoint node \
+            --env NODE_ENV=production \
+            --env WORKER_DATABASE_URL=postgresql://orbit_worker:worker-test@host.docker.internal:5432/orbit \
+            --env QUEUE_DATABASE_URL=postgresql://orbit_queue:queue-test@host.docker.internal:5432/orbit \
+            --env AI_PROCESSING_ENABLED=false \
+            --env ORBIT_STORAGE_DRIVER=s3 \
+            --env ORBIT_S3_BUCKET=orbit-ci-private-data \
+            --env ORBIT_S3_REGION=us-east-1 \
+            --env ORBIT_S3_KMS_KEY_ID=alias/orbit-ci-data \
+            --env ORBIT_DELETION_LEDGER_BUCKET=orbit-ci-deletion-ledger \
+            --env ORBIT_DELETION_LEDGER_REGION=us-east-1 \
+            --env ORBIT_DELETION_LEDGER_KMS_KEY_ID=alias/orbit-ci-ledger \
+            --env ORBIT_DELETION_LEDGER_HMAC_KEY=MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY= \
+            --env AWS_ACCESS_KEY_ID=orbit-ci-access-key \
+            --env AWS_SECRET_ACCESS_KEY=orbit-ci-secret-key \
+            orbit-worker:ci ./apps/worker/dist/worker.js 2>&1)"
+          worker_status=$?
+          set -e
+          if [ "$worker_status" -eq 0 ]; then
+            echo "Worker unexpectedly started without the required production parser configuration."
+            exit 1
+          fi
+          printf '%s\\n' "$worker_output" | grep -F "PARSER_SANDBOX_URL"
+
       - name: Remove parser sandbox CI resources
         if: always()
         run: |

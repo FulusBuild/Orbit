@@ -83,3 +83,8 @@ Do not use a production database for local setup or tests.
 8. [docs/TASKS.md](docs/TASKS.md): delivery status, verification and remaining work.
 9. [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md): local setup and commands.
 10. [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md): V1 architecture and long-term portable-context constraints.
+
+
+## Deployment preparation
+
+ORBIT includes non-root API, worker and web container targets. The web container proxies browser requests to the API over a private service network; the API is not intended to be publicly exposed. See [container deployment preparation](docs/CONTAINER_DEPLOYMENT.md). These images do not provision cloud resources or make ORBIT production-ready.
