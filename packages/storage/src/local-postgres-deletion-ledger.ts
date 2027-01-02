@@ -315,7 +315,7 @@ export class LocalPostgresDeletionLedger {
       await client.query("BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY");
       transactionOpen = true;
       const headResult = await client.query<LedgerHeadRow>(
-        `SELECT committed_sequence::text, last_digest
+        `SELECT schema_version, committed_sequence::text, last_digest
          FROM ${this.headTable}
          WHERE singleton = true`,
       );
