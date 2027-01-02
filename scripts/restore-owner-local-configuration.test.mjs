@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdir, mkdtemp, rm, symlink } from "node:fs/promises";
+import { chmod, mkdir, mkdtemp, rm, symlink } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import test from "node:test";
@@ -113,6 +113,10 @@ test("requires a private, non-symlink restore storage directory", async () => {
     await verifyOwnerRestoreStorageDirectory(directory);
     await symlink(directory, link, "dir");
     await assert.rejects(verifyOwnerRestoreStorageDirectory(link), {
+      message: "OWNER_RESTORE_STORAGE_DIRECTORY_UNSAFE",
+    });
+    await chmod(directory, 0o500);
+    await assert.rejects(verifyOwnerRestoreStorageDirectory(directory), {
       message: "OWNER_RESTORE_STORAGE_DIRECTORY_UNSAFE",
     });
   } finally {
