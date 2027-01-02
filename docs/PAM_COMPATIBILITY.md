@@ -18,6 +18,7 @@ PAM's specification is published under CC BY 4.0; its JSON Schema and reference 
 
 The shared TypeScript module `packages/context/src/pam-v1.ts` converts an ORBIT Portable Context V1 snapshot to a PAM v1.0 memory-store document.
 
+- It requires `snapshotScope: "all_confirmed"` before creating PAM's `export_type: "full"`. ORBIT V1 can represent user-selected subsets, while PAM defines a full export as the complete memory store. Callers must not use this adapter for ORBIT's `selected` export mode; the explicit scope declaration is a guard against labelling a partial selection as a complete store.
 - It accepts an opaque, separately supplied owner ID. Callers must not pass ORBIT's internal account ID, an email address, or an authentication identifier.
 - It exports confirmed memories only. Candidate and rejected memories are counted and skipped; they are never represented as active PAM memories.
 - It preserves ORBIT memory IDs.
@@ -31,12 +32,13 @@ The shared TypeScript module `packages/context/src/pam-v1.ts` converts an ORBIT 
 ## Known semantic gaps
 
 1. PAM has no direct equivalent of ORBIT's distinction between stated/inferred/user_written and candidate/confirmed/rejected. The adapter preserves these values as ORBIT-specific metadata. Only confirmed records are exported.
-2. PAM relationships require `created_at`; ORBIT's current relationship record has no creation timestamp. The prototype uses the export timestamp as the relation's observation/creation timestamp. The original ORBIT relationship status and `resolvedAt` remain intact in metadata. This timestamp is an approximation, not the historical creation time.
-3. ORBIT's confidence value has no decay history. The adapter maps it to PAM `confidence.initial` only and does not invent `current` or a decay model. `lastVerifiedAt` maps to `last_reinforced` and is also preserved exactly in ORBIT metadata.
-4. The ORBIT Portable Context V1 snapshot does not contain the account's internal user ID or a stable external owner identifier. A caller must supply an opaque, stable owner ID. A future production design must create and persist such an identifier without reusing the internal account ID.
-5. The prototype omits PAM's optional RFC 8785 integrity block and signature. It does not claim cryptographic integrity or authenticity. Add these only with a vetted RFC 8785 implementation and a separately designed key lifecycle.
-6. ORBIT source references are historical pointers. A recipient does not receive source documents or passage text and may not be able to resolve the references outside ORBIT.
-7. PAM custom types are syntactically supported but the ORBIT-prefixed custom values are not registered in PAM's public type registry. Other consumers may treat them as opaque categories.
+2. ORBIT's Portable Context V1 format can contain either all confirmed memories or a user-selected subset, but PAM's `export_type` has no selected-snapshot value. The adapter therefore accepts only an explicitly declared `all_confirmed` snapshot and rejects other scope values. It cannot independently prove that the caller supplied every confirmed memory; callers must derive this declaration from ORBIT's export selection, not from user input or guesswork.
+3. PAM relationships require `created_at`; ORBIT's current relationship record has no creation timestamp. The prototype uses the export timestamp as the relation's observation/creation timestamp. The original ORBIT relationship status and `resolvedAt` remain intact in metadata. This timestamp is an approximation, not the historical creation time.
+4. ORBIT's confidence value has no decay history. The adapter maps it to PAM `confidence.initial` only and does not invent `current` or a decay model. `lastVerifiedAt` maps to `last_reinforced` and is also preserved exactly in ORBIT metadata.
+5. The ORBIT Portable Context V1 snapshot does not contain the account's internal user ID or a stable external owner identifier. A caller must supply an opaque, stable owner ID. A future production design must create and persist such an identifier without reusing the internal account ID.
+6. The prototype omits PAM's optional RFC 8785 integrity block and signature. It does not claim cryptographic integrity or authenticity. Add these only with a vetted RFC 8785 implementation and a separately designed key lifecycle.
+7. ORBIT source references are historical pointers. A recipient does not receive source documents or passage text and may not be able to resolve the references outside ORBIT.
+8. PAM custom types are syntactically supported but the ORBIT-prefixed custom values are not registered in PAM's public type registry. Other consumers may treat them as opaque categories.
 
 ## Validation boundary
 
