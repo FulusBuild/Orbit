@@ -51,7 +51,6 @@ type MemoryConflict = {
   memory_b_status: MemoryStatus;
 };
 
-const API_URL = process.env.NEXT_PUBLIC_API_URL ?? "";
 const CATEGORIES = MEMORY_CATEGORIES;
 
 function importStatusLabel(status: ImportStatus): string {
@@ -138,7 +137,7 @@ export default function HomePage() {
   useEffect(() => {
     const loadPublicConfig = async () => {
       try {
-        const response = await fetch(API_URL + "/v1/public-config", { cache: "no-store" });
+        const response = await fetch("/v1/public-config", { cache: "no-store" });
         if (!response.ok) return;
         const config = await response.json() as { aiProcessing?: AiDisclosure };
         if (config.aiProcessing) setAiDisclosure(config.aiProcessing);
@@ -170,7 +169,7 @@ export default function HomePage() {
       try {
         const params = new URLSearchParams();
         if (debouncedQuery.trim()) params.set("q", debouncedQuery.trim());
-        const response = await fetch(`${API_URL}/v1/memories?${params.toString()}`, {
+        const response = await fetch(`/v1/memories?${params.toString()}`, {
           credentials: "include",
           cache: "no-store",
           signal: controller.signal,
@@ -193,7 +192,7 @@ export default function HomePage() {
     const controller = new AbortController();
     const load = async () => {
       try {
-        const response = await fetch(API_URL + "/v1/memory-conflicts", {
+        const response = await fetch("/v1/memory-conflicts", {
           credentials: "include",
           cache: "no-store",
           signal: controller.signal,
@@ -214,7 +213,7 @@ export default function HomePage() {
     const controller = new AbortController();
     const load = async () => {
       try {
-        const response = await fetch(API_URL + "/v1/imports", { credentials: "include", cache: "no-store", signal: controller.signal });
+        const response = await fetch("/v1/imports", { credentials: "include", cache: "no-store", signal: controller.signal });
         if (!response.ok) throw new Error("Unable to load import history.");
         const result = await response.json() as { imports: ImportRecord[] };
         setImports(result.imports);
@@ -233,7 +232,7 @@ export default function HomePage() {
 
     const poll = async () => {
       try {
-        const response = await fetch(API_URL + "/v1/imports/" + activeImportId, {
+        const response = await fetch("/v1/imports/" + activeImportId, {
           credentials: "include",
           cache: "no-store",
         });
@@ -278,7 +277,7 @@ export default function HomePage() {
     const controller = new AbortController();
     const load = async () => {
       try {
-        const response = await fetch(API_URL + "/v1/exports", {
+        const response = await fetch("/v1/exports", {
           credentials: "include",
           cache: "no-store",
           signal: controller.signal,
@@ -301,7 +300,7 @@ export default function HomePage() {
 
     const poll = async () => {
       try {
-        const response = await fetch(API_URL + "/v1/exports/" + activeExportId, {
+        const response = await fetch("/v1/exports/" + activeExportId, {
           credentials: "include",
           cache: "no-store",
         });
@@ -361,7 +360,7 @@ export default function HomePage() {
     setSaving(true);
     setNotice("");
     try {
-      const response = await fetch(`${API_URL}/v1/memories`, {
+      const response = await fetch(`/v1/memories`, {
         method: "POST",
         credentials: "include",
         headers: { "Content-Type": "application/json" },
@@ -391,7 +390,7 @@ export default function HomePage() {
     setActiveImportId(null);
 
     try {
-      const response = await fetch(API_URL + "/v1/imports/text", {
+      const response = await fetch("/v1/imports/text", {
         method: "POST",
         credentials: "include",
         headers: {
@@ -438,7 +437,7 @@ export default function HomePage() {
     try {
       const form = new FormData();
       form.append("file", selectedFile);
-      const response = await fetch(API_URL + "/v1/imports/file", {
+      const response = await fetch("/v1/imports/file", {
         method: "POST",
         credentials: "include",
         headers: { "Idempotency-Key": crypto.randomUUID(), "X-ORBIT-AI-Consent": "true" },
@@ -470,7 +469,7 @@ export default function HomePage() {
   async function updateMemory(id: string, changes: Partial<Pick<Memory, "content" | "status">>) {
     setNotice("");
     try {
-      const response = await fetch(`${API_URL}/v1/memories/${id}`, {
+      const response = await fetch(`/v1/memories/${id}`, {
         method: "PATCH",
         credentials: "include",
         headers: { "Content-Type": "application/json" },
@@ -495,7 +494,7 @@ export default function HomePage() {
   async function reviewCandidates(action: "confirm" | "reject") {
     if (selectedCandidateIds.length === 0) return;
     try {
-      const response = await fetch(API_URL + "/v1/memories/bulk", {
+      const response = await fetch("/v1/memories/bulk", {
         method: "POST",
         credentials: "include",
         headers: { "Content-Type": "application/json" },
@@ -520,7 +519,7 @@ export default function HomePage() {
   async function createMemoryConflict(kind: "conflict" | "duplicate") {
     if (selectedConflictIds.length !== 2) return;
     try {
-      const response = await fetch(API_URL + "/v1/memory-conflicts", {
+      const response = await fetch("/v1/memory-conflicts", {
         method: "POST",
         credentials: "include",
         headers: { "Content-Type": "application/json" },
@@ -541,7 +540,7 @@ export default function HomePage() {
 
   async function markConflictReviewed(conflict: MemoryConflict) {
     try {
-      const response = await fetch(API_URL + "/v1/memory-conflicts/resolve", {
+      const response = await fetch("/v1/memory-conflicts/resolve", {
         method: "POST",
         credentials: "include",
         headers: { "Content-Type": "application/json" },
@@ -559,7 +558,7 @@ export default function HomePage() {
   async function deleteImport(id: string) {
     if (!window.confirm("Delete this import and its source text? Memories supported only by this import will also be removed.")) return;
     try {
-      const response = await fetch(API_URL + "/v1/imports/" + id, { method: "DELETE", credentials: "include" });
+      const response = await fetch("/v1/imports/" + id, { method: "DELETE", credentials: "include" });
       const result = await response.json() as { error?: string; message?: string };
       if (!response.ok) throw new Error(result.error ?? "Unable to delete this import.");
       setNotice(result.message ?? "Import deleted.");
@@ -631,7 +630,7 @@ export default function HomePage() {
     const activeElement = document.activeElement;
     sourceReturnFocusRef.current = activeElement instanceof HTMLElement ? activeElement : null;
     try {
-      const response = await fetch(API_URL + "/v1/sources/" + source.sourceId + "/passages/" + source.passageId, {
+      const response = await fetch("/v1/sources/" + source.sourceId + "/passages/" + source.passageId, {
         credentials: "include", cache: "no-store",
       });
       const result = await response.json() as { source?: SourcePreview; error?: string };
@@ -662,7 +661,7 @@ export default function HomePage() {
   async function revokeAiProcessingConsent() {
     if (!window.confirm("Pause automatic organisation? Pending suggestions will be cancelled. Your saved memories will remain.")) return;
     try {
-      const response = await fetch(API_URL + "/v1/ai-processing-consent", {
+      const response = await fetch("/v1/ai-processing-consent", {
         method: "DELETE",
         credentials: "include",
       });
@@ -684,7 +683,7 @@ export default function HomePage() {
     setActiveExportId(null);
     setActiveExportStatus(null);
     try {
-      const response = await fetch(API_URL + "/v1/exports", {
+      const response = await fetch("/v1/exports", {
         method: "POST",
         credentials: "include",
         headers: {
@@ -713,7 +712,7 @@ export default function HomePage() {
 
   async function downloadExport(id: string, format: ExportFormat) {
     try {
-      const response = await fetch(API_URL + "/v1/exports/" + id + "/download", {
+      const response = await fetch("/v1/exports/" + id + "/download", {
         credentials: "include",
         cache: "no-store",
       });
@@ -738,7 +737,7 @@ export default function HomePage() {
   async function deleteExport(id: string) {
     if (!window.confirm("Delete this export file? This does not delete your memories.")) return;
     try {
-      const response = await fetch(API_URL + "/v1/exports/" + id, {
+      const response = await fetch("/v1/exports/" + id, {
         method: "DELETE",
         credentials: "include",
       });
@@ -763,7 +762,7 @@ export default function HomePage() {
     if (!window.confirm("Delete this memory? It will no longer appear in your saved information.")) return;
     setNotice("");
     try {
-      const response = await fetch(`${API_URL}/v1/memories/${id}`, {
+      const response = await fetch(`/v1/memories/${id}`, {
         method: "DELETE",
         credentials: "include",
       });
