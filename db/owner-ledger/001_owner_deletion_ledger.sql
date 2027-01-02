@@ -2,8 +2,20 @@
 -- not to the primary ORBIT application database.
 BEGIN;
 
-CREATE ROLE orbit_ledger_runtime
-  NOLOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE INHERIT NOBYPASSRLS;
+DO $$
+BEGIN
+  IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'orbit_ledger_reader') THEN
+    CREATE ROLE orbit_ledger_reader
+      NOLOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE INHERIT NOBYPASSRLS;
+  END IF;
+  IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'orbit_ledger_writer') THEN
+    CREATE ROLE orbit_ledger_writer
+      NOLOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE INHERIT NOBYPASSRLS;
+  END IF;
+END
+$$;
+
+GRANT orbit_ledger_reader TO orbit_ledger_writer;
 
 CREATE SCHEMA IF NOT EXISTS orbit_deletion_ledger;
 REVOKE ALL ON SCHEMA orbit_deletion_ledger FROM PUBLIC;
@@ -34,17 +46,65 @@ CREATE TABLE orbit_deletion_ledger.ledger_events (
   signature text NOT NULL CHECK (signature ~ '^[a-f0-9]{64}$')
 );
 
+-- Runtime clients cannot rewrite, truncate or delete committed event rows.
 REVOKE ALL ON orbit_deletion_ledger.ledger_head FROM PUBLIC;
 REVOKE ALL ON orbit_deletion_ledger.ledger_events FROM PUBLIC;
+GRANT USAGE ON SCHEMA orbit_deletion_ledger TO orbit_ledger_reader;
+GRANT SELECT ON orbit_deletion_ledger.ledger_head TO orbit_ledger_reader;
+GRANT SELECT ON orbit_deletion_ledger.ledger_events TO orbit_ledger_reader;
 
-GRANT USAGE ON SCHEMA orbit_deletion_ledger TO orbit_ledger_runtime;
-GRANT SELECT ON orbit_deletion_ledger.ledger_head TO orbit_ledger_runtime;
-GRANT UPDATE (committed_sequence, last_digest) ON orbit_deletion_ledger.ledger_head TO orbit_ledger_runtime;
-GRANT SELECT, INSERT ON orbit_deletion_ledger.ledger_events TO orbit_ledger_runtime;
+-- Only the API writer may append and advance the head. The worker receives
+-- reader membership only and can verify/replay events but cannot create them.
+GRANT UPDATE (committed_sequence, last_digest)
+  ON orbit_deletion_ledger.ledger_head TO orbit_ledger_writer;
+GRANT INSERT ON orbit_deletion_ledger.ledger_events TO orbit_ledger_writer;
+
+CREATE FUNCTION orbit_deletion_ledger.guard_ledger_head_advance()
+RETURNS trigger
+LANGUAGE plpgsql
+SET search_path = pg_catalog, orbit_deletion_ledger
+AS $$
+DECLARE
+  appended orbit_deletion_ledger.ledger_events%ROWTYPE;
+BEGIN
+  IF NEW.singleton IS DISTINCT FROM OLD.singleton
+     OR NEW.schema_version IS DISTINCT FROM OLD.schema_version
+     OR NEW.committed_sequence <> OLD.committed_sequence + 1 THEN
+    RAISE EXCEPTION 'invalid deletion ledger head transition';
+  END IF;
+
+  SELECT * INTO appended
+  FROM orbit_deletion_ledger.ledger_events
+  WHERE sequence = NEW.committed_sequence;
+
+  IF NOT FOUND
+     OR appended.previous_digest <> OLD.last_digest
+     OR appended.digest <> NEW.last_digest THEN
+    RAISE EXCEPTION 'deletion ledger head does not match appended event';
+  END IF;
+  RETURN NEW;
+END;
+$$;
+
+REVOKE ALL ON FUNCTION orbit_deletion_ledger.guard_ledger_head_advance() FROM PUBLIC;
+
+CREATE TRIGGER ledger_head_must_advance_one_verified_link
+BEFORE UPDATE ON orbit_deletion_ledger.ledger_head
+FOR EACH ROW
+EXECUTE FUNCTION orbit_deletion_ledger.guard_ledger_head_advance();
 
 COMMIT;
 
--- Create a dedicated LOGIN role for the API/worker and grant it
--- orbit_ledger_runtime. Do not reuse the ORBIT app, worker, queue or migration
--- credentials. Keep this database on its own persistent volume and outside
--- the primary app database backup/restore set.
+-- Create distinct LOGIN roles with protected, unique passwords:
+--
+--   orbit_ledger_api    IN ROLE orbit_ledger_writer
+--   orbit_ledger_worker IN ROLE orbit_ledger_reader
+--
+-- Use separate credentials in API and worker environment variables. Do not
+-- reuse ORBIT app, worker, queue or migration credentials. The API is the only
+-- runtime writer; the worker can only read/verify deletion events.
+--
+-- Keep this database on its own persistent database/backup unit, separate
+-- from the primary ORBIT app database. Protect ledger backup material and its
+-- HMAC key separately. This owner-local database does not provide S3
+-- Object-Lock/WORM protection against a host or database administrator.
