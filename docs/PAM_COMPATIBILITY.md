@@ -24,7 +24,7 @@ The shared TypeScript module \`packages/context/src/pam-v1.ts\` converts an ORBI
 - It computes PAM v1.0 SHA-256 content hashes using the specification's trim, lowercase, NFC and whitespace-collapse procedure. A content hash is a deduplication hint, not proof of semantic identity.
 - It maps Preferences, Goals, Projects and Relationships to PAM's preference, goal, project and relationship types.
 - It maps Personal, Knowledge and Decisions to PAM custom types (\`orbit_personal\`, \`orbit_knowledge\`, \`orbit_decision\`) because the ORBIT categories are broader or semantically different from the closest PAM built-in types. The original ORBIT category is also preserved in \`metadata.orbit.category\`.
-- It records ORBIT origin as PAM's closest extraction method: stated → explicit_user_input; inferred → llm_inference; user_written → manual.
+- It maps inferred → llm_inference and user_written → manual. It deliberately leaves PAM extraction_method unset for stated memories because ORBIT's "stated" means source-supported, not necessarily typed directly by the user.
 - It carries ORBIT origin, review status, verification/edit timestamps, and source references under \`metadata.orbit\`. Source content and credentials are not exported.
 - It maps duplicate relationships to reciprocal \`related_to\` edges and conflicts to reciprocal \`contradicts\` edges. The exact ORBIT kind, open/resolved status and resolution timestamp are preserved in each involved memory's \`metadata.orbit.relationships\`.
 
