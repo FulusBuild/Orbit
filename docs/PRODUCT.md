@@ -105,6 +105,7 @@ Users can search using ordinary words and phrases. Search results should show co
 - JSON uses the versioned, application-neutral [Portable Context Format V1](PORTABLE_CONTEXT_FORMAT.md) defined by [its JSON Schema](../schemas/portable-context-v1.schema.json).
 - The portable JSON contract preserves stable memory IDs, category, origin, review state, confidence, timestamps, source references and relationships between included memories. It does not expose raw source text or internal database fields.
 - Selected exports contain relationships only when both related memories are included.
+- ORBIT Portable Context Format V1 remains ORBIT's canonical JSON export contract. An experimental PAM v1 adapter exists on a separate research branch for compatibility evaluation only; it is not part of the V1 user experience, storage model or live integration architecture.
 - Export eligibility is enforced by the API and worker, not just the UI.
 - Export requests are idempotent.
 - Users can select what to include and can delete generated exports.
@@ -121,7 +122,7 @@ Users can search using ordinary words and phrases. Search results should show co
 
 ## Long-term capabilities (not V1 commitments)
 
-Portable Context Format V1 is implemented for user-triggered JSON snapshots. The longer-term direction may include portable-context import, a permissioned connection layer, application-specific context selection, access revocation, audit history and supported connectors or standards such as OAuth-based integrations or MCP where they fit. These must be separately designed and threat-modelled before implementation. Do not treat this list as approval to add them to V1.
+Portable Context Format V1 is implemented for user-triggered JSON snapshots. The longer-term direction may include portable-context import, a permissioned connection layer, application-specific context selection, access revocation, audit history and supported connectors or standards such as OAuth-based integrations or MCP where they fit. These must be separately designed and threat-modelled before implementation. Do not treat this list as approval to add them to V1. Compatibility experiments with external formats, including PAM v1, are adapters around ORBIT's own contract—not a transfer of canonical ownership or a commitment to support every external feature.
 
 ## V1 non-goals
 

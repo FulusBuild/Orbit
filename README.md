@@ -19,7 +19,7 @@ ORBIT is designed for everyday users. People should not need to understand promp
 
 ORBIT's long-term purpose is to act as a portable container for a person's digital context. A user should be able to connect ORBIT to a compatible AI or productivity application, grant access to the context relevant to a task, work with it, and revoke that access. Applications should not become the owners or exclusive stores of the person's context. The future integration model must be interoperable, permissioned, auditable and designed to disclose exactly what context is shared. See [the portable context vision](docs/PORTABLE_CONTEXT_VISION.md).
 
-This is a product direction, not a claim that application connectors, an API standard, OAuth or MCP are implemented today. V1 remains focused on creating, reviewing, managing, searching and exporting reliable context.
+This is a product direction, not a claim that application connectors, an API standard, OAuth or MCP are implemented today. V1 remains focused on creating, reviewing, managing, searching and exporting reliable context. The repository also contains an experimental PAM v1 compatibility adapter on the separate `research/pam-compatibility-prototype` branch (draft PR #11). It translates ORBIT's Portable Context V1 snapshots for interoperability evaluation; it does not replace ORBIT's format, add PAM as a runtime dependency, or enable live integrations.
 
 ## Product and AI direction
 
@@ -34,7 +34,7 @@ We are not building or training an ORBIT-owned mini model for the current produc
 - Authentication: Better Auth with a dedicated PostgreSQL schema and SMTP email delivery.
 - Data: PostgreSQL 17 with owner-scoped row-level security.
 - Background work: pg-boss and a separately runnable worker.
-- Files: private local storage adapter for development; production object-storage integration remains outstanding.
+- Files: private local storage adapter for development/self-hosting; an S3 adapter is implemented and CI-tested against S3-compatible services, but live AWS provisioning and conformance remain outstanding.
 - Search: PostgreSQL full-text search and `pg_trgm` duplicate suggestions.
 
 The app is a modular monolith, not a collection of microservices.
@@ -43,7 +43,7 @@ The app is a modular monolith, not a collection of microservices.
 
 ORBIT is actively under development. The production worker code requires a private, bearer-authenticated parser service and fails closed when it is not configured; the production service deployment, private network and secret provisioning have not yet been completed. Development and tests may use the local parser child. CI builds the dedicated non-root container and verifies its authentication, filesystem/network boundaries, effective cgroup v2 limits, CPU/PID/memory-pressure behavior, cancellation cleanup and recovery. The worker-through-sandbox success, timeout and unavailable-service paths, worker restart/recovery, in-flight source deletion and AI-consent cancellation have also been exercised in CI. The current branch includes memory curation/provenance fixes and the versioned Portable Context Format V1 JSON snapshot contract; it does not implement third-party connectors, OAuth, MCP, portable-context import or live synchronization. Production deployment of the private parser service, external deletion-ledger/backup-restore reconciliation, an approved backup-retention policy, production object storage, a configured hosted AI provider and novice first-use usability research remain open. ORBIT is not production-ready.
 
-The last completed full product-code verification before this documentation-only reconciliation is ORBIT CI #579 on 31 December 2026 at branch head `c076f0666acde60c27d94d5197817edb12fe12a0` ([run](https://github.com/FulusBuild/Orbit/actions/runs/52975082943)). Its single `verify` job passed all 38 reported steps on a fresh disposable PostgreSQL 17 database. Verification covered migrations and RLS, legacy migration upgrade behavior, grants and role/ownership/ACL inventory, pooled tenant isolation, Better Auth and pg-boss provisioning, shared database/context/AI/storage tests, API upload validation, authentication and memory/import/upload/source lifecycle E2E, parser sandbox image/runtime isolation, worker parser tests, and API/worker/web builds. The disposable CI environment does not validate a separately deployed environment, external deletion-ledger restore reconciliation, backup restoration, production object storage or a configured production AI provider. See [the task and verification record](docs/TASKS.md), [the portable format](docs/PORTABLE_CONTEXT_FORMAT.md), [the connector security model](docs/CONNECT_PERMISSION_MODEL.md), [the parser sandbox contract](docs/PARSER_SANDBOX.md) and [development setup](docs/DEVELOPMENT.md). Do not treat this branch as production-ready.
+The latest completed PAM adapter implementation verification is ORBIT CI #829 on 2 January 2027 at code commit `84b019c77560bd60d2b5672a6de362214b962fa1` ([run](https://github.com/FulusBuild/Orbit/actions/runs/53253958334)); all workflow jobs passed, including validation of the sample with the official PAM Python SDK 1.0.0. Subsequent commits on the research branch reconcile project documentation. They are not covered by CI #829 and require a completed branch-head CI result before the updated branch can be described as fully verified. The current integrated `main` head is `cc3aca78c523a419b886f2ade42920af2719d4d9`, and ORBIT CI #814 passed all workflow steps on that exact commit ([run](https://github.com/FulusBuild/Orbit/actions/runs/53244505761)), including database/RLS checks, S3-compatible storage and local restore rehearsals, parser sandbox checks, API lifecycle E2E, production image builds and non-root/private web-to-API routing. This verifies the current `main` code in disposable CI, not a production deployment. CI does not validate live AWS resources, production object storage, a deployed parser service, approved backup retention, or configured hosted AI operations. See [the task and verification record](docs/TASKS.md), [the portable format](docs/PORTABLE_CONTEXT_FORMAT.md), [the PAM compatibility experiment](docs/PAM_COMPATIBILITY.md), [the connector security model](docs/CONNECT_PERMISSION_MODEL.md), [the parser sandbox contract](docs/PARSER_SANDBOX.md) and [development setup](docs/DEVELOPMENT.md). ORBIT is not production-ready.
 
 ## Getting started
 
@@ -83,6 +83,7 @@ Do not use a production database for local setup or tests.
 8. [docs/TASKS.md](docs/TASKS.md): delivery status, verification and remaining work.
 9. [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md): local setup and commands.
 10. [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md): V1 architecture and long-term portable-context constraints.
+11. [docs/PAM_COMPATIBILITY.md](docs/PAM_COMPATIBILITY.md): experimental adapter scope and semantic limits.
 
 
 ## Deployment preparation

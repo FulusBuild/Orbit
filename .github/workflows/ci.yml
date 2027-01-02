@@ -170,6 +170,18 @@ jobs:
       - name: Test canonical context schema and portable serializer
         run: npm run test:context
 
+      - name: Set up Python for independent PAM validation
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Validate PAM sample with the official PAM SDK
+        run: |
+          python -m pip install --disable-pip-version-check "portable-ai-memory[cli]==1.0.0"
+          npm run build:context
+          node scripts/pam-convert-sample.mjs > /tmp/orbit-pam-memory-store.json
+          pam validate /tmp/orbit-pam-memory-store.json
+
       - name: Test hosted AI adapter and cost calculator
         run: npm run test:ai
 

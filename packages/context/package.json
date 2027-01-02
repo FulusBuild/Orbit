@@ -16,6 +16,10 @@
     "./portable-context": {
       "types": "./dist/portable-context.d.ts",
       "import": "./dist/portable-context.js"
+    },
+    "./pam-v1": {
+      "types": "./dist/pam-v1.d.ts",
+      "import": "./dist/pam-v1.js"
     }
   },
   "scripts": {
