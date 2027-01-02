@@ -194,13 +194,13 @@ jobs:
           ORBIT_TEST_LEDGER_DATABASE_URL: postgresql://postgres:postgres@localhost:5432/orbit_owner_ledger_test
         run: |
           psql "$ORBIT_TEST_LEDGER_DATABASE_URL" -v ON_ERROR_STOP=1 -f db/owner-ledger/001_owner_deletion_ledger.sql
-          psql "$ORBIT_TEST_LEDGER_DATABASE_URL" -v ON_ERROR_STOP=1 -c "CREATE ROLE orbit_ledger_runtime_test LOGIN PASSWORD 'ci-ledger-runtime-password' NOSUPERUSER NOCREATEDB NOCREATEROLE INHERIT NOBYPASSRLS"
-          psql "$ORBIT_TEST_LEDGER_DATABASE_URL" -v ON_ERROR_STOP=1 -c "GRANT orbit_ledger_runtime TO orbit_ledger_runtime_test"
+          psql "$ORBIT_TEST_LEDGER_DATABASE_URL" -v ON_ERROR_STOP=1 -c "CREATE ROLE orbit_ledger_api_test LOGIN PASSWORD 'ci-ledger-api-password' NOSUPERUSER NOCREATEDB NOCREATEROLE INHERIT NOBYPASSRLS"
+          psql "$ORBIT_TEST_LEDGER_DATABASE_URL" -v ON_ERROR_STOP=1 -c "GRANT orbit_ledger_writer TO orbit_ledger_api_test"
 
       - name: Test private storage adapter and owner-local ledger
         env:
           ORBIT_TEST_LEDGER_DATABASE_URL: postgresql://postgres:postgres@localhost:5432/orbit_owner_ledger_test
-          ORBIT_TEST_LEDGER_RUNTIME_URL: postgresql://orbit_ledger_runtime_test:ci-ledger-runtime-password@localhost:5432/orbit_owner_ledger_test
+          ORBIT_TEST_LEDGER_RUNTIME_URL: postgresql://orbit_ledger_api_test:ci-ledger-api-password@localhost:5432/orbit_owner_ledger_test
         run: npm run test:storage
 
       - name: Check S3 integration script syntax
