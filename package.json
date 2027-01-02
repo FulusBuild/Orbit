@@ -29,7 +29,8 @@
     "test:context": "npm run test --workspace @orbit/context",
     "test:storage:s3": "npm run build:storage && node scripts/s3-compatible-storage-integration.mjs",
     "test:restore:local": "npm run build:storage && node scripts/restore-postgres-s3-e2e.mjs",
-    "context:pam:sample": "npm run build:context && node scripts/pam-convert-sample.mjs"
+    "context:pam:sample": "npm run build:context && node scripts/pam-convert-sample.mjs",
+    "restore:reconcile:owner-local": "node scripts/restore-reconcile-owner-local.mjs"
   },
   "engines": {
     "node": ">=22.16.0",
