@@ -351,6 +351,11 @@ async function main() {
     const first = runOwnerLocalRestore(restoreEnv);
     assert.ok(first.error, "the injected queue purge failure must abort the first restore attempt");
     assert.match(first.error.message, /OWNER_LOCAL_RESTORE_CHILD_FAILED/u);
+    assert.match(
+      first.error.message,
+      /OWNER_LOCAL_RESTORE_INJECTED_QUEUE_PURGE_FAILURE/u,
+      "the restore must reach the queue purge after validating all restore identities; child output: " + first.error.message,
+    );
     const failedManifest = JSON.parse(await readFile(manifestPath, "utf8"));
     assert.equal(failedManifest.status, "failed");
     assert.equal(failedManifest.failureCount, 1);
