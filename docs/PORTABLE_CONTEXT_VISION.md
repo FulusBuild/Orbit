@@ -29,6 +29,12 @@ The physical drive is storage, not the brain. ORBIT software performs memory ret
 
 This is the approved product direction, not current functionality. The current V1 remains server-backed and server-readable. Encrypted local vaults, USB access, offline memory operations, encrypted backup/synchronisation and platform-specific applications need separate engineering and security validation. See [PORTABLE_VAULT_ARCHITECTURE.md](PORTABLE_VAULT_ARCHITECTURE.md).
 
+## Owner-operated use
+
+The two primary operating modes are Personal ORBIT and Self-hosted ORBIT. Personal ORBIT runs on the owner's device; Self-hosted ORBIT runs on infrastructure the owner controls. Both share one ORBIT Core, canonical memory model and vault format. Neither requires an ORBIT-operated central server for local memory use. A company-hosted service may be an optional convenience later, never the authority that owns or unlocks the user's canonical context. See [OWNER_OPERATED_PRODUCT_MODEL.md](OWNER_OPERATED_PRODUCT_MODEL.md) for the operating model and its implementation boundaries.
+
+This is a product direction, not current implementation status. Current V1 remains server-backed; a finished standalone local application, offline vault and polished self-hosted release are future work.
+
 ## What counts as personal context?
 
 Depending on what the user chooses to save, context may include:
