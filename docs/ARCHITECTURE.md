@@ -1,6 +1,6 @@
 # ORBIT V1 Architecture
 
-**Status:** Current V1 architecture baseline, reconciled 31 December 2026. This document records the intended architecture and trust boundaries; it is not a security certification or a claim that production infrastructure has been deployed. Implementation evidence and outstanding release gates are tracked in `TASKS.md`, `DATABASE_SECURITY_INVENTORY.md` and `PARSER_SANDBOX.md`. Product behavior is defined in `PRODUCT.md`; binding choices are in `DECISIONS.md`.
+**Status:** Current V1 architecture baseline, reconciled 2 January 2027. This document records the intended architecture and trust boundaries; it is not a security certification or a claim that production infrastructure has been deployed. Implementation evidence and outstanding release gates are tracked in `TASKS.md`, `DATABASE_SECURITY_INVENTORY.md` and `PARSER_SANDBOX.md`. Product behavior is defined in `PRODUCT.md`; binding choices are in `DECISIONS.md`.
 
 ## 1. System shape
 
