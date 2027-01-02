@@ -142,6 +142,32 @@ function validateHead(row: LedgerHeadRow): { sequence: number; digest: string } 
   return { sequence, digest: row.last_digest };
 }
 
+async function assertSequenceCoverage(
+  client: PoolClient,
+  head: { sequence: number; digest: string },
+  eventsTable: string,
+): Promise<void> {
+  const result = await client.query<{
+    event_count: string;
+    min_sequence: string;
+    max_sequence: string;
+  }>(
+    `SELECT COUNT(*)::text AS event_count,
+            COALESCE(MIN(sequence), 0)::text AS min_sequence,
+            COALESCE(MAX(sequence), 0)::text AS max_sequence
+     FROM ${eventsTable}`,
+  );
+  const row = result.rows[0];
+  const count = safeSequence(row.event_count);
+  const minimum = safeSequence(row.min_sequence);
+  const maximum = safeSequence(row.max_sequence);
+  if (
+    count !== head.sequence ||
+    minimum !== (head.sequence === 0 ? 0 : 1) ||
+    maximum !== head.sequence
+  ) throw new StorageError("io_error");
+}
+
 /**
  * Owner-local deletion ledger prototype.
  *
@@ -204,6 +230,7 @@ export class LocalPostgresDeletionLedger {
       );
       if (headResult.rowCount !== 1) throw new StorageError("io_error");
       const head = validateHead(headResult.rows[0]);
+      await assertSequenceCoverage(client, head, this.eventsTable);
 
       const existingResult = await client.query<LedgerEventRow>(
         `SELECT sequence::text, event_id::text, user_id::text, event_type,
@@ -321,6 +348,7 @@ export class LocalPostgresDeletionLedger {
       );
       if (headResult.rowCount !== 1) throw new StorageError("io_error");
       const head = validateHead(headResult.rows[0]);
+      await assertSequenceCoverage(client, head, this.eventsTable);
       if (afterSequence > head.sequence) throw new StorageError("io_error");
 
       const expectedRemaining = head.sequence - afterSequence;
