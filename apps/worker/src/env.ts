@@ -16,7 +16,7 @@ const schema = z.object({
   PARSER_SANDBOX_AUTH_TOKEN: z.string().min(32).optional(),
   PARSER_SANDBOX_TIMEOUT_MS: z.coerce.number().int().min(1_000).max(120_000).default(45_000),
   AI_MAX_IMPORT_CHARACTERS: z.coerce.number().int().min(1_000).max(200_000).default(50_000),
-  AI_PROCESSING_ENABLED: z.enum(["true", "false"]).default("true").transform((value) => value === "true"),
+  AI_PROCESSING_ENABLED: z.enum(["true", "false"]).default("false").transform((value) => value === "true"),
   AI_API_BASE_URL: z.string().url().optional(),
   AI_API_KEY: z.string().min(1).optional(),
   AI_MODEL: z.string().min(1).optional(),
