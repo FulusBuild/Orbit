@@ -77,6 +77,12 @@ Only send the context necessary for the approved task. Avoid putting sensitive c
 
 ORBIT must not become dependent on a single AI application or provider. Provider adapters and application connectors should remain replaceable.
 
+### 9. Canonical ownership and replaceable adapters
+
+ORBIT must own the meaning, lifecycle and canonical representation of its personal context. External standards are languages ORBIT may choose to speak—not authorities that define ORBIT's identity or control its internal memory model. Support them through explicit, replaceable adapters. An adapter must preserve ORBIT-specific trust and provenance semantics where possible and clearly document any information it cannot represent. If a standard changes, loses adoption or disappears, ORBIT Core and the user's canonical context must remain usable.
+
+This is the architectural meaning of the SD-card analogy: the user's context remains portable and under the user's control across applications and formats. Interoperability expands the places ORBIT can work; it does not relocate ownership of the context.
+
 ## Conceptual product boundaries
 
 These are logical responsibilities, not a requirement to split the current modular monolith into separate services.
@@ -133,3 +139,5 @@ No connected application should receive direct database access or be trusted wit
 A person can maintain their context once in ORBIT, connect it to different compatible applications when useful, control what each application can access, and leave an application without losing the canonical context they have built.
 
 The applications may change. The user's context remains theirs.
+
+The experimental [PAM compatibility adapter](PAM_COMPATIBILITY.md) is one research example of this approach. It tests translation from ORBIT Portable Context V1 to an external format while keeping ORBIT's format canonical. It is not a production connector or a decision to adopt PAM as ORBIT's core architecture.
