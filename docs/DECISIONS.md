@@ -65,3 +65,20 @@ These guardrails constrain future design but do not authorise implementation or 
 - Do not invent cryptography. Select maintained, audited primitives and complete a threat model, key-management and recovery design before claiming an encrypted vault.
 - Keep the existing modular-monolith architecture unless measured needs justify a different deployment shape.
 - See [PORTABLE_VAULT_ARCHITECTURE.md](PORTABLE_VAULT_ARCHITECTURE.md) for the proposal and staged acceptance gates.
+
+## Approved owner-operated product direction (2 January 2027)
+
+29. ORBIT's two primary operating modes are Personal ORBIT (runs on the owner's device) and Self-hosted ORBIT (runs on infrastructure the owner controls). They share one ORBIT Core, canonical memory model and vault format; they are not separate products or data-model forks.
+30. Neither Personal ORBIT nor Self-hosted ORBIT may require an ORBIT-operated central server for local memory access, installation, export or restore. A company-operated hosted service may exist later only as an optional convenience.
+31. Personal ORBIT's target local-memory experience must work offline once a supported vault is available and unlocked. Remote AI, cloud backup, remote access and hosted integrations are optional network capabilities with explicit disclosure and permission.
+32. Owners must control the location of their self-hosted data, access policy, backups, updates and network exposure. Self-hosting requirements and ongoing costs must be documented honestly; it is not represented as zero-cost or maintenance-free.
+33. The current V1 remains server-backed. These decisions establish product and architecture constraints for future work; they do not claim that standalone Personal ORBIT, offline operations or a polished self-hosted release is implemented.
+
+## Owner-operated engineering guardrails
+
+- Preserve the current server-backed V1 while proving the local vault separately.
+- Keep Core/domain semantics independent from deployment location and external service availability.
+- Do not introduce mandatory central account callbacks, telemetry, licensing checks or remote kill switches that can disable local memory access.
+- Require documented, tested owner-controlled migration between Personal ORBIT and Self-hosted ORBIT.
+- Treat any company-hosted deployment as optional and removable, not as the authority for canonical memory ownership.
+- See [OWNER_OPERATED_PRODUCT_MODEL.md](OWNER_OPERATED_PRODUCT_MODEL.md).
