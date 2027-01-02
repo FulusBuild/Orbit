@@ -16,7 +16,7 @@ PAM's specification is published under CC BY 4.0; its JSON Schema and reference 
 
 ## What the adapter does
 
-The shared TypeScript module `packages/context/src/pam-v1.ts` converts an ORBIT Portable Context V1 snapshot to a PAM v1.0 memory-store document.
+The optional TypeScript adapter module `packages/context/src/pam-v1.ts` converts an ORBIT Portable Context V1 snapshot to a PAM v1.0 memory-store document. It is available only through the dedicated `@orbit/context/pam-v1` subpath; the canonical `@orbit/context` package entrypoint does not export or load PAM code. The production API and worker use the canonical entrypoint, while the research sample imports the adapter subpath directly.
 
 - It requires `snapshotScope: "all_confirmed"` before creating PAM's `export_type: "full"`. ORBIT V1 can represent user-selected subsets, while PAM defines a full export as the complete memory store. Callers must not use this adapter for ORBIT's `selected` export mode; the explicit scope declaration is a guard against labelling a partial selection as a complete store.
 - It accepts an opaque, separately supplied owner ID. Callers must not pass ORBIT's internal account ID, an email address, or an authentication identifier.

@@ -4,7 +4,7 @@ import { dirname, resolve } from "node:path";
 import {
   buildPamV1FromPortableContext,
   summarizePamConversion,
-} from "../packages/context/dist/index.js";
+} from "../packages/context/dist/pam-v1.js";
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const samplePath = resolve(root, "examples/pam/orbit-context-v1.sample.json");
