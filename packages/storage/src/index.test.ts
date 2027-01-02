@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, readdir, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
@@ -16,6 +16,30 @@ test("stores, reads and deletes private export bytes", async () => {
     assert.equal((await storage.get(key)).toString("utf8"), "# Private export");
     await storage.delete(key);
     await assert.rejects(storage.get(key), (error: unknown) => error instanceof StorageError && error.code === "not_found");
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test("stores local private files and owner directories with restrictive permissions", async () => {
+  const root = await mkdtemp(join(tmpdir(), "orbit-storage-permissions-"));
+  const storage = createLocalFileStorage(root);
+  const userId = "10000000-0000-4000-8000-000000000031";
+  const sourceId = "30000000-0000-4000-8000-000000000031";
+  try {
+    const key = await storage.putSource({
+      userId,
+      sourceId,
+      extension: "txt",
+      content: Buffer.from("permission check"),
+    });
+    const fileMetadata = await stat(join(root, key));
+    const ownerDirectoryMetadata = await stat(join(root, userId));
+    assert.equal(fileMetadata.mode & 0o777, 0o600);
+    assert.equal(ownerDirectoryMetadata.mode & 0o777, 0o700);
+
+    const reopened = createLocalFileStorage(root);
+    assert.equal((await reopened.get(key)).toString("utf8"), "permission check");
   } finally {
     await rm(root, { recursive: true, force: true });
   }
@@ -126,8 +150,9 @@ test("account deletion fences future local writes and removes orphaned files", a
 
     await storage.markUserDeleting(userId);
     await storage.markUserDeleting(userId);
+    const reopenedStorage = createLocalFileStorage(root);
     await assert.rejects(
-      storage.putSource({
+      reopenedStorage.putSource({
         userId,
         sourceId: "30000000-0000-4000-8000-000000000100",
         extension: "txt",
