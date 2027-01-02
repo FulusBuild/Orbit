@@ -20,7 +20,7 @@ test("owner-local PostgreSQL ledger serializes, verifies, survives restart and r
   const restricted = new Pool({ connectionString: runtimeConnectionString });
   const schema = "orbit_deletion_ledger";
   const quotedSchema = '"' + schema + '"';
-  const runtimeSchema = "orbit_ledger_runtime_test";
+  const runtimeSchema = "orbit_ledger_runtime";
   let closeLedger: (() => Promise<void>) | undefined;
 
   try {
