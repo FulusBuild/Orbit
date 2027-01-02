@@ -145,10 +145,10 @@ export async function verifyOwnerRestoreStorageDirectory(path) {
 export async function verifyOwnerLedgerReaderPermissions(pool) {
   const result = await pool.query(
     "SELECT " +
-    "role.rolsuper AS is_superuser, " +
-    "role.rolcreatedb AS can_create_database, " +
-    "role.rolcreaterole AS can_create_roles, " +
-    "role.rolbypassrls AS bypasses_rls, " +
+    "r.rolsuper AS is_superuser, " +
+    "r.rolcreatedb AS can_create_database, " +
+    "r.rolcreaterole AS can_create_roles, " +
+    "r.rolbypassrls AS bypasses_rls, " +
     "pg_has_role(current_user, 'orbit_ledger_reader', 'USAGE') AS can_use_reader_role, " +
     "pg_has_role(current_user, 'orbit_ledger_writer', 'MEMBER') AS member_of_writer_role, " +
     "pg_has_role(current_user, 'orbit_ledger_writer', 'USAGE') AS can_use_writer_role, " +
@@ -165,7 +165,7 @@ export async function verifyOwnerLedgerReaderPermissions(pool) {
     "has_table_privilege(current_user, 'orbit_deletion_ledger.ledger_events', 'UPDATE') AS can_update_events, " +
     "has_table_privilege(current_user, 'orbit_deletion_ledger.ledger_events', 'DELETE') AS can_delete_events, " +
     "has_table_privilege(current_user, 'orbit_deletion_ledger.ledger_events', 'TRUNCATE') AS can_truncate_events " +
-    "FROM pg_roles AS role WHERE role.rolname = current_user",
+    "FROM pg_roles AS r WHERE r.rolname = current_user",
   );
   const permissions = result.rows[0];
   if (
