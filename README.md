@@ -17,9 +17,13 @@ ORBIT is designed for everyday users. People should not need to understand promp
 
 ## Long-term vision: portable personal context
 
-ORBIT's long-term purpose is to be a portable, user-owned home for personal context. The approved product direction has both a digital form that works without special hardware and an optional physical USB-C ORBIT Drive carrying the same vault. The target experience includes offline access to locally held memories; internet access adds optional hosted AI processing, encrypted backup/synchronisation and permissioned connections to compatible applications. See [the portable context vision](docs/PORTABLE_CONTEXT_VISION.md) and the [proposed ORBIT Vault architecture](docs/PORTABLE_VAULT_ARCHITECTURE.md).
+ORBIT's long-term purpose is to be a portable, user-owned home for personal context. The approved product direction has both a digital form that works without special hardware and an optional physical USB-C ORBIT Drive carrying the same vault. The target experience includes offline access to locally held memories; internet access adds optional hosted AI processing, encrypted backup/synchronisation and permissioned connections to compatible applications. See [the portable context vision](docs/PORTABLE_CONTEXT_VISION.md), the [owner-operated product model](docs/OWNER_OPERATED_PRODUCT_MODEL.md) and the [proposed ORBIT Vault architecture](docs/PORTABLE_VAULT_ARCHITECTURE.md).
 
-This is a product direction, not a claim that a physical drive, local-first vault, offline access, encrypted sync, application connectors, an API standard, OAuth or MCP are implemented today. Current V1 remains server-backed and focused on creating, reviewing, managing, searching and exporting reliable context. The repository also contains an experimental PAM v1 compatibility adapter on the separate `research/pam-compatibility-prototype` branch (draft PR #11). It translates ORBIT's Portable Context V1 snapshots for interoperability evaluation; it does not replace ORBIT's format, add PAM as a runtime dependency, or enable live integrations.
+This is a product direction, not a claim that a physical drive, local-first vault, offline access, self-hosted product experience, encrypted sync, application connectors, an API standard, OAuth or MCP are implemented today. Current V1 remains server-backed and focused on creating, reviewing, managing, searching and exporting reliable context. The repository also contains an experimental PAM v1 compatibility adapter on the separate `research/pam-compatibility-prototype` branch (draft PR #11). It translates ORBIT's Portable Context V1 snapshots for interoperability evaluation; it does not replace ORBIT's format, add PAM as a runtime dependency, or enable live integrations.
+
+## Owner-operated product direction
+
+The two primary target operating modes are **Personal ORBIT**, which runs locally on the owner's device, and **Self-hosted ORBIT**, which runs on infrastructure the owner controls. Both must use the same ORBIT Core and canonical memory/vault format. Neither should require an ORBIT-operated central server or mandatory ORBIT account for local-only use. A company-hosted service may be offered later as an optional convenience, not as a dependency. The current V1 remains a server-backed web/API/worker application; it is not yet the finished standalone Personal ORBIT or polished self-hosted product. See [the owner-operated product model](docs/OWNER_OPERATED_PRODUCT_MODEL.md).
 
 ## Product and AI direction
 
@@ -78,13 +82,14 @@ Do not use a production database for local setup or tests.
 3. [docs/PRODUCT.md](docs/PRODUCT.md): product behavior and V1 scope.
 4. [docs/PRODUCT_EXPERIENCE.md](docs/PRODUCT_EXPERIENCE.md): user journeys and interface principles.
 5. [docs/PORTABLE_CONTEXT_VISION.md](docs/PORTABLE_CONTEXT_VISION.md): long-term portability and interoperability vision.
-6. [docs/PORTABLE_VAULT_ARCHITECTURE.md](docs/PORTABLE_VAULT_ARCHITECTURE.md): proposed digital/physical vault, offline and online architecture and staged roadmap.
-7. [docs/PORTABLE_CONTEXT_FORMAT.md](docs/PORTABLE_CONTEXT_FORMAT.md): versioned JSON exchange contract and compatibility rules.
-8. [docs/CONNECT_PERMISSION_MODEL.md](docs/CONNECT_PERMISSION_MODEL.md): future connector permission and security design.
-9. [docs/TASKS.md](docs/TASKS.md): delivery status, verification and remaining work.
-10. [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md): local setup and commands.
-11. [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md): V1 architecture and long-term portable-context constraints.
-12. [docs/PAM_COMPATIBILITY.md](docs/PAM_COMPATIBILITY.md): experimental adapter scope and semantic limits.
+6. [docs/OWNER_OPERATED_PRODUCT_MODEL.md](docs/OWNER_OPERATED_PRODUCT_MODEL.md): Personal ORBIT, Self-hosted ORBIT and the no-mandatory-central-server principle.
+7. [docs/PORTABLE_VAULT_ARCHITECTURE.md](docs/PORTABLE_VAULT_ARCHITECTURE.md): proposed digital/physical vault, offline and online architecture and staged roadmap.
+8. [docs/PORTABLE_CONTEXT_FORMAT.md](docs/PORTABLE_CONTEXT_FORMAT.md): versioned JSON exchange contract and compatibility rules.
+9. [docs/CONNECT_PERMISSION_MODEL.md](docs/CONNECT_PERMISSION_MODEL.md): future connector permission and security design.
+10. [docs/TASKS.md](docs/TASKS.md): delivery status, verification and remaining work.
+11. [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md): local setup and commands.
+12. [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md): V1 architecture and long-term portable-context constraints.
+13. [docs/PAM_COMPATIBILITY.md](docs/PAM_COMPATIBILITY.md): experimental adapter scope and semantic limits.
 
 
 ## Deployment preparation
