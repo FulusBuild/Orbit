@@ -126,13 +126,22 @@ test("requires a private, non-symlink restore storage directory", async () => {
 
 test("requires read-only deletion ledger permissions", async () => {
   const allowed = {
+    is_superuser: false,
+    can_create_database: false,
+    can_create_roles: false,
+    bypasses_rls: false,
+    can_use_reader_role: true,
+    member_of_writer_role: false,
+    can_use_writer_role: false,
+    can_create_database_objects: false,
     can_use_schema: true,
+    can_create_schema_objects: false,
     can_read_head: true,
-    can_read_events: true,
     can_insert_head: false,
     can_update_head: false,
     can_delete_head: false,
     can_truncate_head: false,
+    can_read_events: true,
     can_insert_events: false,
     can_update_events: false,
     can_delete_events: false,
@@ -145,6 +154,14 @@ test("requires read-only deletion ledger permissions", async () => {
     },
   });
   for (const forbidden of [
+    "is_superuser",
+    "can_create_database",
+    "can_create_roles",
+    "bypasses_rls",
+    "member_of_writer_role",
+    "can_use_writer_role",
+    "can_create_database_objects",
+    "can_create_schema_objects",
     "can_insert_head",
     "can_update_head",
     "can_delete_head",
