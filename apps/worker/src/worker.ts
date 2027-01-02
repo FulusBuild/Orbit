@@ -9,7 +9,9 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { createRequire } from "node:module";
-import { createLocalFileStorage } from "@orbit/storage";
+import { storage } from "./storage.js";
+import { deletionLedger } from "./deletion-ledger.js";
+import { assertDeletionLedgerCheckpointProgress, assertDeletionLedgerJobMatchesIntent } from "./deletion-ledger-reconciliation.js";
 import { workerPool } from "./database.js";
 import { aiConfigured, env } from "./env.js";
 import { handleExportJob, handleExportPurgeJob, recoverExportJobs } from "./exports.js";
@@ -77,7 +79,7 @@ type ProcessInputBase = {
 
 type ProcessInput = ProcessInputBase & { claimToken: string };
 
-const storage = createLocalFileStorage(env.ORBIT_STORAGE_DIR);
+
 const requireFromWorker = createRequire(import.meta.url);
 const parserOutputSchema = z.object({
   text: z.string().trim().min(1).max(env.AI_MAX_IMPORT_CHARACTERS),
@@ -1037,6 +1039,8 @@ async function handleAccountDeletionJob(rawData: unknown): Promise<void> {
 
   try {
     await refreshAccountDeletionClaim(deletionId, userId, claimToken);
+    // Fence late uploads/exports before enumerating and deleting this account's objects.
+    await storage.markUserDeleting(userId);
     const keys = await withUser(workerPool, userId, async (db) => {
       const result = await db.query<{ storage_key: string }>(
         "SELECT storage_key FROM orbit.sources " +
@@ -1056,6 +1060,8 @@ async function handleAccountDeletionJob(rawData: unknown): Promise<void> {
       }
       await storage.delete(key);
     }
+    // Prefix-wide purge also catches orphaned files created before a DB row committed.
+    await storage.deleteUserObjects(userId);
 
     // Lock the exact execution claim in the same transaction as account removal
     // and completion. A stale worker cannot delete the user or overwrite status.
@@ -1070,6 +1076,9 @@ async function handleAccountDeletionJob(rawData: unknown): Promise<void> {
 
       // Suppression tombstones must not be recreated during permanent deletion.
       await db.query("SELECT set_config('orbit.account_deleting', 'true', true)");
+      // If Better Auth did not finish its own hook after the external ledger
+      // append, this SECURITY DEFINER helper removes its identity and sessions.
+      await db.query("SELECT orbit.delete_auth_user_for_ledger($1::uuid)", [userId]);
       await db.query("DELETE FROM orbit.users WHERE id = orbit.current_user_id()");
       const completed = await db.query(
         "UPDATE orbit.account_deletion_jobs SET status = 'completed', error_code = NULL, " +
@@ -1093,7 +1102,250 @@ async function handleAccountDeletionJob(rawData: unknown): Promise<void> {
 }
 
 
+async function recoverStorageDeletionFences(): Promise<void> {
+  // S3 writes use at most three 30-second attempts. A second purge after a
+  // five-minute grace catches an upload that passed its preflight fence,
+  // completed after the first prefix purge, and crashed before postflight.
+  // The durable job receipt bounds this work to newly completed deletions;
+  // never enumerate every permanent owner marker on the periodic timer.
+  // Failed prefixes persist a five-minute retry timestamp so a large failing
+  // batch cannot starve later completed deletions.
+  const skippedIds: string[] = [];
+  let failed = false;
+
+  for (let processed = 0; processed < 100; processed += 1) {
+    const client = await workerPool.connect();
+    let transactionStarted = false;
+    let selectedId: string | undefined;
+    try {
+      await client.query("BEGIN");
+      transactionStarted = true;
+      const pending = await client.query<{ id: string; user_id: string }>(
+        "SELECT id, user_id FROM orbit.account_deletion_jobs " +
+        "WHERE status = 'completed' AND storage_fence_verified_at IS NULL " +
+        "AND COALESCE(storage_fence_last_attempt_at, updated_at) <= now() - interval '5 minutes' " +
+        "AND id <> ALL($1::uuid[]) " +
+        "ORDER BY COALESCE(storage_fence_last_attempt_at, updated_at) ASC, id ASC " +
+        "LIMIT 1 FOR UPDATE SKIP LOCKED",
+        [skippedIds],
+      );
+      if (pending.rowCount !== 1) {
+        await client.query("COMMIT");
+        transactionStarted = false;
+        break;
+      }
+
+      const job = pending.rows[0];
+      selectedId = job.id;
+      await storage.deleteUserObjects(job.user_id);
+      const verified = await client.query(
+        "UPDATE orbit.account_deletion_jobs " +
+        "SET storage_fence_verified_at = now() " +
+        "WHERE id = $1::uuid AND status = 'completed' " +
+        "AND storage_fence_verified_at IS NULL RETURNING id",
+        [job.id],
+      );
+      if (verified.rowCount !== 1) {
+        throw new Error("STORAGE_DELETION_FENCE_RECEIPT_CONFLICT");
+      }
+
+      await client.query("COMMIT");
+      transactionStarted = false;
+    } catch {
+      if (transactionStarted) {
+        await client.query("ROLLBACK");
+        transactionStarted = false;
+      }
+      if (!selectedId) {
+        throw new Error("STORAGE_DELETION_FENCE_RECOVERY_QUERY_FAILED");
+      }
+      // Persist the retry timestamp outside the failed purge transaction.
+      // This moves a broken owner behind other eligible jobs until the next
+      // five-minute retry window instead of starving later jobs.
+      const scheduled = await client.query(
+        "UPDATE orbit.account_deletion_jobs " +
+        "SET storage_fence_last_attempt_at = now() " +
+        "WHERE id = $1::uuid AND status = 'completed' " +
+        "AND storage_fence_verified_at IS NULL RETURNING id",
+        [selectedId],
+      );
+      if (scheduled.rowCount !== 1) {
+        // A second worker may have completed the same prefix purge after this
+        // worker rolled back but before its retry timestamp update acquired
+        // the row. Treat that receipt as a benign concurrent success.
+        const current = await client.query<{
+          status: string;
+          fence_verified: boolean;
+        }>(
+          "SELECT status, storage_fence_verified_at IS NOT NULL AS fence_verified " +
+          "FROM orbit.account_deletion_jobs WHERE id = $1::uuid",
+          [selectedId],
+        );
+        if (
+          current.rowCount === 1 &&
+          current.rows[0].status === "completed" &&
+          !current.rows[0].fence_verified
+        ) {
+          throw new Error("STORAGE_DELETION_FENCE_RETRY_SCHEDULE_FAILED");
+        }
+      }
+      skippedIds.push(selectedId);
+      if (scheduled.rowCount === 1) failed = true;
+    } finally {
+      client.release();
+    }
+  }
+
+  if (failed) throw new Error("STORAGE_DELETION_FENCE_PURGE_FAILED");
+}
+
+type LedgerCheckpointRecord = {
+  committed_sequence: string;
+  last_digest: string;
+};
+
+type LedgerEvent = Awaited<
+  ReturnType<NonNullable<typeof deletionLedger>["listDeletionIntents"]>
+>[number];
+
+async function reconcileDeletionLedgerEvent(event: LedgerEvent): Promise<void> {
+  const client = await workerPool.connect();
+  let transactionStarted = false;
+  try {
+    await client.query("BEGIN");
+    transactionStarted = true;
+
+    // Serialize worker instances and atomically bind the durable job receipt
+    // to the checkpoint. A crash can cause a harmless replay, never a skip.
+    const checkpoint = await client.query<LedgerCheckpointRecord>(
+      "SELECT committed_sequence::text AS committed_sequence, last_digest " +
+      "FROM orbit.deletion_ledger_checkpoint WHERE singleton = true FOR UPDATE",
+    );
+    if (checkpoint.rowCount !== 1) throw new Error("DELETION_LEDGER_CHECKPOINT_MISSING");
+    const committedSequence = Number(checkpoint.rows[0].committed_sequence);
+    const lastDigest = checkpoint.rows[0].last_digest;
+    // Another worker may already have committed this event while this instance
+    // was reading S3. The cursor only advances after its job receipt commits.
+    const progress = assertDeletionLedgerCheckpointProgress(
+      { sequence: committedSequence, digest: lastDigest },
+      event,
+    );
+    if (progress === "already_committed") {
+      await client.query("COMMIT");
+      transactionStarted = false;
+      return;
+    }
+
+    const existing = await client.query<{
+      id: string;
+      status: string;
+      user_id: string;
+      ledger_sequence: string | null;
+      ledger_digest: string | null;
+    }>(
+      "SELECT id, status, user_id, ledger_sequence::text AS ledger_sequence, ledger_digest " +
+      "FROM orbit.account_deletion_jobs " +
+      "WHERE ledger_sequence = $1::bigint OR user_id = $2::uuid " +
+      "ORDER BY CASE WHEN ledger_sequence = $1::bigint THEN 0 ELSE 1 END, created_at DESC " +
+      "LIMIT 1",
+      [event.sequence, event.userId],
+    );
+
+    if (existing.rowCount === 1) {
+      const job = existing.rows[0];
+      assertDeletionLedgerJobMatchesIntent({
+        userId: job.user_id,
+        ledgerSequence: job.ledger_sequence,
+        ledgerDigest: job.ledger_digest,
+      }, event);
+
+      const updated = job.status === "completed"
+        ? await client.query(
+          "UPDATE orbit.account_deletion_jobs SET ledger_sequence = $2::bigint, " +
+          "ledger_digest = $3, updated_at = now() WHERE id = $1::uuid RETURNING id",
+          [job.id, event.sequence, event.digest],
+        )
+        : await client.query(
+          "UPDATE orbit.account_deletion_jobs SET ledger_sequence = $2::bigint, ledger_digest = $3, " +
+          "status = CASE WHEN status IN ('pending_auth_delete','failed') THEN 'queued' ELSE status END, " +
+          "error_code = CASE WHEN status IN ('pending_auth_delete','failed') THEN NULL ELSE error_code END, " +
+          "updated_at = now() WHERE id = $1::uuid RETURNING id",
+          [job.id, event.sequence, event.digest],
+        );
+      if (updated.rowCount !== 1) throw new Error("DELETION_LEDGER_JOB_MAPPING_CONFLICT");
+    } else {
+      // New jobs use the deterministic external event UUID as their primary key.
+      // The partial unique user index handles an API insert racing this upsert.
+      const reconciled = await client.query(
+        "INSERT INTO orbit.account_deletion_jobs " +
+        "(id, user_id, status, ledger_sequence, ledger_digest) " +
+        "VALUES ($1::uuid, $2::uuid, 'queued', $3::bigint, $4) " +
+        "ON CONFLICT (user_id) WHERE status <> 'completed' " +
+        "DO UPDATE SET ledger_sequence = EXCLUDED.ledger_sequence, " +
+        "ledger_digest = EXCLUDED.ledger_digest, " +
+        "status = CASE WHEN orbit.account_deletion_jobs.status IN ('pending_auth_delete','failed') " +
+        "THEN 'queued' ELSE orbit.account_deletion_jobs.status END, " +
+        "error_code = CASE WHEN orbit.account_deletion_jobs.status IN ('pending_auth_delete','failed') " +
+        "THEN NULL ELSE orbit.account_deletion_jobs.error_code END, updated_at = now() " +
+        "WHERE (orbit.account_deletion_jobs.ledger_sequence IS NULL OR " +
+        "orbit.account_deletion_jobs.ledger_sequence = EXCLUDED.ledger_sequence) " +
+        "AND (orbit.account_deletion_jobs.ledger_digest IS NULL OR " +
+        "orbit.account_deletion_jobs.ledger_digest = EXCLUDED.ledger_digest) " +
+        "RETURNING id",
+        [event.eventId, event.userId, event.sequence, event.digest],
+      );
+      if (reconciled.rowCount !== 1) throw new Error("DELETION_LEDGER_JOB_MAPPING_CONFLICT");
+    }
+
+    const advanced = await client.query(
+      "UPDATE orbit.deletion_ledger_checkpoint " +
+      "SET committed_sequence = $1::bigint, last_digest = $2, updated_at = now() " +
+      "WHERE singleton = true AND committed_sequence = $3::bigint AND last_digest = $4 " +
+      "RETURNING committed_sequence",
+      [event.sequence, event.digest, committedSequence, lastDigest],
+    );
+    if (advanced.rowCount !== 1) throw new Error("DELETION_LEDGER_CHECKPOINT_ADVANCE_CONFLICT");
+
+    await client.query("COMMIT");
+    transactionStarted = false;
+  } catch (error) {
+    if (transactionStarted) await client.query("ROLLBACK").catch(() => undefined);
+    throw error;
+  } finally {
+    client.release();
+  }
+}
+
+async function reconcileDeletionLedgerJobs(): Promise<void> {
+  if (!deletionLedger) return;
+
+  // Complete an interrupted append reservation before reading the committed head.
+  await deletionLedger.settlePendingAppend();
+  const checkpoint = await workerPool.query<LedgerCheckpointRecord>(
+    "SELECT committed_sequence::text AS committed_sequence, last_digest " +
+    "FROM orbit.deletion_ledger_checkpoint WHERE singleton = true",
+  );
+  if (checkpoint.rowCount !== 1) throw new Error("DELETION_LEDGER_CHECKPOINT_MISSING");
+  const afterSequence = Number(checkpoint.rows[0].committed_sequence);
+  const previousDigest = checkpoint.rows[0].last_digest;
+  if (!Number.isSafeInteger(afterSequence) || afterSequence < 0 ||
+      !/^[a-f0-9]{64}$/u.test(previousDigest)) {
+    throw new Error("DELETION_LEDGER_CHECKPOINT_INVALID");
+  }
+
+  // First use verifies the full chain from genesis. Later cycles verify only
+  // the suffix anchored by the worker-only checkpoint. Restore always full-scans.
+  const events = await deletionLedger.listDeletionIntents(afterSequence, previousDigest);
+  for (const event of events) await reconcileDeletionLedgerEvent(event);
+}
+
 async function recoverAccountDeletionJobs(): Promise<void> {
+  // Recover a process interruption after the durable beforeDelete receipt but
+  // before Better Auth's afterDelete hook could advance the job to queued.
+  await workerPool.query(
+    "UPDATE orbit.account_deletion_jobs SET status = 'queued', error_code = NULL, updated_at = now() " +
+    "WHERE status = 'pending_auth_delete'",
+  );
   const pending = await workerPool.query<{ id: string; user_id: string }>(
     "SELECT id, user_id FROM orbit.account_deletion_jobs " +
     "WHERE status IN ('queued','failed') OR (status = 'running' AND updated_at < now() - interval '15 minutes') " +
@@ -1234,22 +1486,35 @@ async function main(): Promise<void> {
     await handleAccountDeletionJob(job.data);
   });
 
+  await recoverStorageDeletionFences().catch(() => {
+    process.stderr.write("ORBIT retained private-file deletion fences for retry.\\n");
+  });
   await recoverQueuedAttempts();
   await recoverExportJobs(boss);
   await recoverSourcePurgeJobs();
+  await reconcileDeletionLedgerJobs();
   await recoverAccountDeletionJobs();
   const recoveryTimer = setInterval(() => {
-    void Promise.all([recoverQueuedAttempts(), recoverExportJobs(boss), recoverSourcePurgeJobs(), recoverAccountDeletionJobs()]).catch(() => {
+    void Promise.all([reconcileDeletionLedgerJobs(), recoverQueuedAttempts(), recoverExportJobs(boss), recoverSourcePurgeJobs(), recoverAccountDeletionJobs()]).catch(() => {
       process.stderr.write("ORBIT could not recover pending background tasks.\n");
     });
   }, 30_000);
   recoveryTimer.unref();
+
+  // Keep marker enumeration off the 30-second queue/ledger recovery loop.
+  const storageFenceTimer = setInterval(() => {
+    void recoverStorageDeletionFences().catch(() => {
+      process.stderr.write("ORBIT retained private-file deletion fences for retry.\\n");
+    });
+  }, 5 * 60_000);
+  storageFenceTimer.unref();
 
   process.stdout.write("ORBIT worker started.\n");
 
   const shutdown = async (signal: string) => {
     process.stdout.write(`ORBIT worker stopping after ${signal}.\n`);
     clearInterval(recoveryTimer);
+    clearInterval(storageFenceTimer);
     await boss.stop();
     await workerPool.end();
     process.exit(0);

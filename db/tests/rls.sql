@@ -391,5 +391,32 @@ BEGIN
   ASSERT n = 0, 'account deletion retained orphaned memory tombstones';
 END $rls$;
 
+
+-- The ledger reconciler can materialize a job for an account whose API
+-- beforeDelete hook failed after the external write-ahead intent committed.
+-- This is global job metadata only; it grants no owner-data access.
+RESET ROLE;
+SET ROLE orbit_worker;
+SELECT set_config('orbit.user_id','',true);
+INSERT INTO orbit.account_deletion_jobs
+  (id, user_id, status, ledger_sequence, ledger_digest)
+VALUES
+  ('50000000-0000-4000-8000-000000000001',
+   '00000000-0000-4000-8000-00000000000c',
+   'queued',
+   1,
+   repeat('a',64));
+DO $ledger_reconcile_assert$
+DECLARE n integer;
+BEGIN
+  SELECT count(*) INTO n
+  FROM orbit.account_deletion_jobs
+  WHERE id = '50000000-0000-4000-8000-000000000001'
+    AND ledger_sequence = 1
+    AND ledger_digest = repeat('a',64);
+  ASSERT n = 1, 'worker could not materialize an external deletion intent without owner context';
+END
+$ledger_reconcile_assert$;
+
 ROLLBACK;
 \echo RLS tests passed

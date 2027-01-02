@@ -1,19 +1,20 @@
 import { createHash, randomUUID } from "node:crypto";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { fromNodeHeaders } from "better-auth/node";
-import { createLocalFileStorage, StorageError } from "@orbit/storage";
+import { StorageError } from "@orbit/storage";
 import { z } from "zod";
 import { withUser } from "@orbit/db";
 import { auth } from "../auth.js";
 import { appPool } from "../database.js";
 import { aiConfigured, env } from "../env.js";
+import { storage } from "../storage.js";
 import { enqueueExtraction, enqueueSourcePurge, type ExtractionJob } from "../queue.js";
 import { validateUploadFile } from "../upload-validation.js";
 
 const CONSENT_VERSION = "ai-processing-v1";
 const EXTRACTOR_VERSION = "hosted-extraction-v1";
 const passageLimit = 5_000;
-const sourceStorage = createLocalFileStorage(env.ORBIT_STORAGE_DIR);
+const sourceStorage = storage;
 
 const importTextSchema = z.object({
   title: z.string().trim().min(1).max(160).optional(),

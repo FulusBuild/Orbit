@@ -51,7 +51,7 @@ Do not ask the user to select an AI model, provider, prompt, category taxonomy o
 Before the first AI-assisted import, explain in plain language that ORBIT sends relevant extracted text to its AI service provider to suggest memories. Link to a concise explanation of what is sent, why, and the provider's applicable data handling. Do not imply that the service is end-to-end encrypted.
 
 ### 4. Show progress
-Use human-readable states: Uploaded, Processing, Ready for review, Partially completed and Failed. Explain failures and offer a retry or manual path. Never imply an import succeeded when only upload completed.
+Use human-readable V1 states: Uploaded, Processing, Ready for review and Failed. The database reserves a `partially_completed` value for future multi-stage handling, but the current worker does not emit it, so the V1 interface must not imply that partial completion is available. Explain failures and offer a retry or manual path. Never imply an import succeeded when only upload completed.
 
 ### 5. Review suggestions
 Each candidate card shows:
@@ -71,7 +71,7 @@ Four destinations:
 - **Home:** search entry point, recent activity and review queue.
 - **Memories:** saved information and simple category filters.
 - **Import:** upload, paste or create.
-- **Settings:** account, privacy, security, exports and data controls.
+- **Settings:** account details, AI-processing consent, sign-out and account deletion. Keep privacy information on the dedicated privacy page, and expose export and source/import data controls in Memories.
 
 On narrow screens use a compact, persistent navigation pattern with labels. Do not hide essential actions behind a drawer.
 

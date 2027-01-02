@@ -1,5 +1,29 @@
 services:
-  postgres:
-    image: postgres:17
-    environment: { POSTGRES_PASSWORD: dev, POSTGRES_DB: orbit }
-    ports: ["127.0.0.1:5432:5432"]
+  # Optional S3-compatible storage test services; no PostgreSQL service is defined here.
+  seaweedfs:
+    image: chrislusf/seaweedfs:4.60
+    profiles: ["s3-test"]
+    environment:
+      AWS_ACCESS_KEY_ID: orbit-local-access
+      AWS_SECRET_ACCESS_KEY: orbit-local-secret
+      S3_BUCKET: orbit-local-bootstrap
+    ports:
+      - "127.0.0.1:8333:8333"
+    volumes:
+      - orbit-seaweed-data:/data
+
+  seaweedfs-ledger:
+    image: chrislusf/seaweedfs:4.60
+    profiles: ["s3-test"]
+    environment:
+      AWS_ACCESS_KEY_ID: orbit-local-access
+      AWS_SECRET_ACCESS_KEY: orbit-local-secret
+      S3_BUCKET: orbit-local-bootstrap
+    ports:
+      - "127.0.0.1:8334:8333"
+    volumes:
+      - orbit-seaweed-ledger-data:/data
+
+volumes:
+  orbit-seaweed-data:
+  orbit-seaweed-ledger-data:

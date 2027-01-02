@@ -79,10 +79,20 @@ test("published portable JSON Schema matches the runtime envelope and categories
       format?: { const?: string };
       schemaVersion?: { const?: number };
       memories?: {
+        uniqueItems?: boolean;
         items?: {
           properties?: {
             category?: { enum?: string[] };
           };
+        };
+      };
+      relationships?: {
+        uniqueItems?: boolean;
+        items?: {
+          allOf?: Array<{
+            if?: { properties?: { status?: { const?: string } } };
+            then?: { properties?: { resolvedAt?: { type?: string } } };
+          }>;
         };
       };
     };
@@ -93,6 +103,11 @@ test("published portable JSON Schema matches the runtime envelope and categories
     schema.properties?.memories?.items?.properties?.category?.enum,
     [...MEMORY_CATEGORIES],
   );
+  assert.equal(schema.properties?.memories?.uniqueItems, true);
+  assert.equal(schema.properties?.relationships?.uniqueItems, true);
+  assert.equal(schema.properties?.relationships?.items?.allOf?.length, 2);
+  assert.equal(schema.properties?.relationships?.items?.allOf?.[0]?.then?.properties?.resolvedAt?.type, "string");
+  assert.equal(schema.properties?.relationships?.items?.allOf?.[1]?.then?.properties?.resolvedAt?.type, "null");
 });
 
 test("portable context preserves IDs, trust, origin, timestamps and source provenance", () => {
@@ -177,6 +192,38 @@ test("portable context rejects relationships outside the selected context", () =
       kind: "duplicate",
       resolved_at: null,
     }],
+  ));
+});
+
+test("portable context rejects unsorted and repeated relationship pairs", () => {
+  const context = buildPortableContextV1(
+    generatedAt,
+    [memory(), memory({ id: secondId })],
+    [],
+    [{
+      memory_a: firstId,
+      memory_b: secondId,
+      kind: "duplicate",
+      resolved_at: null,
+    }],
+  );
+  const unsorted = {
+    ...context,
+    relationships: [{
+      ...context.relationships[0],
+      memoryIds: [secondId, firstId] as [string, string],
+    }],
+  };
+  assert.equal(portableContextV1Schema.safeParse(unsorted).success, false);
+
+  assert.throws(() => buildPortableContextV1(
+    generatedAt,
+    [memory(), memory({ id: secondId })],
+    [],
+    [
+      { memory_a: firstId, memory_b: secondId, kind: "duplicate", resolved_at: null },
+      { memory_a: firstId, memory_b: secondId, kind: "conflict", resolved_at: generatedAt },
+    ],
   ));
 });
 
